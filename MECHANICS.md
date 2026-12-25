@@ -54,7 +54,7 @@ Changes made while moving the design into the app:
 | 3 | Apps | uninstall with leftovers, updates | App Management; code signatures, Spotlight | working |
 | 4 | My files | large and old files, duplicates, similar pictures, old downloads | `sips`, Spotlight, PhotoKit | working, the pictures in the Photos app included |
 | 5 | Startup | login and background items, maintenance tasks | an administrator's password for some tasks | working; items that apps start from inside themselves are only listed |
-| 6 | Safety | malware scan, browser traces, app permissions, recent items, protections that are off | Full Disk Access for some lists | working; there is no live watching, macOS does that itself |
+| 6 | Safety | malware scan, browser traces, app permissions, recent items, protections that are off | Full Disk Access for some lists | working; new files are compared as they arrive, but nothing is stopped from opening, macOS does that itself |
 | 7 | Cloud drives | large files in cloud drives, copies that also take room on the Mac | the cloud's app, or iCloud | working; clouds without an app on this Mac are not reached |
 | 8 | Menu bar | processor, memory, disk and what it says about its own health, battery, network, connected devices and disks, a test of the connection's speed | IOKit, `system_profiler`, `networkQuality` | working; the speed test runs only when somebody asks for it |
 | 9 | Smart Care | runs the others in one go | modules 1 and 3 to 6 | runs Cleanup, clears extra copies in Downloads and old settings of removed apps, and offers app updates and the weekly maintenance |
@@ -263,9 +263,10 @@ What it knows is in `crates/core/src/protection.rs`. The work is in `crates/engi
 | | CleanMyMac | CleanCraft |
 |---|---|---|
 | Malware rules | its own (Moonlock), downloaded | the ones macOS brings and updates itself: `XProtect.yara`, run by [boreal](https://crates.io/crates/boreal), a YARA engine in Rust |
-| Where it looks | three levels, from the likely places to everything | two: the likely places, or every folder ("Deep scan") |
+| Where it looks | three levels, from the likely places to everything | three as well: what runs or starts by itself, also Downloads, the Desktop and all apps, or every folder |
 | Mail attachments, connected disks | options | options; attachments are on, disks are off |
-| Archives and disk images | options; images are mounted | not opened |
+| Files from clouds | can be left out | can be left out |
+| Archives and disk images | options; images are mounted | options, both on; images are mounted for a moment, without a window |
 | Browser data | deletes entries from the browsers' databases | moves whole files to the Trash, only while the browser is closed |
 | Saved passwords, autofill | can be deleted | never touched, and neither are bookmarks and cards |
 | App permissions | reads macOS's list, resets with `tccutil` | the same |
@@ -298,6 +299,28 @@ What it knows is in `crates/core/src/protection.rs`. The work is in `crates/engi
   others are shown, but can't be ticked. Whether taking a right back worked is read from the list again.
 - **What is remembered.** How many files each search compared, and the names of removed threats, in
   `~/Library/Application Support/CleanCraft/protection.tsv`.
+
+## Settings and notifications
+
+The settings have a window of their own with the seven tabs of CleanMyMac's. What the tabs hold is in
+`crates/ui-egui/src/settings.rs`, how they look in `crates/buton3d/src/pages/settings.rs`; the outlines on the tabs are
+drawn in code (`outline.rs`). Only the Protection tab could be laid next to a picture of the original. The others follow
+its texts and measures.
+
+| | CleanMyMac | CleanCraft |
+|---|---|---|
+| Ignore list | by module, with + and − | the same; a folder added under "Other" counts for every kind of file |
+| Free space, size of the Trash | a word below or above a size that can be chosen | the same |
+| Connected disks | a word when one is connected or nearly full | the same; the first is off until somebody wants it, and disks of Time Machine may be full |
+| Devices running empty, apps that take much memory | a word | the same: below 15%, above a third of the memory |
+| Apps that hang | a word, with a button to end them | left out: macOS tells only its own programs which apps hang |
+| Junk on a disk that is ejected | can be deleted without a question | left out: nothing is removed here before somebody looked at it |
+| Analytics, updates, assistant | tabs or options | none |
+
+- **When it speaks** (`crates/core/src/alerts.rs`, `crates/engine/src/sentry.rs`). Only while the menu is in the menu bar.
+  A warning about the same thing comes once a day at most; a full Trash, a full connected disk and the reminder once a week.
+- **The daily look.** Once a day two threads take a quick look for threats, only while the Mac is plugged in.
+- **The Dock.** The icon can leave it while the window is closed. It comes back with the window.
 
 ## Cloud
 

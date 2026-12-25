@@ -10,7 +10,7 @@ use cleancraft_engine::{Care, Chore, Prefs, Report};
 use std::path::Path;
 
 /// What a kind of file is called in the manager, and what to say about it.
-fn family(category: Category) -> Family {
+pub fn family(category: Category) -> Family {
     let family = |icon, name, note| Family::new(icon, name, note);
     match category {
         Category::AppCaches => family(

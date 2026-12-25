@@ -15,6 +15,7 @@ mod art;
 mod backdrop;
 mod canvas;
 mod icon;
+mod outline;
 #[cfg(feature = "egui")]
 pub mod pages;
 mod parts;
@@ -27,6 +28,7 @@ pub use art::{badge, bubble, hero, hero_with, object, Shape};
 pub use backdrop::{backdrop, backdrop_colors, halo_color, halo_strength, TURN_SECONDS};
 pub use canvas::Image;
 pub use icon::Icon;
+pub use outline::{outline, Outline};
 pub use parts::{glass, icon_only, mask, pill, sidebar, tile, Look};
 pub use round::{ease, glow, round_button, round_with_glow, Round, CANVAS_RATIO, HOVER_SCALE, MOVE_SECONDS, PRESS_SCALE};
 pub use theme::{hex, to_hex, Rgb, Theme};

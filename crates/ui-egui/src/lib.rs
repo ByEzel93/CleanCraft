@@ -14,7 +14,8 @@ use crate::crowd::Crowd;
 use crate::i18n::{fill, tr};
 use crate::pages::{Goal, Page};
 pub use crate::theme::{OVERHANG, font};
-use buton3d::pages::{Activity, Carousel, Change, Control, Event, Flow, Pick, Place, Row, Settings, Slot, Stage, Style, Tools, size_text};
+use buton3d::pages::settings::Change;
+use buton3d::pages::{Activity, Carousel, Control, Event, Flow, Pick, Place, Row, Settings, Slot, Stage, Style, Tools, size_text};
 use buton3d::widgets::GlassButton;
 use buton3d::{Icon, Theme};
 use cleancraft_core::Category;
@@ -211,11 +212,16 @@ pub struct Shell {
     note: Option<(String, Option<f64>)>,
     /// What the message is about, when it can be taken back.
     hidden: Option<Hidden>,
+    /// The settings have a window of their own.
     settings: Settings,
-    /// What the lines of the settings do.
-    deeds: Vec<Vec<settings::Deed>>,
-    /// The page to go back to from the settings.
-    before: Page,
+    settings_open: bool,
+    /// Somebody asked for that window while it was open, so it comes to the front.
+    settings_called: bool,
+    /// What the controls of the settings do, and when they were last read, in egui's seconds.
+    deeds: Vec<settings::Deed>,
+    settings_read: f64,
+    /// The list somebody wants to add something to that scans never show.
+    leaving_out: Option<Shelf>,
     /// macOS is set to move less.
     calm: bool,
     /// A file to show with Quick Look.
@@ -278,9 +284,12 @@ impl Shell {
             wipe: None,
             note: None,
             hidden: None,
-            settings: settings::page(),
+            settings: settings::window(),
+            settings_open: false,
+            settings_called: false,
             deeds: Vec::new(),
-            before: Page::default(),
+            settings_read: 0.0,
+            leaving_out: None,
             calm: false,
             preview: None,
             chime: false,
@@ -348,6 +357,11 @@ impl Shell {
         std::mem::take(&mut self.chime) && self.session.prefs().sounds
     }
 
+    /// Whether the icon stays in the Dock while there is no window.
+    pub fn wants_dock(&self) -> bool {
+        self.session.prefs().dock
+    }
+
     /// Whether there should be a menu in the menu bar.
     pub fn wants_menu(&self) -> bool {
         self.session.prefs().menu
@@ -365,8 +379,7 @@ impl Shell {
             }
             menu::Choice::Trash => self.dispatch(Command::OpenTrash),
             menu::Choice::Memory => self.open(Page::Performance),
-            menu::Choice::Settings if self.page != Page::Settings => self.toggle_settings(),
-            menu::Choice::Settings => {}
+            menu::Choice::Settings => self.open_settings(),
         }
     }
 
@@ -377,27 +390,77 @@ impl Shell {
         self.speed = Some(text);
     }
 
-    /// Opens the settings, or leaves them.
-    pub fn toggle_settings(&mut self) {
-        if self.page == Page::Settings {
-            self.page = self.before;
-        } else {
-            self.before = self.page;
-            self.show_settings();
+    /// Opens the window with the settings. The app shows it while [`Shell::settings_open`] says so.
+    pub fn open_settings(&mut self) {
+        self.read_settings();
+        (self.settings_open, self.settings_called) = (true, self.settings_open);
+    }
+
+    /// Whether the window with the settings has to come to the front now.
+    pub fn take_settings_call(&mut self) -> bool {
+        std::mem::take(&mut self.settings_called)
+    }
+
+    pub fn close_settings(&mut self) {
+        self.settings_open = false;
+    }
+
+    pub fn settings_open(&self) -> bool {
+        self.settings_open
+    }
+
+    /// Opens a tab of the settings by its place, from 1.
+    pub fn show_settings_tab(&mut self, nth: usize) -> bool {
+        self.open_settings();
+        self.settings.at = nth.saturating_sub(1);
+        (1..=self.settings.tabs.len()).contains(&nth)
+    }
+
+    /// The name of the open tab, which is the title of the window, and the size it needs.
+    pub fn settings_window(&self) -> (String, egui::Vec2) {
+        let name = self.settings.tabs.get(self.settings.at).map_or("", |t| t.name.as_str());
+        (name.to_owned(), self.settings.size(&self.ctx, &self.style))
+    }
+
+    /// The colour of what is picked in the settings: the one that macOS uses.
+    pub fn set_accent(&mut self, accent: buton3d::Rgb) {
+        self.settings.accent = accent;
+    }
+
+    fn read_settings(&mut self) {
+        (self.settings.tabs, self.deeds) = settings::tabs(&self.session, self.session.has_disk_access());
+        self.settings_read = self.ctx.input(|i| i.time);
+    }
+
+    /// Draws the window with the settings.
+    pub fn settings_ui(&mut self, ui: &mut Ui) {
+        // Something may have changed elsewhere: a row was hidden, or macOS gave Full Disk Access.
+        if ui.input(|i| i.time) - self.settings_read > 1.0 {
+            self.read_settings();
+        }
+        let strip = Rect::from_min_size(ui.max_rect().min, vec2(ui.max_rect().width(), 32.0));
+        if ui.interact(strip, egui::Id::unique("settings_strip"), Sense::click_and_drag()).drag_started() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+        let style = Style { corner: 0.0, ..self.style.clone() };
+        let change = self.settings.show(ui, &style);
+        if let Some(change) = change {
+            self.change_setting(change);
+        }
+        let shut = |i: &mut egui::InputState| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) || i.consume_key(egui::Modifiers::COMMAND, egui::Key::W);
+        if ui.input_mut(shut) {
+            self.close_settings();
         }
     }
 
-    fn show_settings(&mut self) {
-        (self.settings.tabs, self.deeds) = settings::tabs(&self.session, self.session.has_disk_access());
-        self.page = Page::Settings;
-    }
-
-    fn change_setting(&mut self, tab: usize, line: usize) {
-        let shown = self.settings.tabs.get(tab).and_then(|t| t.lines.get(line));
-        let deed = self.deeds.get(tab).and_then(|d| d.get(line));
-        let Some(command) = shown.zip(deed).and_then(|(line, deed)| settings::command(line, deed, self.session.prefs())) else { return };
+    fn change_setting(&mut self, change: Change) {
+        let (Change::On(key, _) | Change::Picked(key, _) | Change::Pressed(key)) = change;
+        let Some(outcome) = self.deeds.get(key).map(|d| d.answer(change, self.session.prefs())) else { return };
         let (look, language) = (self.session.look(), self.session.prefs().language);
-        self.dispatch(command);
+        self.leaving_out = outcome.ask_for;
+        for command in outcome.commands {
+            self.dispatch(command);
+        }
         self.move_less();
         if self.session.look() != look {
             self.show_look();
@@ -405,7 +468,19 @@ impl Shell {
         if self.session.prefs().language != language {
             return self.speak();
         }
-        self.show_settings();
+        self.read_settings();
+    }
+
+    /// Whether to ask for a file or folder that scans leave alone, and the words for that.
+    pub fn asks_what_to_leave_out(&self) -> Option<[&'static str; 2]> {
+        self.leaving_out.map(|_| settings::question())
+    }
+
+    pub fn leave_out(&mut self, path: Option<PathBuf>) {
+        if let Some((shelf, path)) = self.leaving_out.take().zip(path) {
+            self.dispatch(Command::Ignore(shelf, path));
+            self.read_settings();
+        }
     }
 
     /// Shows how a scan for threats will go in the list of its options.
@@ -422,14 +497,16 @@ impl Shell {
             return self.say(tr("The language changes when CleanCraft starts again."));
         }
         i18n::set_language(self.session.prefs().language.code());
-        let (place, before, calm, top) = (self.place, self.before, self.calm, self.top);
+        let (place, page, calm, top) = (self.place, self.page, self.calm, self.top);
+        let (tab, accent) = (self.settings.at, self.settings.accent);
         *self = Self::new(&self.ctx.clone(), self.session.home().to_path_buf());
-        (self.place, self.before) = (place, before);
+        (self.place, self.page) = (place, page);
         self.set_calm(calm);
         if top == 0 {
             self.map_the_disk();
         }
-        self.show_settings();
+        self.open_settings();
+        (self.settings.at, self.settings.accent) = (tab, accent);
     }
 
     /// Lets the Disk Map start with the whole disk instead of the home folder.
@@ -745,7 +822,7 @@ impl Shell {
             return;
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
-            self.toggle_settings();
+            self.open_settings();
         }
         let place = self.place;
         let body = if place == Place::Edge { window.with_max_y(window.bottom() - OVERHANG) } else { window };
@@ -785,7 +862,6 @@ impl Shell {
         };
         let rows = Page::SIDEBAR.map(|p| buton3d::pages::Entry { theme: p.theme(), name: p.label(), new: p == Page::Tools, busy: busy(p) });
         let shown = if matches!(self.page, Page::Mail | Page::Browser) { Page::Tools } else { self.page };
-        // The settings belong to no row.
         let picked = Page::SIDEBAR.iter().position(|p| *p == shown).unwrap_or(usize::MAX);
         // Results need the room: only the icons stay.
         let slim = self.flows.iter().any(|(p, f)| *p == self.page && f.slim());
@@ -822,11 +898,6 @@ impl Shell {
             Page::Browser if !self.toured => match self.browser.show(ui, body, &self.style) {
                 Some(true) => self.toured = true,
                 Some(false) => self.open(Page::Tools),
-                None => {}
-            },
-            Page::Settings => match self.settings.show(ui, body, &self.style) {
-                Some(Change::Back) => self.page = self.before,
-                Some(Change::Line(tab, line)) => self.change_setting(tab, line),
                 None => {}
             },
             page => {
@@ -1550,7 +1621,7 @@ impl Shell {
             self.tips = !self.tips;
         }
         if at(ui, "settings", place.translate(vec2(-40.0, 0.0)), GlassButton::new(Icon::Nut, tr("Settings"))) {
-            self.toggle_settings();
+            self.open_settings();
         }
         if !self.tips {
             return;

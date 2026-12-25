@@ -2,10 +2,25 @@
 
 const DAY: u64 = 24 * 60 * 60;
 
-/// Less free space than this is low.
-pub const LOW_DISK: u64 = 10_000_000_000;
+const GB: u64 = 1_000_000_000;
+/// Less free space than this is low: what a person can choose from, and what it is at first.
+pub const LOW_DISK_CHOICES: [u64; 5] = [5 * GB, 10 * GB, 20 * GB, 50 * GB, 100 * GB];
+pub const LOW_DISK: u64 = 10 * GB;
 /// A Trash as large as this is worth a word.
-pub const FULL_TRASH: u64 = 5_000_000_000;
+pub const FULL_TRASH_CHOICES: [u64; 5] = [GB, 2 * GB, 5 * GB, 10 * GB, 20 * GB];
+pub const FULL_TRASH: u64 = 5 * GB;
+/// A connected device with less charge than this, in percent, needs a cable soon.
+pub const LOW_BATTERY: u8 = 15;
+
+/// Whether a connected disk is nearly full: less than a twentieth of it is free.
+pub fn is_nearly_full(free: u64, whole: u64) -> bool {
+    whole > 0 && free < whole / 20
+}
+
+/// Whether one app holds too much of the memory: more than a third.
+pub fn is_greedy(memory: u64, all: u64) -> bool {
+    all > 0 && memory > all / 3
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Topic {
@@ -20,13 +35,32 @@ pub enum Topic {
     ShortMemory,
     /// An app was thrown away, but its files are still here.
     AppInTrash,
+    /// A mouse, a keyboard or the like is about to run empty.
+    DeviceBattery,
+    NewDrive,
+    /// There is hardly any room left on a connected disk.
+    FullDrive,
+    /// One app takes a large part of the memory.
+    GreedyApp,
     /// A scan or a cleanup ended while the window was out of sight.
     Finished,
 }
 
 impl Topic {
-    pub const ALL: [Self; 8] =
-        [Self::Reminder, Self::Wipe, Self::LowDisk, Self::FailingDisk, Self::FullTrash, Self::ShortMemory, Self::AppInTrash, Self::Finished];
+    pub const ALL: [Self; 12] = [
+        Self::Reminder,
+        Self::Wipe,
+        Self::LowDisk,
+        Self::FailingDisk,
+        Self::FullTrash,
+        Self::ShortMemory,
+        Self::AppInTrash,
+        Self::DeviceBattery,
+        Self::NewDrive,
+        Self::FullDrive,
+        Self::GreedyApp,
+        Self::Finished,
+    ];
 
     /// Its name in CleanCraft's own files.
     pub fn key(self) -> &'static str {
@@ -38,17 +72,26 @@ impl Topic {
             Self::FullTrash => "trash",
             Self::ShortMemory => "memory",
             Self::AppInTrash => "app",
+            Self::DeviceBattery => "device",
+            Self::NewDrive => "drive",
+            Self::FullDrive => "full-drive",
+            Self::GreedyApp => "greedy",
             Self::Finished => "finished",
         }
+    }
+
+    /// Whether it is said before anybody chose. A person knows that they connected a disk.
+    pub fn speaks_at_first(self) -> bool {
+        self != Self::NewDrive
     }
 
     /// Seconds before the same is said again.
     fn quiet(self) -> u64 {
         match self {
-            Self::Reminder | Self::FullTrash => 7 * DAY,
-            Self::LowDisk | Self::FailingDisk | Self::ShortMemory => DAY,
+            Self::Reminder | Self::FullTrash | Self::FullDrive => 7 * DAY,
+            Self::LowDisk | Self::FailingDisk | Self::ShortMemory | Self::DeviceBattery | Self::GreedyApp => DAY,
             // How often this comes is set by itself.
-            Self::Wipe | Self::AppInTrash | Self::Finished => 0,
+            Self::Wipe | Self::AppInTrash | Self::NewDrive | Self::Finished => 0,
         }
     }
 
@@ -76,5 +119,8 @@ mod tests {
         }
         assert!(Topic::AppInTrash.may_speak(Some(1000), 1000));
         assert!(!is_due(1000, 7, 1000 + 7 * DAY - 1) && is_due(1000, 7, 1000 + 7 * DAY));
+        assert!(is_nearly_full(4, 100) && !is_nearly_full(5, 100) && !is_nearly_full(0, 0));
+        assert!(is_greedy(34, 100) && !is_greedy(33, 100) && !is_greedy(1, 0));
+        assert!(LOW_DISK_CHOICES.contains(&LOW_DISK) && FULL_TRASH_CHOICES.contains(&FULL_TRASH));
     }
 }

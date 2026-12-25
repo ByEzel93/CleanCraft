@@ -32,17 +32,19 @@ impl Robot {
         robot
     }
 
+    /// While the settings are open they are drawn in place of the page: here is only one window.
     fn frame(&mut self, events: Vec<Input>) {
         self.time += 0.05;
+        let size = if self.shell.settings_open() && self.time > 0.1 { self.shell.settings_window().1 } else { vec2(1200.0, 760.0) };
         let input = egui::RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 760.0))),
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
             time: Some(self.time),
             focused: self.focused,
             events,
             ..Default::default()
         };
         let shell = &mut self.shell;
-        let mut out = self.ctx.run_ui(input, |ui| shell.ui(ui));
+        let mut out = self.ctx.run_ui(input, |ui| if shell.settings_open() { shell.settings_ui(ui) } else { shell.ui(ui) });
         out.textures_delta.clear();
         self.next_frame = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     }
@@ -747,7 +749,7 @@ fn protection_leaves_every_choice_to_the_person() {
         rows[1].2 = true;
     }
     r.shell.react(Page::Protection, Event::ControlChanged);
-    assert_eq!(r.shell.session.look(), Look { depth: Depth::Deep, mail: true, disks: false, archives: true, images: true });
+    assert_eq!(r.shell.session.look(), Look { depth: Depth::Deep, mail: true, disks: false, archives: true, images: true, clouds: true });
     // One of the two excludes the other.
     if let Some(Control::Options { rows, .. }) = r.shell.flow(Page::Protection).unwrap().section.control.as_mut() {
         rows[0].2 = true;
@@ -932,16 +934,30 @@ fn hidden_rows_stay_away_until_they_are_put_back() {
     r.work();
     assert!(names(&mut r, Page::Cleanup).is_empty() && r.on_disk());
 
-    // The settings list it, and its button brings it back.
-    r.shell.toggle_settings();
+    // The settings list it, and "−" brings it back.
+    r.shell.show_settings_tab(7);
     r.wait(0.3);
-    let entries = |r: &Robot| r.shell.deeds.iter().flatten().filter(|d| matches!(d, settings::Deed::Unignore(..))).count();
-    assert_eq!((r.shell.page, entries(&r)), (Page::Settings, 1));
-    r.shell.settings.at = 4;
-    r.wait(0.2);
-    r.click(1100.0, 138.0 + 44.0 + 48.0 + 54.0 + 27.0);
-    assert_eq!(entries(&r), 0);
-    r.shell.toggle_settings();
+    assert_eq!(r.shell.session.ignored().iter().count(), 1);
+    r.click(400.0, 175.0);
+    r.click(24.0 + 220.0 + 50.0, 146.0 + 422.0 - 18.0);
+    assert_eq!(r.shell.session.ignored().iter().count(), 0);
+    // "+" asks the app for a file. All lists can be emptied at once, after a question.
+    let folder = r.shell.session.home().join("Library/Caches");
+    r.click(24.0 + 220.0 + 22.0, 146.0 + 422.0 - 18.0);
+    assert!(r.shell.asks_what_to_leave_out().is_some());
+    r.shell.leave_out(Some(folder.clone()));
+    assert_eq!(r.shell.session.ignored().iter().map(|i| i.1).collect::<Vec<_>>(), [folder.as_path()]);
+    let empty = |r: &mut Robot, key| {
+        r.click(696.0 - 27.0, 146.0 + 422.0 - 18.0);
+        r.click(696.0 - 100.0, 146.0 + 422.0 - 37.0 - 14.0);
+        assert_eq!(r.shell.session.ignored().iter().count(), 1, "nobody was asked");
+        r.key(key);
+        r.shell.session.ignored().iter().count()
+    };
+    assert_eq!((empty(&mut r, Key::Escape), empty(&mut r, Key::Enter)), (1, 0));
+    assert!(r.shell.settings_open());
+    r.key(Key::Escape);
+    assert!(!r.shell.settings_open());
     r.shell.scan();
     r.work();
     assert_eq!(names(&mut r, Page::Cleanup).len(), 1);
@@ -951,36 +967,73 @@ fn hidden_rows_stay_away_until_they_are_put_back() {
 #[test]
 fn settings_change_what_a_scan_looks_for() {
     let mut r = Robot::new();
-    r.shell.toggle_settings();
-    r.shell.settings.at = 1;
+    r.shell.show_settings_tab(2);
     r.wait(0.3);
-    let line = |r: &Robot, deed: settings::Deed| r.shell.deeds[1].iter().position(|d| *d == deed).unwrap();
-    for deed in [settings::Deed::Skip(Category::Logs), settings::Deed::Leave(cleancraft_engine::Care::Applications)] {
-        let nth = line(&r, deed);
-        let y: f32 = r.shell.settings.tabs[1].lines[..nth]
-            .iter()
-            .map(|l| {
-                if matches!(l, buton3d::pages::Line::Head(_)) {
-                    44.0
-                } else if matches!(l, buton3d::pages::Line::Note(_)) {
-                    48.0
-                } else {
-                    40.0
-                }
-            })
-            .sum();
-        r.click(800.0, 138.0 + y + 20.0);
-    }
-    let home = r.shell.session.home().to_path_buf();
-    let kept = cleancraft_engine::Prefs::load(&home);
-    assert_eq!((kept.skip.len(), kept.leave.len()), (1, 1));
-    r.shell.toggle_settings();
+    // Smart Care's fourth module, then Cleanup, its first branch, and the third kind in that.
+    let row = |nth: f32| 88.0 + 24.0 + 34.0 + 38.0 + 6.0 + 36.0 * nth + 18.0;
+    r.click(330.0, row(3.0));
+    let kept = |r: &Robot| cleancraft_engine::Prefs::load(r.shell.session.home());
+    assert_eq!(kept(&r).leave, [cleancraft_engine::Care::Applications].into());
+    r.click(80.0, 146.0 + 43.0 + 34.0 + 16.0);
+    r.click(272.0, row(0.0));
+    let kind = |nth: f32| row(0.0) + 18.0 + 30.0 * nth + 15.0;
+    r.click(400.0, kind(2.0));
+    assert_eq!(kept(&r).skip, [Category::Logs].into());
+    // The box of a branch that is partly on turns it all on, then all off.
+    r.click(300.0, row(0.0));
+    assert!(kept(&r).skip.is_empty());
+    r.click(300.0, row(0.0));
+    assert!(kept(&r).skip.len() == 10 && !kept(&r).skip.contains(&Category::Xcode));
+    r.click(300.0, row(0.0));
+    r.click(400.0, kind(2.0));
+    r.shell.close_settings();
     r.round();
     r.work();
     let found = &r.shell.session.report(Part::Care).items;
     assert!(!found.is_empty() && found.iter().all(|i| i.category != Category::Logs));
     let note = |r: &mut Robot, nth: usize| r.shell.flow(Page::SmartCare).unwrap().section.groups[nth].headline.quiet.clone();
     assert_eq!([note(&mut r, 3), note(&mut r, 4)], ["in Settings", "your Downloads folder is tidy"]);
+}
+
+/// Every control of every tab does something, and only what it says.
+#[test]
+fn every_control_of_the_settings_has_a_deed() {
+    use buton3d::pages::settings::{Body, Change, Line};
+    let mut r = Robot::new();
+    r.shell.open_settings();
+    let mut lines = Vec::new();
+    for tab in &r.shell.settings.tabs {
+        match &tab.body {
+            Body::Plain(parts) => lines.extend(parts.iter().flat_map(|p| p.lines.clone())),
+            Body::Beside(side, parts) => {
+                lines.extend(side.switch.map(|(key, on)| Line::check(key, "switch", on)));
+                lines.extend(parts.iter().flat_map(|p| p.lines.clone()));
+            }
+            _ => {}
+        }
+    }
+    let mut changes = Vec::new();
+    for line in lines {
+        match line {
+            Line::Check { key, on, menu, .. } => {
+                changes.push(Change::On(key, !on));
+                changes.extend(menu.map(|(key, menu)| Change::Picked(key, (menu.picked + 1) % menu.options.len())));
+            }
+            Line::Pick { key, menu, .. } => changes.push(Change::Picked(key, (menu.picked + 1) % menu.options.len())),
+            Line::State { .. } | Line::Fact { .. } | Line::Note(_) => {}
+        }
+    }
+    assert!(changes.len() > 25, "{}", changes.len());
+    let prefs = r.shell.session.prefs().clone();
+    for change in changes {
+        let (Change::On(key, _) | Change::Picked(key, _) | Change::Pressed(key)) = change;
+        let commands = r.shell.deeds[key].answer(change, &prefs).commands;
+        let changed = |c: &Command| match c {
+            Command::Prefer(new) => *new != prefs,
+            c => matches!(c, Command::StartAtLogin(_)),
+        };
+        assert!(commands.len() == 1 && commands.iter().all(changed), "{change:?} {commands:?}");
+    }
 }
 
 /// Sorting and filtering change what is seen, and the buttons above the list only touch that.

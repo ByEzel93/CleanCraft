@@ -2,7 +2,7 @@
 //! Only what differs from the start is written down.
 use crate::threats::Look;
 use cleancraft_core::Category;
-use cleancraft_core::alerts::Topic;
+use cleancraft_core::alerts::{FULL_TRASH, FULL_TRASH_CHOICES, LOW_DISK, LOW_DISK_CHOICES, Topic};
 use cleancraft_core::protection::Depth;
 use std::collections::BTreeSet;
 use std::fs;
@@ -66,6 +66,7 @@ impl Language {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Remind {
     Never,
+    ThreeDays,
     #[default]
     Weekly,
     Fortnightly,
@@ -76,6 +77,7 @@ impl Remind {
     pub(crate) fn days(self) -> Option<u64> {
         match self {
             Self::Never => None,
+            Self::ThreeDays => Some(3),
             Self::Weekly => Some(7),
             Self::Fortnightly => Some(14),
             Self::Monthly => Some(30),
@@ -85,6 +87,7 @@ impl Remind {
     fn key(self) -> &'static str {
         match self {
             Self::Never => "never",
+            Self::ThreeDays => "three-days",
             Self::Weekly => "weekly",
             Self::Fortnightly => "fortnightly",
             Self::Monthly => "monthly",
@@ -92,7 +95,7 @@ impl Remind {
     }
 
     fn of(key: &str) -> Self {
-        [Self::Weekly, Self::Fortnightly, Self::Monthly].into_iter().find(|r| r.key() == key).unwrap_or(Self::Never)
+        [Self::ThreeDays, Self::Weekly, Self::Fortnightly, Self::Monthly].into_iter().find(|r| r.key() == key).unwrap_or(Self::Never)
     }
 }
 
@@ -117,6 +120,16 @@ pub struct Prefs {
     pub quiet: BTreeSet<Topic>,
     /// New files are looked at as they come in.
     pub live: bool,
+    /// Once a day a quick look for threats, without a window.
+    pub patrol: bool,
+    /// Less free space than this is worth a word, and a Trash larger than that.
+    pub low_disk: u64,
+    pub full_trash: u64,
+    /// The icon stays in the Dock while there is no window.
+    pub dock: bool,
+    /// The menu in the menu bar offers what would do the Mac good, and lists connected disks and devices.
+    pub hints: bool,
+    pub drives: bool,
 }
 
 impl Default for Prefs {
@@ -124,7 +137,7 @@ impl Default for Prefs {
         Self {
             skip: BTreeSet::new(),
             leave: BTreeSet::new(),
-            look: Look { mail: true, archives: true, images: true, ..Look::default() },
+            look: Look { mail: true, archives: true, images: true, clouds: true, ..Look::default() },
             motion: Motion::default(),
             language: Language::default(),
             sounds: true,
@@ -132,8 +145,14 @@ impl Default for Prefs {
             remind: Remind::default(),
             wipe: Remind::Never,
             stars: BTreeSet::new(),
-            quiet: BTreeSet::new(),
+            quiet: Topic::ALL.into_iter().filter(|t| !t.speaks_at_first()).collect(),
             live: true,
+            patrol: true,
+            low_disk: LOW_DISK,
+            full_trash: FULL_TRASH,
+            dock: true,
+            hints: true,
+            drives: true,
         }
     }
 }
@@ -153,6 +172,9 @@ impl Prefs {
         let mut prefs = Self::default();
         for (name, value) in fs::read_to_string(file(home)).unwrap_or_default().lines().filter_map(|l| l.split_once('\t')) {
             let on = value == "on";
+            let topic = || Topic::ALL.into_iter().find(|t| t.key() == value);
+            // Only sizes that can be chosen.
+            let size = |choices: [u64; 5], first| value.parse().ok().filter(|v| choices.contains(v)).unwrap_or(first);
             match name {
                 "skip" => prefs.skip.extend(Category::ALL.into_iter().find(|c| c.key() == value)),
                 "leave" => prefs.leave.extend(Care::ALL.into_iter().find(|c| c.key() == value)),
@@ -165,7 +187,15 @@ impl Prefs {
                 "sounds" => prefs.sounds = on,
                 "menu" => prefs.menu = on,
                 "live" => prefs.live = on,
-                "quiet" => prefs.quiet.extend(Topic::ALL.into_iter().find(|t| t.key() == value)),
+                "clouds" => prefs.look.clouds = on,
+                "patrol" => prefs.patrol = on,
+                "dock" => prefs.dock = on,
+                "hints" => prefs.hints = on,
+                "drives" => prefs.drives = on,
+                "low-disk" => prefs.low_disk = size(LOW_DISK_CHOICES, LOW_DISK),
+                "full-trash" => prefs.full_trash = size(FULL_TRASH_CHOICES, FULL_TRASH),
+                "quiet" => prefs.quiet.extend(topic()),
+                "say" => prefs.quiet.retain(|t| topic() != Some(*t)),
                 "remind" => prefs.remind = Remind::of(value),
                 "wipe" => prefs.wipe = Remind::of(value),
                 "star" => {
@@ -186,9 +216,14 @@ impl Prefs {
             ("images", self.look.images, start.look.images),
             ("mail", self.look.mail, start.look.mail),
             ("disks", self.look.disks, start.look.disks),
+            ("clouds", self.look.clouds, start.look.clouds),
             ("sounds", self.sounds, start.sounds),
             ("menu", self.menu, start.menu),
             ("live", self.live, start.live),
+            ("patrol", self.patrol, start.patrol),
+            ("dock", self.dock, start.dock),
+            ("hints", self.hints, start.hints),
+            ("drives", self.drives, start.drives),
         ];
         lines.extend(flags.into_iter().filter(|(_, now, first)| now != first).map(|(name, now, _)| (name, if now { "on" } else { "off" })));
         match self.look.depth {
@@ -201,7 +236,11 @@ impl Prefs {
             Motion::On => lines.push(("motion", "on")),
             Motion::Off => lines.push(("motion", "off")),
         }
-        lines.extend(self.quiet.iter().map(|t| ("quiet", t.key())));
+        lines.extend(self.quiet.difference(&start.quiet).map(|t| ("quiet", t.key())));
+        lines.extend(start.quiet.difference(&self.quiet).map(|t| ("say", t.key())));
+        let sizes = [("low-disk", self.low_disk, start.low_disk), ("full-trash", self.full_trash, start.full_trash)];
+        let sizes: Vec<_> = sizes.into_iter().filter(|(_, now, first)| now != first).map(|(name, now, _)| (name, now.to_string())).collect();
+        lines.extend(sizes.iter().map(|(name, now)| (*name, now.as_str())));
         let reminders = [("remind", self.remind, start.remind), ("wipe", self.wipe, start.wipe)];
         lines.extend(reminders.into_iter().filter(|(_, now, first)| now != first).map(|(name, now, _)| (name, now.key())));
         lines.extend(self.stars.iter().map(|s| ("star", s.as_str())));
@@ -222,19 +261,29 @@ mod tests {
         let prefs = Prefs {
             skip: [Category::Logs, Category::Xcode].into(),
             leave: [Care::Clutter].into(),
-            look: Look { depth: Depth::Quick, mail: false, disks: false, archives: false, images: true },
+            look: Look { depth: Depth::Quick, mail: false, disks: false, archives: false, images: true, clouds: false },
             motion: Motion::Off,
             language: Language::Turkish,
             sounds: false,
             menu: false,
-            remind: Remind::Monthly,
+            remind: Remind::ThreeDays,
             wipe: Remind::Fortnightly,
             stars: ["wipe".to_owned(), "browser".to_owned()].into(),
             quiet: [Topic::LowDisk, Topic::Finished].into(),
             live: false,
+            patrol: false,
+            low_disk: 50_000_000_000,
+            full_trash: 1_000_000_000,
+            dock: false,
+            hints: false,
+            drives: false,
         };
         prefs.save(home.path()).unwrap();
         assert_eq!(Prefs::load(home.path()), prefs);
+        // `quiet` above leaves this one out, so it is said although it isn't at first.
+        assert!(Prefs::default().quiet.contains(&Topic::NewDrive));
+        fs::write(file(home.path()), "low-disk\t7\nfull-trash\tmuch\n").unwrap();
+        assert_eq!(Prefs::load(home.path()), Prefs::default());
         Prefs::default().save(home.path()).unwrap();
         assert_eq!((fs::read_to_string(file(home.path())).unwrap(), Prefs::load(home.path())), (String::new(), Prefs::default()));
     }
