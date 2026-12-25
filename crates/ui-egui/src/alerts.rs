@@ -27,6 +27,10 @@ pub fn text(alert: &Alert) -> [String; 2] {
         Alert::GreedyApp(name, memory) => {
             [fill("{} takes a lot of memory", &[name]), fill("It holds {}. Quitting it or opening it again frees that.", &[&size_text(*memory)])]
         }
+        Alert::BusyApp(name, load) => [
+            fill("{} keeps your Mac busy", &[name]),
+            fill("It works in the background and takes {}% of a processor core. Quit it if it isn't doing something for you.", &[&load.to_string()]),
+        ],
         Alert::Threat(name, file) => {
             let file = file.file_name().unwrap_or_default().to_string_lossy();
             [tr("Malware found!").to_owned(), fill("{} is known as {}. Don't open it. Protection removes it.", &[&file, name])]
@@ -42,7 +46,7 @@ pub fn page(alert: &Alert) -> Page {
         Alert::DeviceBattery(..) => Page::SmartCare,
         Alert::LowDisk(_) | Alert::FullTrash(_) => Page::Cleanup,
         Alert::FailingDisk | Alert::NewDrive(_) | Alert::FullDrive(..) => Page::DiskMap,
-        Alert::ShortMemory | Alert::GreedyApp(..) => Page::Performance,
+        Alert::ShortMemory | Alert::GreedyApp(..) | Alert::BusyApp(..) => Page::Performance,
         Alert::AppInTrash(_) => Page::Applications,
         Alert::Threat(..) => Page::Protection,
     }

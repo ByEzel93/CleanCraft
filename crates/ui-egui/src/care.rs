@@ -43,6 +43,12 @@ pub fn family(category: Category) -> Family {
             tr("Universal Binaries"),
             tr("Parts of apps for other Macs and languages. The app is swapped for a smaller copy that keeps its signature."),
         ),
+        Category::OldVersions => {
+            family(Icon::Copy, tr("Old App Versions"), tr("What the last update of a browser or another app left behind. The version you use stays."))
+        }
+        Category::HalfDownloads => {
+            family(Icon::Halves, tr("Unfinished Downloads"), tr("Downloads that stopped halfway and that nobody went on with for a week."))
+        }
         Category::Xcode => {
             family(Icon::Code, tr("Xcode Junk"), tr("Build results, device files and simulators. Xcode makes most of them again, which takes a while."))
         }

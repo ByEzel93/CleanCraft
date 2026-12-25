@@ -25,6 +25,10 @@ pub enum Category {
     DeletedUsers,
     /// What apps carry for other kinds of Macs and in languages nobody here reads.
     AppExtras,
+    /// Versions of an app that its last update left behind.
+    OldVersions,
+    /// Downloads that were never finished.
+    HalfDownloads,
     Xcode,
     DevTools,
     AiTools,
@@ -54,7 +58,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::Threats,
         Self::BrowserData,
         Self::CloudFiles,
@@ -68,6 +72,8 @@ impl Category {
         Self::OldBackups,
         Self::DeletedUsers,
         Self::AppExtras,
+        Self::OldVersions,
+        Self::HalfDownloads,
         Self::Xcode,
         Self::DevTools,
         Self::AiTools,
@@ -115,6 +121,8 @@ impl Category {
             Self::OldBackups => "Old iPhone and iPad backups",
             Self::DeletedUsers => "Folders of deleted users",
             Self::AppExtras => "Unneeded parts of apps",
+            Self::OldVersions => "Old versions of apps",
+            Self::HalfDownloads => "Unfinished downloads",
             Self::Trash => "Trash",
             Self::UnusedApps => "Unused apps",
             Self::Apps => "Apps",
@@ -151,6 +159,8 @@ impl Category {
             Self::OldBackups => "old-backups",
             Self::DeletedUsers => "deleted-users",
             Self::AppExtras => "app-extras",
+            Self::OldVersions => "old-versions",
+            Self::HalfDownloads => "half-downloads",
             Self::Trash => "trash",
             Self::UnusedApps => "unused-apps",
             Self::Apps => "apps",
@@ -199,6 +209,16 @@ pub enum Pick {
     WrittenOff,
     /// Simulators whose system is no longer installed.
     DeadSimulators,
+    /// Engines of a browser older than the one the browser itself says it uses.
+    OldEngines,
+    /// Folders named after a version, like `2.1.9` or `WebStorm2025.2`, that have a newer one beside them.
+    Superseded,
+    /// What browsers and download tools call a file they haven't finished, untouched for a week.
+    Unfinished,
+    /// Films for the desktop picture and the screen saver that neither of them uses.
+    SpareFilms,
+    /// Tools that `npx` fetched to run them.
+    NpxTools,
     /// Logs that were closed and put aside: `system.log.3.gz`, `keybagd.log.0`.
     ClosedLogs,
 }
@@ -214,6 +234,8 @@ pub enum Base {
     Homebrew,
     /// `/Users`, where everybody's home folder is.
     Users,
+    /// The folders for apps: `/Applications`, and the one in the home folder.
+    Apps,
     /// The person's own cache folder outside the home folder, `getconf DARWIN_USER_CACHE_DIR`.
     UserCache,
 }
@@ -251,6 +273,9 @@ impl Rule {
     }
     const fn of_homebrew(self) -> Self {
         Self { base: Base::Homebrew, ..self }
+    }
+    const fn among_apps(self) -> Self {
+        Self { base: Base::Apps, ..self }
     }
     const fn among_users(self) -> Self {
         Self { base: Base::Users, ..self }
@@ -321,7 +346,9 @@ pub fn is_apple(name: &str) -> bool {
 }
 
 use Category::{AiModels, AiTools, AppCaches, BrokenAgents, DevTools, DiskImages, Logs, MailDownloads, SystemCaches, SystemLogs, Trash, Xcode};
-use Pick::{Attachments, Children, Chromium, ClosedLogs, DeadAgents, DeadSimulators, Files, Named, OldKegs, OldVersions, WrittenOff};
+use Pick::{
+    Attachments, Children, Chromium, ClosedLogs, DeadAgents, DeadSimulators, Files, Named, NpxTools, OldEngines, OldKegs, OldVersions, Superseded, WrittenOff,
+};
 use Safety::{Review, Safe};
 
 const XCODE: &str = "com.apple.dt.Xcode";
@@ -338,6 +365,9 @@ pub const RULES: &[Rule] = &[
     rule(Xcode, "Library/Developer/Xcode/* Device Logs", Children, Review).of(XCODE),
     rule(Xcode, "Library/Developer/Xcode/DocumentationCache", Children, Review).of(XCODE),
     rule(Xcode, "Library/Developer/Xcode/Archives", Children, Review).of(XCODE),
+    rule(Xcode, "Library/Developer/Xcode/UserData", Named(&["Previews"]), Review).of(XCODE),
+    // Simulators that Xcode copied to run tests side by side.
+    rule(Xcode, "Library/Developer/XCTestDevices", Children, Review).of(XCODE).named("XCTest"),
     rule(Xcode, "clang", Children, Review).in_user_cache().named("Clang"),
     rule(DevTools, "Library/Caches/Homebrew", Children, Safe).of("brew").named("Homebrew"),
     rule(DevTools, "Library/Caches/go-build", Children, Safe).of("go").named("Go"),
@@ -361,6 +391,24 @@ pub const RULES: &[Rule] = &[
     rule(DevTools, ".composer/cache", Children, Review).named("Composer"),
     rule(DevTools, ".cocoapods/repos", Children, Review).of("pod").named("CocoaPods"),
     rule(DevTools, ".cache/prisma", Children, Review).named("Prisma"),
+    rule(DevTools, ".npm/_npx", NpxTools, Review).of("npx").named("npx"),
+    rule(DevTools, ".cache/node", Named(&["corepack"]), Review).named("Node"),
+    rule(DevTools, ".cache/selenium", Children, Review).named("Selenium"),
+    rule(DevTools, ".cache/pre-commit", Children, Review).of("pre-commit").named("pre-commit"),
+    rule(DevTools, ".yarn/berry", Named(&["cache"]), Review).of("yarn").named("Yarn"),
+    // Maven also keeps here what somebody built on this Mac for other projects.
+    rule(DevTools, ".m2", Named(&["repository"]), Review).named("Maven"),
+    rule(DevTools, ".ivy2", Named(&["cache"]), Review).named("Ivy"),
+    rule(DevTools, ".nuget", Named(&["packages"]), Review).of("dotnet").named("NuGet"),
+    rule(DevTools, ".pub-cache", Named(&["hosted"]), Review).of("dart").named("Dart"),
+    rule(DevTools, ".terraform.d", Named(&["plugin-cache"]), Review).of("terraform").named("Terraform"),
+    rule(DevTools, "miniconda3", Named(&["pkgs"]), Review).of("conda").named("Conda"),
+    rule(DevTools, "anaconda3", Named(&["pkgs"]), Review).of("conda").named("Conda"),
+    rule(DevTools, "miniforge3", Named(&["pkgs"]), Review).of("conda").named("Conda"),
+    // The memory of a phone as it was when its emulator was closed. Without it the phone starts from scratch, with
+    // everything that is saved on it.
+    rule(DevTools, ".android/avd/*.avd", Named(&["snapshots"]), Review),
+    rule(DevTools, ".android", Named(&["cache", "build-cache"]), Review).named("Android"),
     // What the editor fetched to install an extension, and its program in a faster form, once for every version.
     rule(DevTools, "Library/Application Support/Code", Named(&["CachedData", "CachedExtensionVSIXs"]), Review).named("VS Code"),
     rule(DevTools, "Library/Application Support/Cursor", Named(&["CachedData", "CachedExtensionVSIXs"]), Review).named("Cursor"),
@@ -378,6 +426,13 @@ pub const RULES: &[Rule] = &[
     rule(AiTools, ".claude/shell-snapshots", Children, Safe).of("claude").named("Claude Code"),
     rule(AiTools, ".local/share/claude/versions", OldVersions(".local/bin/claude"), Safe).named("Claude Code"),
     rule(AiTools, ".codex/cache", Named(&["codex_apps_tools", "codex_apps_server_info"]), Safe).of("codex").named("Codex"),
+    rule(AiTools, ".codex/packages/standalone/releases", OldVersions(".codex/packages/standalone/current"), Safe).named("Codex"),
+    // Python, Node and Office tools that Codex fetches when a task needs them.
+    rule(AiTools, ".cache/codex-runtimes", Children, Review).of("codex").named("Codex"),
+    rule(AiTools, "Library/Application Support/Claude/claude-code", Superseded, Review).named("Claude"),
+    rule(AiTools, "Library/Application Support/Claude/claude-code-vm", Superseded, Review).named("Claude"),
+    // Films of what the agent did in its browser.
+    rule(AiTools, ".gemini/antigravity*", Named(&["browser_recordings"]), Review).of("Antigravity"),
     rule(AiTools, ".codex/tmp", Children, Safe).of("codex").named("Codex"),
     rule(AiTools, ".local/share/opencode/log", Children, Safe).of("opencode").named("opencode"),
     // The browsers that AI agents drive.
@@ -388,10 +443,16 @@ pub const RULES: &[Rule] = &[
     rule(AiModels, ".ollama/models", Children, Review).named("Ollama"),
     rule(AiModels, ".lmstudio/models", Children, Review).named("LM Studio"),
     rule(AiModels, ".cache/huggingface/hub", Children, Review).named("Hugging Face"),
+    rule(AiModels, ".cache/torch", Named(&["hub"]), Review).named("PyTorch"),
+    rule(AiModels, ".cache/whisper", Children, Review).named("Whisper"),
     rule(MailDownloads, "Library/Containers/com.apple.mail/Data/Library/Mail Downloads", Attachments, Review),
     rule(MailDownloads, "Library/Mail Downloads", Attachments, Review),
     rule(DiskImages, "Downloads", INSTALLERS, Review),
     rule(DiskImages, "Desktop", INSTALLERS, Review),
+    rule(Category::HalfDownloads, "Downloads", Pick::Unfinished, Review),
+    // The browser clears them itself the next time it is opened after an update, if nothing goes wrong.
+    rule(Category::OldVersions, "*.app/Contents/Frameworks/*.framework/Versions", OldEngines, Review).among_apps(),
+    rule(Category::OldVersions, "Library/Application Support/JetBrains", Superseded, Review).named("JetBrains"),
     rule(BrokenAgents, "Library/LaunchAgents", DeadAgents, Review),
     rule(Category::BrokenPreferences, "Library/Preferences", Pick::BrokenPreferences, Review),
     rule(Category::BrokenPreferences, "Library/Preferences/ByHost", Pick::BrokenPreferences, Review),
@@ -401,6 +462,7 @@ pub const RULES: &[Rule] = &[
     // Media that is fetched again when it is needed, which can take long.
     rule(AppCaches, "Library/Application Support/Spotify/PersistentCache", Children, Review).of("com.spotify.client").named("Spotify"),
     rule(AppCaches, "Library/Application Support/Adobe/Common", Named(&["Media Cache", "Media Cache Files"]), Review).named("Adobe"),
+    rule(AppCaches, "Library/Application Support/com.apple.wallpaper/aerials/videos", Pick::SpareFilms, Review).named("Aerials"),
     rule(AppCaches, "Library/Application Support/*", Chromium, Safe),
     rule(AppCaches, "Library/Containers/*/Data/Library/Caches", Children, Safe),
     rule(AppCaches, "Library/Caches", Children, Safe),

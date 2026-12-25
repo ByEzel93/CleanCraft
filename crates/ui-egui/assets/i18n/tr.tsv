@@ -920,3 +920,29 @@ New files are checked as they arrive, and once a day CleanCraft looks for threat
 {} is running empty	{} aygıtının pili azaldı
 {} takes a lot of memory	{} çok bellek kullanıyor
 {}% are left. Charge it soon.	%{} kaldı. Yakında şarj et.
+Old versions of apps	Uygulamaların eski sürümleri
+Unfinished downloads	Yarım kalmış indirmeler
+Old App Versions	Eski Uygulama Sürümleri
+What the last update of a browser or another app left behind. The version you use stays.	Tarayıcı ya da başka bir uygulama güncellenince geride kalanlar. Kullandığın sürüm yerinde kalır.
+Unfinished Downloads	Yarım Kalan İndirmeler
+Downloads that stopped halfway and that nobody went on with for a week.	Yarıda kalmış ve bir haftadır devam ettirilmemiş indirmeler.
+Refresh the previews of files	Dosya önizlemelerini yenile
+For when Finder shows a wrong or an empty preview. The small pictures come back as you open your folders.	Finder yanlış ya da boş önizleme gösterdiğinde işe yarar. Küçük resimler klasörlerini açtıkça geri gelir.
+Tidy up the “Open With” menu	“Birlikte Aç” menüsünü toparla
+For when it lists apps twice, or apps that are gone. Your choices of what opens a file stay.	Uygulamalar iki kez ya da silindiği hâlde göründüğünde işe yarar. Hangi dosyayı neyin açacağına dair seçimlerin kalır.
+{} of memory	{} bellek
+{}% of a core	çekirdeğin %{} kadarı
+Busy Apps	Meşgul Uygulamalar
+These open apps keep your Mac busy right now. They are asked to quit, so you can save your work first.	Şu an Mac'ini en çok bu açık uygulamalar yoruyor. Kapanmaları rica edilir, yani önce işini kaydedebilirsin.
+{} Busy App	{} Meşgul Uygulama
+{} Busy Apps	{} Meşgul Uygulama
+it is still open, maybe with a question for you	hâlâ açık, belki sana bir şey soruyor
+{} keeps your Mac busy	{} Mac'ini yoruyor
+It works in the background and takes {}% of a processor core. Quit it if it isn't doing something for you.	Arka planda çalışıyor ve bir işlemci çekirdeğinin %{} kadarını kullanıyor. Senin için bir iş yapmıyorsa kapat.
+CleanCraft wants to change how sudo asks for your password.	CleanCraft, sudo'nun parolanı sorma şeklini değiştirmek istiyor.
+Use Touch ID for sudo in the terminal	Terminalde sudo için Touch ID kullan
+The password still works. macOS asks for it once to change this.	Parola da çalışmaya devam eder. macOS bunu değiştirmek için parolayı bir kez sorar.
+Leave no .DS_Store files on network and USB disks	Ağ ve USB disklerinde .DS_Store dosyası bırakma
+Finder keeps the look of a folder in them. It counts after you log in again.	Finder klasörün görünümünü bu dosyalarda tutar. Oturumu yeniden açtıktan sonra geçerli olur.
+Tell me when an app keeps the processor busy in the background	Bir uygulama arka planda işlemciyi yorunca haber ver
+That is a whole processor core or more, for ten minutes.	Yani on dakika boyunca en az bir işlemci çekirdeğinin tamamı.

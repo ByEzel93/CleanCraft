@@ -22,6 +22,17 @@ pub fn is_greedy(memory: u64, all: u64) -> bool {
     all > 0 && memory > all / 3
 }
 
+/// Whether an app is worth a look when the Mac is slow: it takes half a core, or a tenth of the memory.
+/// `load` is in percent of one core.
+pub fn is_busy(load: f32, memory: u64, all: u64) -> bool {
+    load >= 50.0 || (all > 0 && memory > all / 10)
+}
+
+/// Whether an app that isn't in front works too hard: a whole core or more.
+pub fn is_restless(load: f32) -> bool {
+    load >= 100.0
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Topic {
     /// It has been a while since the last cleanup.
@@ -42,12 +53,14 @@ pub enum Topic {
     FullDrive,
     /// One app takes a large part of the memory.
     GreedyApp,
+    /// An app that isn't in front keeps the processor busy.
+    BusyApp,
     /// A scan or a cleanup ended while the window was out of sight.
     Finished,
 }
 
 impl Topic {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Reminder,
         Self::Wipe,
         Self::LowDisk,
@@ -59,6 +72,7 @@ impl Topic {
         Self::NewDrive,
         Self::FullDrive,
         Self::GreedyApp,
+        Self::BusyApp,
         Self::Finished,
     ];
 
@@ -76,6 +90,7 @@ impl Topic {
             Self::NewDrive => "drive",
             Self::FullDrive => "full-drive",
             Self::GreedyApp => "greedy",
+            Self::BusyApp => "busy",
             Self::Finished => "finished",
         }
     }
@@ -89,7 +104,7 @@ impl Topic {
     fn quiet(self) -> u64 {
         match self {
             Self::Reminder | Self::FullTrash | Self::FullDrive => 7 * DAY,
-            Self::LowDisk | Self::FailingDisk | Self::ShortMemory | Self::DeviceBattery | Self::GreedyApp => DAY,
+            Self::LowDisk | Self::FailingDisk | Self::ShortMemory | Self::DeviceBattery | Self::GreedyApp | Self::BusyApp => DAY,
             // How often this comes is set by itself.
             Self::Wipe | Self::AppInTrash | Self::NewDrive | Self::Finished => 0,
         }

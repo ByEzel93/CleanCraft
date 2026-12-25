@@ -601,7 +601,7 @@ fn performance_lists_tasks_and_background_items() {
     assert_eq!(r.stage(Page::Performance), Stage::Results);
     let flow = r.shell.flow(Page::Performance).unwrap();
     assert_eq!(flow.section.found, "2 suggested tasks are ready");
-    assert_eq!(flow.section.groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [5, 0, 1, 0, 0]);
+    assert_eq!(flow.section.groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [7, 0, 1, 0, 0, 0]);
     assert_eq!(flow.targets().iter().map(|(_, i)| i.name.as_str()).collect::<Vec<_>>(), ["Forget remembered web addresses", "Free up purgeable space"]);
     let row = flow.section.groups[2].items[0].clone();
     assert_eq!((row.name.as_str(), row.detail.as_str(), row.picked), ("com.me.backup", "Starts at login", false));
@@ -620,7 +620,7 @@ fn performance_lists_tasks_and_background_items() {
     let rows = &r.shell.flow(Page::Performance).unwrap().section.groups;
     assert_eq!(rows[0].items[0].detail, "only for your own home folder");
     assert_eq!(rows[2].items[0].detail, "changed since the scan");
-    assert_eq!(r.shell.note.as_ref().unwrap().0, "6 tasks weren't done");
+    assert_eq!(r.shell.note.as_ref().unwrap().0, "8 tasks weren't done");
     assert!(agents.join("com.me.backup.plist").exists() && r.shell.tally.rows == 0);
 }
 
@@ -983,7 +983,7 @@ fn settings_change_what_a_scan_looks_for() {
     r.click(300.0, row(0.0));
     assert!(kept(&r).skip.is_empty());
     r.click(300.0, row(0.0));
-    assert!(kept(&r).skip.len() == 10 && !kept(&r).skip.contains(&Category::Xcode));
+    assert!(kept(&r).skip.len() == 12 && !kept(&r).skip.contains(&Category::Xcode));
     r.click(300.0, row(0.0));
     r.click(400.0, kind(2.0));
     r.shell.close_settings();
@@ -993,6 +993,15 @@ fn settings_change_what_a_scan_looks_for() {
     assert!(!found.is_empty() && found.iter().all(|i| i.category != Category::Logs));
     let note = |r: &mut Robot, nth: usize| r.shell.flow(Page::SmartCare).unwrap().section.groups[nth].headline.quiet.clone();
     assert_eq!([note(&mut r, 3), note(&mut r, 4)], ["in Settings", "your Downloads folder is tidy"]);
+}
+
+/// A setting of macOS isn't one of CleanCraft's own, and macOS asks for the password with a reason.
+#[test]
+fn a_setting_of_macos_goes_to_macos() {
+    use buton3d::pages::settings::Change;
+    use cleancraft_engine::{Command, Prefs, Tweak};
+    let outcome = crate::settings::Deed::Tweak(Tweak::Touch).answer(Change::On(0, true), &Prefs::default());
+    assert!(matches!(&outcome.commands[..], [Command::Tweak(Tweak::Touch(true), question)] if question.contains("sudo")));
 }
 
 /// Every control of every tab does something, and only what it says.
