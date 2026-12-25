@@ -384,6 +384,15 @@ pub fn outcome(moved: u64, erased: u64) -> String {
     }
 }
 
+/// How to get things back. `photos` says whether pictures from the Photos app are among them.
+pub fn undoing(photos: bool) -> &'static str {
+    if photos {
+        tr("You can put files back from the Trash until you empty it. Pictures from the Photos app stay there for 30 days under Recently Deleted.")
+    } else {
+        tr("You can put items back from the Trash until you empty it.")
+    }
+}
+
 /// The words for a scan that ends in moving things to the Trash.
 fn cleaning(start: Section) -> Section {
     Section {
@@ -399,7 +408,7 @@ fn cleaning(start: Section) -> Section {
         empty_note: tr("There are no unneeded files to clean up.").into(),
         verb: tr("Clean Up").into(),
         unit: tr("items").into(),
-        confirm: Some([tr("Move {} to the Trash?").into(), tr("You can put items back from the Trash until you empty it.").into()]),
+        confirm: Some([tr("Move {} to the Trash?").into(), undoing(false).into()]),
         warning: tr("macOS asks for your password. You can put items back from the Trash until you empty it.").into(),
         forever: Some([
             tr("Clean up {}?").into(),

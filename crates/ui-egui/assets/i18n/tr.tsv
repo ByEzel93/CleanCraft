@@ -621,7 +621,7 @@ Wi-Fi Networks	Wi-Fi Ağları
 Forget	Unut
 networks	ağ
 What is in your Downloads folder, and which app it came with. Smart picks what nobody touched for 30 days.	İndirilenler klasöründekiler ve hangi uygulamayla geldikleri. Akıllı seçim, 30 gündür dokunulmayanları işaretler.
-Pictures that look alike. The sharpest one with the most detail stays.	Birbirine benzeyen resimler. En net ve en ayrıntılı olanı kalır.
+Pictures that look alike, also in the Photos app. The sharpest one with the most detail stays.	Birbirine benzeyen resimler, Fotoğraflar uygulamasındakiler de dahil. En net ve en ayrıntılı olan kalır.
 Keep this one instead	Bunun yerine bunu bırak
 Blurry	Bulanık
 Noisy	Kumlu
@@ -851,3 +851,11 @@ Failing disk	Bozulan disk
 The disk itself warns that it may break soon.	Disk yakında bozulabileceğini kendisi haber veriyor.
 macOS notes where every download came from, even when the file is long gone. The files themselves stay.	macOS her indirmenin nereden geldiğini not eder, dosya çoktan silinmiş olsa bile. Dosyaların kendisi kalır.
 Homebrew still counts it as installed	Homebrew hâlâ kurulu sanıyor
+{} in the Photos app	Fotoğraflar uygulamasında {}
+Photos asks once more and keeps it for 30 days under Recently Deleted.	Fotoğraflar bir kez daha sorar ve 30 gün Son Silinenler'de tutar.
+Photos app	Fotoğraflar uygulaması
+Those Photos has too	Fotoğraflar'da da olanlar
+Turn on CleanCraft under Photos to find similar pictures there too.	Benzer resimleri orada da bulmak için Fotoğraflar altında CleanCraft'ı aç.
+Look into the Photos app	Fotoğraflar uygulamasına da bak
+You can put files back from the Trash until you empty it. Pictures from the Photos app stay there for 30 days under Recently Deleted.	Dosyaları, Çöp'ü boşaltana kadar geri alabilirsin. Fotoğraflar uygulamasındaki resimler 30 gün Son Silinenler'de kalır.
+you kept it when Photos asked	Fotoğraflar sorunca silmedin

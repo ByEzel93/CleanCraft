@@ -20,7 +20,7 @@ use buton3d::{Icon, Theme};
 use cleancraft_core::Category;
 use cleancraft_core::alerts::Topic;
 use cleancraft_core::startup::Task;
-use cleancraft_engine::{Alert, Care, Command, Face, Favour, ICON_SIDE, Motion, OpenApp, Part, Phase, Picture, Session, Shelf, Speed, Work};
+use cleancraft_engine::{Access, Alert, Care, Command, Face, Favour, ICON_SIDE, Motion, OpenApp, Part, Phase, Picture, Session, Shelf, Speed, Work};
 use egui::load::SizedTexture;
 use egui::{Align2, Color32, Rect, Sense, TextureHandle, Ui, UiBuilder, ViewportCommand, pos2, vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -111,6 +111,8 @@ enum Tip {
     OpenTrash,
     /// Let this app remove others.
     AppManagement,
+    /// Let it look at the pictures in Photos.
+    Photos,
     Cleanup,
     Nothing,
 }
@@ -1299,7 +1301,13 @@ impl Shell {
             _ => care::groups(report, home),
         };
         let (blocked, offline) = (report.blocked.len(), report.offline);
+        let warns = pages::undoing(report.items.iter().any(cleancraft_engine::Item::is_in_photos));
         if let Some(flow) = self.showing(part) {
+            if part == Part::Clutter
+                && let Some([_, note]) = &mut flow.section.confirm
+            {
+                *note = warns.to_owned();
+            }
             flow.scan_done(cards);
         }
         self.say_blocked(part, blocked);
@@ -1506,6 +1514,10 @@ impl Shell {
             let note = tr("Turn on CleanCraft under App Management.").to_owned();
             tips.push((Theme::BLUE, Icon::Lock, tr("Allow removing apps").to_owned(), note, Tip::AppManagement));
         }
+        if self.session.report(Part::Clutter).photos == Access::Refused {
+            let note = tr("Turn on CleanCraft under Photos to find similar pictures there too.").to_owned();
+            tips.push((Theme::BLUE, Icon::Photo, tr("Look into the Photos app").to_owned(), note, Tip::Photos));
+        }
         // Whichever scan saw the Trash.
         let trash = [Part::Care, Part::Cleanup].map(|p| self.session.report(p).total(Category::Trash)).into_iter().max().unwrap_or_default();
         if trash > 0 {
@@ -1541,6 +1553,7 @@ impl Shell {
             Some(Tip::DiskAccess) => self.dispatch(Command::OpenDiskAccess),
             Some(Tip::OpenTrash) => self.dispatch(Command::OpenTrash),
             Some(Tip::AppManagement) => self.dispatch(Command::OpenAppManagement),
+            Some(Tip::Photos) => self.dispatch(Command::OpenPhotosAccess),
             Some(Tip::Cleanup) => self.open(Page::Cleanup),
             Some(Tip::Nothing) | None => {}
         }
