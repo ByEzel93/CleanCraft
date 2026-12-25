@@ -1,6 +1,7 @@
 //! Finds pictures that show the same thing: shots taken one after the other, and smaller or edited
 //! versions of one. macOS's own `sips` makes a small upright version of each picture, so every format
 //! the Mac can open is read, and the comparing is done here on those small ones.
+use crate::album::{Album, Asset};
 use crate::machine::{Machine, ask};
 use crate::progress::Progress;
 use rayon::prelude::*;
@@ -8,7 +9,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// The longer side of a small picture.
 const SMALL: usize = 96;
@@ -16,7 +17,7 @@ const SMALL: usize = 96;
 const BATCH: usize = 16;
 
 /// A small upright version of a picture.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
     pub width: usize,
     pub height: usize,
@@ -137,15 +138,40 @@ fn moved_match(a: &Picture, b: &Picture) -> f32 {
     places.filter_map(|at| light(&b.part(at, SHARE))).map(|other| match_of(&middle, &other)).fold(0.0, f32::max)
 }
 
-struct Shot {
+struct Shot<'a> {
     path: PathBuf,
-    picture: Arc<Picture>,
+    /// Of one in the Photos app it is made again when it is needed: a library can hold a hundred thousand.
+    picture: OnceLock<Option<Arc<Picture>>>,
     look: Look,
     pixels: u64,
     len: u64,
+    /// It is in the Photos app, there with this number.
+    held: Option<(&'a dyn Album, usize)>,
+    loved: bool,
+    screenshot: bool,
 }
 
-impl Shot {
+impl<'a> Shot<'a> {
+    fn held(album: &'a dyn Album, nth: usize) -> Option<(Self, Asset)> {
+        let look = Look::of(&album.picture(nth, SMALL)?)?;
+        let asset = album.asset(nth)?;
+        let shot = Self {
+            path: asset.path.clone(),
+            picture: OnceLock::new(),
+            look,
+            pixels: asset.pixels,
+            len: asset.bytes,
+            held: Some((album, nth)),
+            loved: asset.loved,
+            screenshot: asset.screenshot,
+        };
+        Some((shot, asset))
+    }
+
+    fn picture(&self) -> Option<&Arc<Picture>> {
+        self.picture.get_or_init(|| self.held.and_then(|(album, nth)| album.picture(nth, SMALL)).map(Arc::new)).as_ref()
+    }
+
     /// The limits were set with real pictures: different pages and screenshots of one layout reach a match
     /// of 0.92, pictures of the same thing start at 0.95. The checks go from quick to slow.
     fn is_like(&self, other: &Self) -> bool {
@@ -157,13 +183,17 @@ impl Shot {
         let off = |(a, b): (&[f32; 3], &[f32; 3])| a.iter().zip(b).map(|(a, b)| (a - b).abs()).sum::<f32>();
         let color = a.colors.iter().zip(&b.colors).map(off).sum::<f32>() / (3 * a.colors.len()) as f32;
         let straight = match_of(&a.light, &b.light);
-        let moved = || straight > 0.6 && self.may_have_moved() && other.may_have_moved() && moved_match(&self.picture, &other.picture) > 0.94;
+        let moved = || straight > 0.6 && self.may_have_moved() && other.may_have_moved() && self.match_moved(other) > 0.94;
         color < 14.0 && (straight > 0.94 && steps <= 24 || moved())
+    }
+
+    fn match_moved(&self, other: &Self) -> f32 {
+        self.picture().zip(other.picture()).map_or(0.0, |(a, b)| moved_match(a, b))
     }
 
     /// Screenshots and drawings don't shake. Two of them that only match when moved have different things on them.
     fn may_have_moved(&self) -> bool {
-        !self.path.extension().is_some_and(|e| ["png", "gif"].iter().any(|still| e.eq_ignore_ascii_case(still)))
+        !self.screenshot && !self.path.extension().is_some_and(|e| ["png", "gif"].iter().any(|still| e.eq_ignore_ascii_case(still)))
     }
 }
 
@@ -214,7 +244,18 @@ impl Detail {
 }
 
 /// Looks closely at these pictures.
-fn details(paths: Vec<(PathBuf, u64)>, temp: &Path, progress: &Progress) -> HashMap<PathBuf, Detail> {
+fn details(shots: &[&Shot], temp: &Path, progress: &Progress) -> HashMap<PathBuf, Detail> {
+    let (held, files): (Vec<&Shot>, Vec<&Shot>) = shots.iter().partition(|s| s.held.is_some());
+    let mut all = details_of_files(files.into_iter().map(|s| (s.path.clone(), s.len)).collect(), temp, progress);
+    let look = |shot: &&Shot| {
+        let (album, nth) = shot.held.filter(|_| !progress.is_stopped())?;
+        Some((shot.path.clone(), Detail::of(&album.picture(nth, Detail::SIDE)?)?))
+    };
+    all.extend(held.par_iter().filter_map(look).collect::<Vec<_>>());
+    all
+}
+
+fn details_of_files(paths: Vec<(PathBuf, u64)>, temp: &Path, progress: &Progress) -> HashMap<PathBuf, Detail> {
     let side = Detail::SIDE.to_string();
     let look = |(nth, batch): (usize, &Vec<(PathBuf, u64)>)| {
         let folder = temp.join(format!("large {nth}"));
@@ -283,7 +324,7 @@ fn pixels(text: &str) -> Vec<u64> {
 }
 
 /// Makes the small versions in `folder`, a new one that nothing else uses.
-fn shrink(batch: &[(PathBuf, u64)], folder: &Path) -> Vec<Shot> {
+fn shrink<'a>(batch: &[(PathBuf, u64)], folder: &Path) -> Vec<Shot<'a>> {
     let (Some(out), Some(paths)) = (folder.to_str(), batch.iter().map(|(p, _)| p.to_str()).collect::<Option<Vec<_>>>()) else { return Vec::new() };
     if fs::create_dir(folder).is_err() {
         return Vec::new();
@@ -297,7 +338,9 @@ fn shrink(batch: &[(PathBuf, u64)], folder: &Path) -> Vec<Shot> {
     }
     let shot = |((path, len), pixels): (&(PathBuf, u64), u64)| {
         let picture = Picture::from_bmp(&fs::read(folder.join(small_name(path)?)).ok()?, SMALL)?;
-        Some(Shot { path: path.clone(), look: Look::of(&picture)?, picture: Arc::new(picture), pixels, len: *len })
+        let look = Look::of(&picture)?;
+        let picture = OnceLock::from(Some(Arc::new(picture)));
+        Some(Shot { path: path.clone(), look, picture, pixels, len: *len, held: None, loved: false, screenshot: false })
     };
     batch.iter().zip(sizes).filter_map(shot).collect()
 }
@@ -311,20 +354,20 @@ pub struct Alike {
     pub flaw: Option<Flaw>,
 }
 
-/// How many steps [`find`] will take for this many pictures.
-pub fn steps(pictures: usize) -> usize {
-    pictures.div_ceil(BATCH)
+/// How many steps [`find`] will take for this many files and pictures in Photos.
+pub fn steps(files: usize, held: usize) -> usize {
+    files.div_ceil(BATCH) + held.div_ceil(BATCH)
 }
 
-/// Finds the pictures that look like a better one. Best is the one in use, then the one with the most
-/// points, an iPhone's own format before a converted one, then the longest file: of equal shots the
-/// sharper one takes more bytes. Each is compared with the one that stays, so a row of small changes
+/// Finds the pictures that look like a better one, and tells about those in Photos among them. Best is the one in use,
+/// then one with a heart, then the one with the most points, one in Photos before a file, an iPhone's own format before a
+/// converted one, then the longest file: of equal shots the sharper one takes more bytes. Each is compared with the one that stays, so a row of small changes
 /// can't lead from one picture to a different one. Of shots with the same number of points a clearly sharper one
-/// takes the place of the best.
-pub fn find(paths: Vec<(PathBuf, u64)>, machine: &Machine, progress: &Progress) -> Vec<Alike> {
-    let expected = steps(paths.len());
+/// takes the place of the best. One with a heart is never among those that could go.
+pub fn find(paths: Vec<(PathBuf, u64)>, album: &dyn Album, machine: &Machine, progress: &Progress) -> (Vec<Alike>, HashMap<PathBuf, Asset>) {
+    let expected = steps(paths.len(), 0);
     // The folder goes away with its last use; it holds nothing but the small versions.
-    let Ok(temp) = tempfile::Builder::new().prefix("CleanCraft").tempdir() else { return Vec::new() };
+    let Ok(temp) = tempfile::Builder::new().prefix("CleanCraft").tempdir() else { return Default::default() };
     let batches = batches(paths);
     let look = |(nth, batch): (usize, &Vec<(PathBuf, u64)>)| {
         let shots = if progress.is_stopped() { Vec::new() } else { shrink(batch, &temp.path().join(nth.to_string())) };
@@ -334,8 +377,16 @@ pub fn find(paths: Vec<(PathBuf, u64)>, machine: &Machine, progress: &Progress) 
         shots
     };
     let mut shots: Vec<Shot> = batches.par_iter().enumerate().flat_map_iter(look).collect();
+    let held = |from: usize| {
+        let batch = (from..album.len().min(from + BATCH)).take_while(|_| !progress.is_stopped());
+        let shots: Vec<(Shot, Asset)> = batch.filter_map(|nth| Shot::held(album, nth)).collect();
+        progress.step();
+        shots
+    };
+    let (held, assets): (Vec<Shot>, Vec<Asset>) = (0..album.len()).into_par_iter().step_by(BATCH).flat_map_iter(held).unzip();
+    shots.extend(held);
     let apple = |s: &Shot| s.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("heic"));
-    shots.sort_by_cached_key(|s| (!machine.uses(&s.path), Reverse(s.pixels), !apple(s), Reverse(s.len), s.path.clone()));
+    shots.sort_by_cached_key(|s| (!machine.uses(&s.path), !s.loved, Reverse(s.pixels), s.held.is_none(), !apple(s), Reverse(s.len), s.path.clone()));
 
     let mut sets: Vec<Vec<&Shot>> = Vec::new();
     let mut taken = vec![false; shots.len()];
@@ -355,8 +406,9 @@ pub fn find(paths: Vec<(PathBuf, u64)>, machine: &Machine, progress: &Progress) 
             sets.push(set);
         }
     }
-    let details = details(sets.iter().flatten().map(|s| (s.path.clone(), s.len)).collect(), temp.path(), progress);
-    sets.into_iter().flat_map(|set| tell(set, &details, machine)).collect()
+    let details = details(&sets.iter().flatten().copied().collect::<Vec<_>>(), temp.path(), progress);
+    let alike = sets.into_iter().flat_map(|set| tell(set, &details, machine)).collect();
+    (alike, assets.into_iter().map(|a| (a.path.clone(), a)).collect())
 }
 
 /// Settles which one of a set stays, the first one if none is clearly better, and what is wrong with the others.
@@ -369,24 +421,26 @@ fn tell(mut set: Vec<&Shot>, details: &HashMap<PathBuf, Detail>, machine: &Machi
     };
     let edges = |shot: &Shot| detail(shot).map_or(0.0, |d| d.edges);
     let better = set.iter().enumerate().filter(sharper).max_by(|a, b| edges(a.1).total_cmp(&edges(b.1))).map(|(nth, _)| nth);
-    if let Some(nth) = better.filter(|_| !set.first().is_some_and(|best| machine.uses(&best.path))) {
+    if let Some(nth) = better.filter(|_| !set.first().is_some_and(|best| best.loved || machine.uses(&best.path))) {
         let best = set.remove(nth);
         set.insert(0, best);
     }
     let mut set = set.into_iter();
     let Some(best) = set.next() else { return Vec::new() };
     let alike = |shot: &Shot| {
-        let [picture, kept_picture] = [shot, best].map(|s| Arc::clone(&s.picture));
+        let (picture, kept_picture) = (Arc::clone(shot.picture()?), Arc::clone(best.picture()?));
         // A smaller picture always has less in it; that is no flaw.
         let flaw = detail(shot).zip(detail(best)).filter(|_| near(shot, best)).and_then(|(own, best)| own.flaw(best));
-        Alike { path: shot.path.clone(), picture, kept: best.path.clone(), kept_picture, flaw }
+        Some(Alike { path: shot.path.clone(), picture, kept: best.path.clone(), kept_picture, flaw })
     };
-    set.map(alike).collect()
+    set.filter(|s| !s.loved).filter_map(alike).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::album::tests::Made;
+    use crate::remove::FileId;
     use std::hash::{DefaultHasher, Hash, Hasher};
 
     /// A made-up view: a few soft lights on a slope. `seed` picks the view, `shift` moves the camera
@@ -429,12 +483,51 @@ mod tests {
             (path, body.len() as u64)
         });
         let progress = Progress::default();
-        let found = find(list.collect(), &Machine::default(), &progress);
-        assert_eq!(progress.steps().0, steps(files.len()));
+        let (found, _) = find(list.collect(), &Made(Vec::new()), &Machine::default(), &progress);
+        assert_eq!(progress.steps().0, steps(files.len(), 0));
         let name = |p: &Path| p.strip_prefix(dir.path()).unwrap().to_str().unwrap().to_owned();
         let mut got: Vec<_> = found.iter().map(|a| (name(&a.path), name(&a.kept))).collect();
         got.sort();
         got
+    }
+
+    /// Files and pictures in Photos are compared with each other. The heart and the library decide what stays.
+    #[test]
+    fn pictures_in_photos_are_compared_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("export.bmp");
+        fs::write(&file, view(1, 0.0, GREY, 600, 400)).unwrap();
+        let held = |id: &str, name: &str, body: Vec<u8>, [width, height]: [u64; 2]| {
+            let place = Asset::place(id, name);
+            let asset = Asset {
+                path: place,
+                id: FileId { dev: 0, ino: 7 },
+                pixels: width * height,
+                bytes: 1000,
+                made: 5,
+                loved: name.starts_with("loved"),
+                screenshot: name.starts_with("screen"),
+            };
+            (asset, Picture::from_bmp(&body, 600).unwrap())
+        };
+        let album = Made(vec![
+            held("1", "same.heic", view(1, 0.0, GREY, 96, 64), [600, 400]),
+            held("2", "large.heic", view(2, 0.0, GREY, 96, 64), [3000, 2000]),
+            held("3", "loved small.heic", view(2, 0.0, GREY, 96, 64), [600, 400]),
+            held("4", "loved twice.heic", view(2, 0.0, GREY, 96, 64), [300, 200]),
+            // They only match when one is moved, and a screenshot doesn't move.
+            held("5", "a.heic", view(4, 0.0, GREY, 96, 64), [600, 400]),
+            held("6", "b.heic", view(4, 90.0, GREY, 96, 64), [600, 400]),
+            held("7", "screen a.heic", view(5, 0.0, GREY, 96, 64), [600, 400]),
+            held("8", "screen b.heic", view(5, 90.0, GREY, 96, 64), [600, 400]),
+        ]);
+        let progress = Progress::default();
+        let (found, assets) = find(vec![(file.clone(), 9)], &album, &Machine::default(), &progress);
+        assert_eq!((progress.steps().0, assets.len()), (steps(1, 8), 8));
+        let name = |p: &Path| p.file_name().unwrap().to_str().unwrap().to_owned();
+        let mut got: Vec<_> = found.iter().map(|a| [name(&a.path), name(&a.kept)]).collect();
+        got.sort();
+        assert_eq!(got, [["b.heic", "a.heic"], ["export.bmp", "same.heic"], ["large.heic", "loved small.heic"]].map(|p| p.map(str::to_owned)));
     }
 
     #[test]
@@ -475,7 +568,8 @@ mod tests {
             fs::write(dir.path().join(name), &body).unwrap();
             (dir.path().join(name), body.len() as u64)
         });
-        let mut found: Vec<_> = find(list.into(), &Machine::default(), &Progress::default())
+        let mut found: Vec<_> = find(list.into(), &Made(Vec::new()), &Machine::default(), &Progress::default())
+            .0
             .into_iter()
             .map(|a| (a.path.file_name().unwrap().to_owned(), a.kept.file_name().unwrap().to_owned(), a.flaw))
             .collect();

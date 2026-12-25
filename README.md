@@ -19,7 +19,7 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 
 ## Why CleanCraft
 
-- **Careful.** A scan only looks. What you clean goes to the Trash, so you can put it back. Only what already lies in the Trash, and a few things macOS can't move there, are deleted for good, and the question before says how much that is.
+- **Careful.** A scan only looks. What you clean goes to the Trash, so you can put it back. Only what already lies in the Trash, and a few things macOS can't move there, are deleted for good, and the question before says how much that is. Pictures from the Photos app go to its own Recently Deleted album.
 - **Native and fast.** Written in Rust from scratch. Folders are read many files at a time with macOS's bulk call, on all cores.
 - **Free, without limits.** No licence key, no trial, no account. The code is MIT or Apache-2.0.
 - **Private.** Nothing about you or your files is reported anywhere. Only three things go online, and they are listed [below](#what-goes-online).
@@ -29,12 +29,12 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 <table>
 <tr>
 <td width="25%" valign="top"><img src="docs/images/icons/clean.svg" width="44" alt=""><br><b>Clean up</b><br>Caches, logs, Xcode and package manager leftovers, AI tools, mail attachments, installers and the Trash.</td>
-<td width="25%" valign="top"><img src="docs/images/icons/protect.svg" width="44" alt=""><br><b>Find malware</b><br>By the rules macOS brings along, so nothing is downloaded. Browser traces and app permissions too.</td>
+<td width="25%" valign="top"><img src="docs/images/icons/protect.svg" width="44" alt=""><br><b>Find malware</b><br>By the rules macOS brings along, so nothing is downloaded. Apps that somebody altered, browser traces and app permissions too.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/speed.svg" width="44" alt=""><br><b>Keep it quick</b><br>Maintenance tasks, login and background items, and disk images that nobody closed.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/apps.svg" width="44" alt=""><br><b>Remove apps whole</b><br>An app goes with its files. See unused apps, what removed ones left, and new versions.</td>
 </tr>
 <tr>
-<td width="25%" valign="top"><img src="docs/images/icons/clutter.svg" width="44" alt=""><br><b>Cut the clutter</b><br>Large and old files, similar pictures, and copies compared byte by byte. One of each stays.</td>
+<td width="25%" valign="top"><img src="docs/images/icons/clutter.svg" width="44" alt=""><br><b>Cut the clutter</b><br>Large and old files, similar pictures (in the Photos app too), and copies compared byte by byte. One of each stays.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/projects.svg" width="44" alt=""><br><b>Slim your projects</b><br>What npm, Cargo, Gradle and others can build again. Never what git keeps, or an open project.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/map.svg" width="44" alt=""><br><b>See the whole disk</b><br>Every folder is a bubble as large as the room it takes. What macOS needs can't be picked.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/cloud.svg" width="44" alt=""><br><b>Make room in the cloud</b><br>iCloud Drive, Google Drive, Dropbox and others, without signing in. Leave copies to the cloud.</td>
@@ -180,7 +180,7 @@ The rules are our own, written from documented locations and from studying how C
 
 ## Project status
 
-CleanCraft is in early alpha. Every page in the sidebar works. Cleaning up a mailbox is still being built and says "Soon", and pictures inside the Photos library are not looked at yet. The app speaks English and Turkish. Start with something small, and look at what is selected before you clean.
+CleanCraft is in early alpha. Every page in the sidebar works. Cleaning up a mailbox is still being built and says "Soon". The app speaks English and Turkish. Start with something small, and look at what is selected before you clean.
 
 ## Contributing
 

@@ -4,15 +4,18 @@
 //! - The copy of a cloud file on this Mac goes when the cloud surely has the file, and macOS fetches it again as soon as
 //!   somebody opens it.
 //! - An app that is made smaller is swapped for a smaller copy, and goes to the Trash as it was.
+//! - A picture in the Photos app goes to that app's album "Recently Deleted", after macOS asked the person.
 //! - macOS itself gives up what it calls purgeable when it is asked to.
+use crate::album;
 use crate::drives;
 use crate::machine::ask_long;
 use crate::progress::Progress;
 use crate::walk::Walker;
 use block2::{Block, RcBlock};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_foundation::{NSFileManager, NSString, NSURL};
+use objc2_photos::{PHAssetChangeRequest, PHPhotoLibrary, PHPhotosError};
 use std::ffi::{c_int, c_void};
 use std::fmt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -34,7 +37,7 @@ impl FileId {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RemoveError {
     /// The path is not inside the folder its rule is allowed to touch.
     OutsideRoot,
@@ -57,6 +60,8 @@ pub enum RemoveError {
     NotAllowed,
     /// Nobody gave the password macOS asked for.
     NoPassword,
+    /// The person said no when Photos asked.
+    Declined,
     System(String),
 }
 
@@ -74,6 +79,7 @@ impl fmt::Display for RemoveError {
             Self::StillHere => f.write_str("macOS kept it on this Mac"),
             Self::NotAllowed => f.write_str("macOS didn't allow it"),
             Self::NoPassword => f.write_str("needs the password"),
+            Self::Declined => f.write_str("you kept it when Photos asked"),
             Self::System(e) => f.write_str(e),
         }
     }
@@ -170,6 +176,27 @@ pub(crate) fn delete_simulator_system(id: &str, path: &Path, root: &Path, expect
         std::thread::sleep(Duration::from_millis(500));
     }
     Ok(())
+}
+
+/// Has the Photos app delete pictures. macOS asks the person first. They lie in its album "Recently Deleted" for 30 days,
+/// and with iCloud Photos they disappear from the other devices too.
+pub(crate) fn delete_from_photos(pictures: &[&Path]) -> Result<(), RemoveError> {
+    let ids: Vec<&str> = pictures.iter().filter_map(|p| album::id_of(p)).collect();
+    if ids.is_empty() || ids.len() != pictures.len() {
+        return Err(RemoveError::OutsideRoot);
+    }
+    let found = album::by_id(&ids).ok_or(RemoveError::NotAllowed)?;
+    let change = RcBlock::new(move || {
+        // SAFETY: macOS calls this once, as part of a change, where this may be asked for.
+        unsafe { PHAssetChangeRequest::deleteAssets(ProtocolObject::from_ref(&*found)) }
+    });
+    // SAFETY: the block lives until the call returns, which is after macOS ran it.
+    let end = unsafe { PHPhotoLibrary::sharedPhotoLibrary().performChangesAndWait_error(RcBlock::as_ptr(&change)) };
+    end.map_err(|e| match PHPhotosError(e.code()) {
+        PHPhotosError::UserCancelled => RemoveError::Declined,
+        PHPhotosError::AccessUserDenied => RemoveError::NotAllowed,
+        _ => RemoveError::System(e.localizedDescription().to_string()),
+    })
 }
 
 /// Moves what nobody has open in the folder `path` to the Trash, as one folder with the same name. The folder itself

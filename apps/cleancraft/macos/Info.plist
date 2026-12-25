@@ -31,6 +31,8 @@
 	<string>public.app-category.utilities</string>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>CleanCraft lists the open tabs of this app and closes the ones you choose.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>CleanCraft looks for similar pictures in your library, on this Mac only. Photos asks you before anything is deleted.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

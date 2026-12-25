@@ -214,6 +214,7 @@ fn list_protection(report: &Report, found: &Protection) {
     for item in &report.items {
         let state = if item.in_use { " (in use)" } else { "" };
         match item.parts.as_ref().and_then(|p| p.about.as_ref()) {
+            Some(About::Threat { name, altered: true, .. }) => println!("   ! altered app, signed by {name:?}  {}{state}", item.path.display()),
             Some(About::Threat { name, .. }) => println!("   ! {name}  {}{state}", item.path.display()),
             Some(About::Trace { browser, trace, profiles, entries }) => {
                 let entries = entries.map(|n| format!("{n} entries, ")).unwrap_or_default();
@@ -231,7 +232,9 @@ fn list_protection(report: &Report, found: &Protection) {
         let state = if s.in_use { " (in use)" } else { "" };
         println!("   · {:<14}{:<10?}{} entries inside a database, {} profiles{state}", s.browser.name, s.trace, s.entries, s.profiles);
     }
-    println!("Recent items  {:?}", found.recents);
+    for (list, entries) in &found.recents {
+        println!("Recent items  {list:?}: {}", entries.len());
+    }
     println!("Wi-Fi networks  {}", found.networks.len());
     println!("Protections that are off  {:?}", found.weak);
     report.blocked.iter().for_each(|b| println!("no access: {}", b.display()));

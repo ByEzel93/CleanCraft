@@ -1,5 +1,6 @@
 //! Module 4, My Clutter: goes through a person's own files. Scanning never changes anything on disk.
 //! Each file is listed once, though more than one thing may be true of it.
+use crate::album::{Album, Asset, Library};
 use crate::apps::Parts;
 use crate::cleanup::{Item, Kept, Report, usage};
 use crate::machine::{Machine, Places, last_used};
@@ -84,6 +85,7 @@ impl Scan<'_> {
         if inside.is_some_and(|f| CLOSED_FOLDERS.contains(&f)) || self.builds.contains(folder) {
             return files;
         }
+        self.walker.progress.look_at(&folder.to_string_lossy());
         let mut here = Ground::Open;
         let mut folders = Vec::new();
         let listed = list_dir(folder, |e| {
@@ -153,22 +155,50 @@ impl Scan<'_> {
             if !is_dir && item.path.parent() == downloads {
                 item.safety = Safety::Safe;
             }
-            item.kept = Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: None, free: kept_free });
+            item.kept = Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: None, free: kept_free, usage: None });
             Some(item)
         };
         twins.into_par_iter().filter_map(item).collect()
     }
 
-    fn similar(&self, pictures: Vec<(PathBuf, u64)>) -> Vec<Item> {
+    fn similar(&self, pictures: Vec<(PathBuf, u64)>, album: &dyn Album) -> Vec<Item> {
+        let (alike, assets) = photos::find(pictures, album, self.machine, &self.walker.progress);
+        let usage = |a: &Asset| Usage { bytes: a.bytes, files: 1, newest: a.made, ..Usage::default() };
         let item = |Alike { path, picture, kept, kept_picture, flaw }| {
-            let usage = self.measure(&path)?;
-            let mut item = self.item(path, Category::SimilarPhotos, usage)?;
+            let mut item = match assets.get(&path) {
+                Some(asset) => self.pictured(asset, usage(asset)),
+                None => {
+                    let usage = self.measure(&path)?;
+                    self.item(path, Category::SimilarPhotos, usage)?
+                }
+            };
             item.picture = Some(picture);
-            item.kept = Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: Some(kept_picture), free: true });
+            item.kept = Some(match assets.get(&kept) {
+                Some(best) => Kept { id: best.id, path: kept, picture: Some(kept_picture), free: !best.loved, usage: Some(usage(best)) },
+                None => Kept { id: FileId::of(&kept).ok()?, path: kept, picture: Some(kept_picture), free: true, usage: None },
+            });
             item.parts = flaw.map(|flaw| Box::new(Parts { about: Some(About::Shot(flaw)), ..Parts::default() }));
             Some(item)
         };
-        photos::find(pictures, self.machine, &self.walker.progress).into_iter().filter_map(item).collect()
+        alike.into_iter().filter_map(item).collect()
+    }
+
+    /// A picture in the Photos app.
+    fn pictured(&self, asset: &Asset, usage: Usage) -> Item {
+        Item {
+            label: asset.path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+            root: asset.path.parent().unwrap_or(&asset.path).to_path_buf(),
+            path: asset.path.clone(),
+            category: Category::SimilarPhotos,
+            safety: Safety::Review,
+            in_use: false,
+            usage,
+            id: asset.id,
+            kept: None,
+            last_used: None,
+            picture: None,
+            parts: None,
+        }
     }
 
     /// What lies directly in Downloads, with the app that brought it. Large files have their own list.
@@ -245,16 +275,24 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
     if !folder.starts_with(scan.home) || !real(folder) {
         return report;
     }
-    scan.builds = projects::find(folder, scan.home, walker);
-    let Files { found: files, blocked } = scan.gather(folder, false);
-    report.blocked = blocked;
+    // The library belongs to the pictures of the person, not to a folder that merely looks like a home.
+    let asks = places.is_real() && scan.home.join("Pictures").starts_with(folder);
+    let library = || if asks { Library::open(&walker.progress) } else { Default::default() };
+    let ((library, access), Files { found: files, blocked }) = std::thread::scope(|s| {
+        // The first time macOS asks the person, which takes as long as they take.
+        let library = s.spawn(library);
+        scan.builds = projects::find(folder, scan.home, walker);
+        let files = scan.gather(folder, false);
+        (library.join().unwrap_or_default(), files)
+    });
+    (report.photos, report.blocked) = (access, blocked);
     let downloads = scan.home.join("Downloads");
     let downloads = Some(downloads.as_path()).filter(|d| d.starts_with(folder) && real(d));
 
     let is_shot = |f: &&Found| !f.built && f.name().is_some_and(is_picture);
     let progress = &walker.progress;
     // Copies, large files, downloads and builds are a step each.
-    progress.expect(photos::steps(files.iter().filter(is_shot).count()) + 4);
+    progress.expect(photos::steps(files.iter().filter(is_shot).count(), library.len()) + 4);
     let builds = || {
         let found: Vec<Item> = scan.builds.par_iter().filter_map(|p| projects::item(p.clone(), scan.home, machine, walker)).collect();
         progress.step();
@@ -268,7 +306,7 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
     let (mut builds, copies) = rayon::join(builds, copies);
     let extra: BTreeSet<&Path> = copies.iter().map(|i| i.path.as_path()).collect();
     let is_extra = |path: &Path| path.ancestors().any(|a| extra.contains(a));
-    let similar = scan.similar(files.iter().filter(is_shot).filter(|f| !is_extra(&f.path)).map(|f| (f.path.clone(), f.len)).collect());
+    let similar = scan.similar(files.iter().filter(is_shot).filter(|f| !is_extra(&f.path)).map(|f| (f.path.clone(), f.len)).collect(), &library);
 
     let mut listed = Listed::default();
     for item in copies.iter().chain(&similar) {

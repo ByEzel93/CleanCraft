@@ -555,7 +555,14 @@ impl Flow {
         }
         p.hero(cx, 268.0, 340.0, true);
         p.text(cx, 474.0, Align2::CENTER_CENTER, &self.section.scan_title, p.st.l(32.0), WHITE);
-        p.text(cx, 512.0, Align2::CENTER_CENTER, &self.section.scan_note, p.st.r(16.0), faint(170));
+        if self.sight.is_empty() {
+            p.text(cx, 512.0, Align2::CENTER_CENTER, &self.section.scan_note, p.st.r(16.0), faint(170));
+        } else {
+            // Yolun sonu daha çok şey söyler, o yüzden baştan kısalır.
+            let sight = p.ending(&self.sight, p.st.r(16.0), 760.0);
+            p.text(cx, 512.0, Align2::CENTER_CENTER, &sight, p.st.r(16.0), faint(170));
+            p.text(cx, 540.0, Align2::CENTER_CENTER, &self.section.scan_note, p.st.r(13.0), faint(110));
+        }
         p.ui.ctx().request_repaint();
         if self.round(p, p.st.words.stop, Some(self.progress), true) {
             self.ask = Some(Ask::StopScan);
@@ -576,18 +583,24 @@ impl Flow {
         p.text(cx, 25.0, Align2::CENTER_CENTER, &self.section.title, p.st.m(14.5), faint(170));
         // Bulunanın hepsi büyük yazar. Seçili gelen bundan azsa altında ayrıca söylenir.
         let part = picked > 0 && picked < count && !self.section.ready.is_empty();
-        let y = if part { 108.0 } else { 122.0 };
+        let shown: Vec<usize> = (0..self.section.groups.len()).filter(|i| !self.section.groups[*i].items.is_empty()).collect();
+        // Bir iki kart alttaki sırayı doldurur; üstte bölümün görseli durur.
+        let few = shown.len() <= 2;
+        let drop = if few { 200.0 } else { 0.0 };
+        if few {
+            p.hero(cx, 176.0, 190.0, true);
+        }
+        let y = drop + if part { 108.0 } else { 122.0 };
         p.text(cx, y, Align2::CENTER_CENTER, &self.section.found.replace("{}", &amount(bytes, count, unit)), p.st.b(24.0), WHITE);
         if part {
             let text = self.section.ready.replace("{}", &amount(picked_bytes, picked, unit));
             p.text(cx, y + 32.0, Align2::CENTER_CENTER, &text, p.st.r(16.0), faint(180));
         }
-        let mut open = p.large("hepsi", cx, 184.0, &self.section.review_all).then_some(0);
-        if let Some(event) = self.hint(p, 236.0) {
+        let mut open = p.large("hepsi", cx, drop + 184.0, &self.section.review_all).then_some(0);
+        if let Some(event) = self.hint(p, drop + 236.0) {
             return Some(event);
         }
         let mut direct = None;
-        let shown: Vec<usize> = (0..self.section.groups.len()).filter(|i| !self.section.groups[*i].items.is_empty()).collect();
         for (r, i) in bento(shown.len()).into_iter().zip(shown) {
             let g = &self.section.groups[i];
             result_art(p, r, g, unit, &mut self.manager.bare);
@@ -792,8 +805,8 @@ fn bento(n: usize) -> Vec<Rect> {
     let first = at(LEFT, TOP, third, TALL);
     match n {
         0 => vec![],
-        1 => vec![at(LEFT + (WIDE - two) / 2.0, TOP, two, TALL)],
-        2 => vec![first, at(x1, TOP, two, TALL)],
+        1 => vec![at(LEFT, low, WIDE, half)],
+        2 => vec![at(LEFT, low, two, half), at(x2, low, third, half)],
         3 => vec![first, at(x1, TOP, two, half), at(x1, low, two, half)],
         4 => vec![first, at(x1, TOP, two, half), at(x1, low, third, half), at(x2, low, third, half)],
         5 => vec![first, at(x1, TOP, third, half), at(x2, TOP, third, half), at(x1, low, third, half), at(x2, low, third, half)],

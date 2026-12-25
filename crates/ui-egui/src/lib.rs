@@ -20,7 +20,7 @@ use buton3d::{Icon, Theme};
 use cleancraft_core::Category;
 use cleancraft_core::alerts::Topic;
 use cleancraft_core::startup::Task;
-use cleancraft_engine::{Alert, Care, Command, Face, Favour, ICON_SIDE, Motion, OpenApp, Part, Phase, Picture, Session, Shelf, Speed, Work};
+use cleancraft_engine::{Access, Alert, Care, Command, Face, Favour, ICON_SIDE, Motion, OpenApp, Part, Phase, Picture, Session, Shelf, Speed, Work};
 use egui::load::SizedTexture;
 use egui::{Align2, Color32, Rect, Sense, TextureHandle, Ui, UiBuilder, ViewportCommand, pos2, vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -111,6 +111,8 @@ enum Tip {
     OpenTrash,
     /// Let this app remove others.
     AppManagement,
+    /// Let it look at the pictures in Photos.
+    Photos,
     Cleanup,
     Nothing,
 }
@@ -527,7 +529,13 @@ impl Shell {
     /// Shows Smart Care as it looks while it scans a card, by its place from 1. Only for pictures.
     pub fn show_scan(&mut self, nth: usize) {
         let nth = nth.saturating_sub(1);
-        if let Some(flow) = self.flow(Page::SmartCare) {
+        if self.page != Page::SmartCare {
+            if let Some(flow) = self.flow(self.page) {
+                flow.stage = Stage::Scanning;
+                flow.progress = 0.3;
+                flow.sight = "~/Library/LaunchAgents/com.example.helper.plist".to_owned();
+            }
+        } else if let Some(flow) = self.flow(Page::SmartCare) {
             flow.stage = Stage::Scanning;
             flow.progress = shares(nth, 0.5);
             flow.at_card(nth, "com.example.app".to_owned());
@@ -1160,7 +1168,9 @@ impl Shell {
             return true;
         }
         let steps = self.session.steps();
+        // A card has room for a name, not for a path.
         let sight = if shown == real { self.session.sight() } else { String::new() };
+        let sight = sight.rsplit('/').next().unwrap_or_default().to_owned();
         let cards = news.then(|| care::summary(self.session.report(Part::Care), self.session.home(), cleancraft_engine::now() as i64, self.session.prefs()));
         if let Some(flow) = self.flow(Page::SmartCare).filter(|f| f.stage == Stage::Scanning) {
             if let Some(cards) = cards {
@@ -1222,11 +1232,14 @@ impl Shell {
 
     fn show_progress(&mut self) {
         let (done, total) = self.session.steps();
+        let sight = self.session.sight();
+        let sight = if sight.starts_with('/') { results::short(Path::new(&sight), self.session.home()) } else { sight };
         match self.running {
             Some(Running::Scan(Part::Care)) => {}
             Some(Running::Scan(part)) => {
                 if let Some(flow) = self.showing(part).filter(|f| f.stage == Stage::Scanning) {
                     flow.progress = (done as f32 / total.max(1) as f32).min(1.0);
+                    flow.sight = sight;
                 }
             }
             Some(Running::Clean(page, _) | Running::Tune(page, _)) => {
@@ -1299,7 +1312,13 @@ impl Shell {
             _ => care::groups(report, home),
         };
         let (blocked, offline) = (report.blocked.len(), report.offline);
+        let warns = pages::undoing(report.items.iter().any(cleancraft_engine::Item::is_in_photos));
         if let Some(flow) = self.showing(part) {
+            if part == Part::Clutter
+                && let Some([_, note]) = &mut flow.section.confirm
+            {
+                *note = warns.to_owned();
+            }
             flow.scan_done(cards);
         }
         self.say_blocked(part, blocked);
@@ -1506,6 +1525,10 @@ impl Shell {
             let note = tr("Turn on CleanCraft under App Management.").to_owned();
             tips.push((Theme::BLUE, Icon::Lock, tr("Allow removing apps").to_owned(), note, Tip::AppManagement));
         }
+        if self.session.report(Part::Clutter).photos == Access::Refused {
+            let note = tr("Turn on CleanCraft under Photos to find similar pictures there too.").to_owned();
+            tips.push((Theme::BLUE, Icon::Photo, tr("Look into the Photos app").to_owned(), note, Tip::Photos));
+        }
         // Whichever scan saw the Trash.
         let trash = [Part::Care, Part::Cleanup].map(|p| self.session.report(p).total(Category::Trash)).into_iter().max().unwrap_or_default();
         if trash > 0 {
@@ -1541,6 +1564,7 @@ impl Shell {
             Some(Tip::DiskAccess) => self.dispatch(Command::OpenDiskAccess),
             Some(Tip::OpenTrash) => self.dispatch(Command::OpenTrash),
             Some(Tip::AppManagement) => self.dispatch(Command::OpenAppManagement),
+            Some(Tip::Photos) => self.dispatch(Command::OpenPhotosAccess),
             Some(Tip::Cleanup) => self.open(Page::Cleanup),
             Some(Tip::Nothing) | None => {}
         }
