@@ -45,6 +45,36 @@ pub fn can_run(beginning: &[u8]) -> bool {
     BEGINNINGS.iter().any(|b| beginning.starts_with(b))
 }
 
+/// A file with other files in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wrapped {
+    Archive,
+    Image,
+}
+
+/// Larger archives take too long to read.
+pub const LARGEST_ARCHIVE: u64 = 2_000_000_000;
+
+impl Wrapped {
+    pub fn of(extension: &str) -> Option<Self> {
+        const ARCHIVES: &[&str] = &["7z", "bz2", "cpio", "gz", "iso", "rar", "tar", "tbz", "tbz2", "tgz", "txz", "xz", "zip"];
+        let is = |e: &&str| e.eq_ignore_ascii_case(extension);
+        if is(&"dmg") { Some(Self::Image) } else { ARCHIVES.iter().any(is).then_some(Self::Archive) }
+    }
+}
+
+/// How thoroughly to look for malware.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Depth {
+    /// What runs, starts by itself or is loaded by other programs.
+    Quick,
+    /// Also where files come in from outside.
+    #[default]
+    Balanced,
+    /// Every folder.
+    Deep,
+}
+
 /// What macOS protects by itself: nothing but Apple's updates can change it.
 pub fn is_sealed(path: &str) -> bool {
     let within = |folder: &str| path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
@@ -59,7 +89,7 @@ pub fn threat_name(rule: &str, description: Option<&str>) -> String {
 
 // ---- Browsers ----
 
-/// What a browser remembers about its person. Passwords, cards and bookmarks are never touched.
+/// What a browser remembers about its person. Cards and bookmarks are never touched.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Trace {
     Cookies,
@@ -70,19 +100,69 @@ pub enum Trace {
     Forms,
     /// The tabs that were open last.
     Tabs,
+    /// What was typed into search engines.
+    Searches,
+    /// What websites keep in the browser.
+    Sites,
+    Passwords,
 }
 
 /// One trace in a profile folder.
 #[derive(Clone, Copy, Debug)]
 pub struct Trail {
     pub trace: Trace,
-    /// Files and folders in the profile. For Safari, in the home folder.
+    /// Files and folders in the profile. For Safari, in the home folder. A last part of `http*` means everything in
+    /// that folder that belongs to a website, and not to an extension.
     pub files: &'static [&'static str],
     /// The databases with one line for each thing remembered, of which a profile has one, and the table.
     pub table: Option<Table>,
 }
 
 type Table = (&'static [&'static str], &'static str);
+
+/// Something that a browser keeps in one database with other things. It is taken out of the database.
+#[derive(Clone, Copy, Debug)]
+pub struct Cut {
+    pub trace: Trace,
+    /// The database, in the profile.
+    pub file: &'static str,
+    /// The rows that are counted, as SQL has them after `FROM`.
+    pub rows: &'static str,
+    /// What takes them out.
+    pub sql: &'static str,
+}
+
+const CHROMIUM_CUTS: &[Cut] = &[
+    Cut {
+        trace: Trace::Downloads,
+        file: "History",
+        rows: "downloads",
+        sql: "DELETE FROM downloads; DELETE FROM downloads_slices; DELETE FROM downloads_url_chains;",
+    },
+    Cut { trace: Trace::Searches, file: "History", rows: "keyword_search_terms", sql: "DELETE FROM keyword_search_terms;" },
+    // The addresses and cards in the same file stay.
+    Cut { trace: Trace::Forms, file: "Web Data", rows: "autofill", sql: "DELETE FROM autofill;" },
+];
+
+/// The bookmarks are in the same file: a page with a bookmark stays, without its visits.
+const FIREFOX_CUTS: &[Cut] = &[
+    Cut {
+        trace: Trace::History,
+        file: "places.sqlite",
+        rows: "moz_historyvisits",
+        sql: "DELETE FROM moz_historyvisits; DELETE FROM moz_inputhistory;
+              UPDATE moz_places SET visit_count = 0, last_visit_date = NULL, typed = 0;
+              DELETE FROM moz_places WHERE foreign_count = 0;
+              DELETE FROM moz_annos WHERE place_id NOT IN (SELECT id FROM moz_places);
+              DELETE FROM moz_origins WHERE id NOT IN (SELECT origin_id FROM moz_places WHERE origin_id IS NOT NULL);",
+    },
+    Cut {
+        trace: Trace::Downloads,
+        file: "places.sqlite",
+        rows: "moz_annos WHERE anno_attribute_id IN (SELECT id FROM moz_anno_attributes WHERE name = 'downloads/destinationFileURI')",
+        sql: "DELETE FROM moz_annos WHERE anno_attribute_id IN (SELECT id FROM moz_anno_attributes WHERE name LIKE 'downloads/%');",
+    },
+];
 
 const fn trail(trace: Trace, files: &'static [&'static str], table: Option<Table>) -> Trail {
     Trail { trace, files, table }
@@ -92,13 +172,16 @@ const CHROMIUM: &[Trail] = &[
     trail(Trace::Cookies, &["Network/Cookies", "Cookies"], Some((&["Network/Cookies", "Cookies"], "cookies"))),
     trail(Trace::History, &["History", "Visited Links", "Top Sites", "Shortcuts"], Some((&["History"], "urls"))),
     trail(Trace::Tabs, &["Sessions"], None),
+    trail(Trace::Sites, &["IndexedDB/http*"], None),
+    trail(Trace::Passwords, &["Login Data", "Login Data For Account"], Some((&["Login Data"], "logins"))),
 ];
 
-/// Its history is in one file with the bookmarks, so it isn't here.
 const FIREFOX: &[Trail] = &[
     trail(Trace::Cookies, &["cookies.sqlite"], Some((&["cookies.sqlite"], "moz_cookies"))),
     trail(Trace::Forms, &["formhistory.sqlite"], Some((&["formhistory.sqlite"], "moz_formhistory"))),
     trail(Trace::Tabs, &["sessionstore.jsonlz4", "sessionstore-backups"], None),
+    trail(Trace::Sites, &["storage/default/http*"], None),
+    trail(Trace::Passwords, &["logins.json", "logins-backup.json"], None),
 ];
 
 const SAFARI: &[Trail] = &[
@@ -106,6 +189,11 @@ const SAFARI: &[Trail] = &[
     trail(Trace::History, &["Library/Safari/History.db"], Some((&["Library/Safari/History.db"], "history_items"))),
     trail(Trace::Downloads, &["Library/Safari/Downloads.plist"], None),
     trail(Trace::Tabs, &["Library/Safari/LastSession.plist", "Library/Safari/RecentlyClosedTabs.plist"], None),
+    trail(
+        Trace::Sites,
+        &["Library/Safari/LocalStorage", "Library/Safari/Databases", "Library/Containers/com.apple.Safari/Data/Library/WebKit/WebsiteData"],
+        None,
+    ),
 ];
 
 /// How a browser arranges its folder.
@@ -134,6 +222,14 @@ impl Browser {
             Family::Chromium => CHROMIUM,
             Family::Firefox => FIREFOX,
             Family::Safari => SAFARI,
+        }
+    }
+
+    pub fn cuts(&self) -> &'static [Cut] {
+        match self.family {
+            Family::Chromium => CHROMIUM_CUTS,
+            Family::Firefox => FIREFOX_CUTS,
+            Family::Safari => &[],
         }
     }
 }

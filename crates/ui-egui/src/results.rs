@@ -4,99 +4,184 @@ use crate::pages::Page;
 use buton3d::Icon;
 use buton3d::pages::{Group, Item, Node, Slice, thousands};
 use cleancraft_core::apps::Holds;
-use cleancraft_core::protection::{Family, Recent, Trace, Weak};
+use cleancraft_core::clutter::FileKind;
+use cleancraft_core::clutter::OLD;
+use cleancraft_core::origin::{Chip, Store};
+use cleancraft_core::protection::{BROWSERS, Browser, Family, Recent, Trace, Weak};
 use cleancraft_core::startup::{Starts, Task};
+use cleancraft_core::tabs::{Fate, host};
 use cleancraft_core::{Category, Safety};
-use cleancraft_engine::{About, Agent, Chore, Cleaned, Drive, Freed, Grant, Map, Parts, Picture, Protection, Report, Service, Shape, Startup, Update, Work};
+use cleancraft_engine::{
+    About, Agent, Chore, Cleaned, Drive, Flaw, Freed, Grant, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape, Startup, Tab, Tabs, Take,
+    Update, Work,
+};
 use egui::load::SizedTexture;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// One card of the Cleanup page. A results page has room for six.
-struct Kind {
-    icon: Icon,
-    name: &'static str,
-    note: &'static str,
-    holds: &'static [Category],
+pub(crate) struct Kind {
+    pub icon: Icon,
+    pub name: &'static str,
+    pub note: &'static str,
+    pub holds: &'static [Category],
+    /// What its card says about the size.
+    pub found: &'static str,
+}
+
+impl Kind {
+    pub(crate) fn card(&self, verb: &str, rows: Vec<Item>) -> Group {
+        Group::new(self.icon, self.name, self.note, verb, rows).sized(self.found)
+    }
 }
 
 /// What was picked on the Disk Map. It has no card, only a share of the cleaned space.
 fn map_kind() -> Kind {
-    Kind { icon: Icon::Disk, name: Page::DiskMap.label(), note: "", holds: &[Category::DiskMap] }
+    Kind { icon: Icon::Disk, name: Page::DiskMap.label(), note: "", holds: &[Category::DiskMap], found: "" }
 }
 
 /// The cards of the Applications page, in the order of [`Category::ALL`]. Updates come after the first two.
-fn app_kinds() -> [Kind; 4] {
-    let kind = |icon, name, note, holds| Kind { icon, name, note, holds };
+fn app_kinds() -> [Kind; 5] {
+    let kind = |icon, name, note, holds, found| Kind { icon, name, note, holds, found };
     [
-        kind(Icon::Crate, tr("Unused Apps"), tr("You haven't opened these for six months, but they take up space."), &[Category::UnusedApps]),
-        kind(Icon::Apps, tr("Other Apps"), tr("All the others. An app goes together with its own files."), &[Category::Apps]),
-        kind(Icon::Puzzle, tr("Left Behind"), tr("Files of apps that are no longer on this Mac."), &[Category::AppLeftovers]),
-        kind(Icon::Disk, tr("Installer Images"), tr("Disk images and installers waiting in Downloads and on the Desktop."), &[Category::DiskImages]),
+        kind(
+            Icon::Crate,
+            tr("Unused Apps"),
+            tr("You haven't opened these for six months, but they take up space."),
+            &[Category::UnusedApps],
+            tr("{} of Unused Apps Found"),
+        ),
+        kind(Icon::Apps, tr("Other Apps"), tr("All the others. An app goes together with its own files."), &[Category::Apps], tr("{} of Other Apps")),
+        kind(Icon::Puzzle, tr("Left Behind"), tr("Files of apps that are no longer on this Mac."), &[Category::AppLeftovers], tr("{} of App Leftovers Found")),
+        kind(
+            Icon::Layers,
+            tr("Plug-ins"),
+            tr("What was added to macOS: audio effects, screen savers, settings panes, services."),
+            &[Category::PlugIns],
+            tr("{} of Plug-ins Found"),
+        ),
+        kind(
+            Icon::Disk,
+            tr("Installer Images"),
+            tr("Disk images and installers waiting in Downloads and on the Desktop."),
+            &[Category::DiskImages],
+            tr("{} of Installers Found"),
+        ),
     ]
 }
 
 /// The cards of My Clutter, in the order of [`Category::ALL`] too.
-fn clutter_kinds() -> [Kind; 4] {
+fn clutter_kinds() -> [Kind; 5] {
     [
         Kind {
             icon: Icon::Folder,
             name: tr("Large Files"),
             note: tr("Files over 50 MB, with the last sign that somebody used them."),
             holds: &[Category::LargeFiles],
+            found: tr("{} of Large Files Found"),
         },
-        Kind { icon: Icon::Down, name: tr("Downloads"), note: tr("What nobody touched in Downloads for 30 days."), holds: &[Category::OldDownloads] },
+        Kind {
+            icon: Icon::Down,
+            name: tr("Downloads"),
+            note: tr("What is in your Downloads folder, and which app it came with. Smart picks what nobody touched for 30 days."),
+            holds: &[Category::OldDownloads],
+            found: tr("{} of Downloads Found"),
+        },
+        Kind {
+            icon: Icon::Code,
+            name: tr("Project Builds"),
+            note: tr("Packages and builds inside your projects. The project's own tool makes them again, like npm install or cargo build."),
+            holds: &[Category::Projects],
+            found: tr("{} of Project Builds Found"),
+        },
         Kind {
             icon: Icon::Photo,
             name: tr("Similar Photos"),
-            note: tr("Pictures that look alike. The one with the most detail stays."),
+            note: tr("Pictures that look alike. The sharpest one with the most detail stays."),
             holds: &[Category::SimilarPhotos],
+            found: tr("{} of Similar Photos Found"),
         },
         Kind {
             icon: Icon::Copy,
             name: tr("Duplicates"),
             note: tr("The same file more than once, compared byte by byte. One always stays."),
             holds: &[Category::Duplicates],
+            found: tr("{} of Duplicates Found"),
         },
     ]
 }
 
 /// In the order of [`Category::ALL`], which is also the order they are cleaned in.
-fn kinds() -> [Kind; 6] {
-    use Category::{AiModels, AiTools, AppCaches, BrokenAgents, BrokenPreferences, DevTools, DiskImages, Logs, MailDownloads, OldBackups, Trash, Xcode};
-    let kind = |icon, name, note, holds| Kind { icon, name, note, holds };
+pub(crate) fn kinds() -> [Kind; 6] {
+    use Category::{
+        AiModels, AiTools, AppCaches, AppExtras, BrokenAgents, BrokenPreferences, DeletedUsers, DevTools, DiskImages, Logs, MailDownloads, OldBackups,
+        SystemCaches, SystemLogs, Trash, Xcode,
+    };
+    let kind = |icon, name, note, holds, found| Kind { icon, name, note, holds, found };
     [
         kind(
             Icon::Trash,
             tr("System Junk"),
             tr("Caches, logs, damaged settings and old backups. Apps rebuild the caches they need."),
-            &[AppCaches, Logs, BrokenAgents, BrokenPreferences, OldBackups],
+            &[AppCaches, SystemCaches, Logs, SystemLogs, BrokenAgents, BrokenPreferences, OldBackups, DeletedUsers, AppExtras, Xcode],
+            tr("{} of System Junk Found"),
         ),
-        kind(Icon::Code, tr("Developer Leftovers"), tr("What Xcode, simulators, package managers and builds leave behind."), &[Xcode, DevTools]),
-        kind(Icon::Spark, tr("AI Leftovers"), tr("What AI tools leave behind, and the models they downloaded."), &[AiTools, AiModels]),
-        kind(Icon::Mail, tr("Mail Attachments"), tr("Attachments you opened in Mail, saved to the disk."), &[MailDownloads]),
-        kind(Icon::Disk, tr("Installer Images"), tr("Disk images and installers waiting in Downloads and on the Desktop."), &[DiskImages]),
-        kind(Icon::Crate, tr("Trash Bins"), tr("Empty the Trash in Finder when you are sure."), &[Trash]),
+        kind(
+            Icon::Code,
+            tr("Developer Leftovers"),
+            tr("Downloads and builds of package managers. They come back when a project needs them."),
+            &[DevTools],
+            tr("{} of Developer Leftovers Found"),
+        ),
+        kind(
+            Icon::Spark,
+            tr("AI Leftovers"),
+            tr("What AI tools leave behind, and the models they downloaded."),
+            &[AiTools, AiModels],
+            tr("{} of AI Leftovers Found"),
+        ),
+        kind(
+            Icon::Mail,
+            tr("Mail Attachments"),
+            tr("Attachments you opened in Mail, saved to the disk."),
+            &[MailDownloads],
+            tr("{} of Mail Attachments Found"),
+        ),
+        kind(
+            Icon::Disk,
+            tr("Installer Images"),
+            tr("Disk images and installers waiting in Downloads and on the Desktop."),
+            &[DiskImages],
+            tr("{} of Installers Found"),
+        ),
+        kind(
+            Icon::Crate,
+            tr("Trash Bins"),
+            tr("What you threw away before, also on connected disks. It is deleted for good."),
+            &[Trash],
+            tr("{} Waiting in the Trash"),
+        ),
     ]
 }
 
 /// The files on the Protection page, in the order of [`Category::ALL`]. What to say about them depends on the scan.
 fn protection_kinds() -> [Kind; 2] {
     [
-        Kind { icon: Icon::Bug, name: tr("Malware"), note: "", holds: &[Category::Threats] },
+        Kind { icon: Icon::Bug, name: tr("Malware"), note: "", holds: &[Category::Threats], found: "" },
         Kind {
             icon: Icon::Browser,
             name: tr("Browser Data"),
             note: tr("Delete what browsers remember, for privacy and space."),
             holds: &[Category::BrowserData],
+            found: tr("{} of Browser Data Found"),
         },
     ]
 }
 
 /// What was left to the cloud. Like the Disk Map's, it is only a share of the cleaned space.
 fn copies_kind() -> Kind {
-    Kind { icon: Icon::Cloud, name: Page::Cloud.label(), note: "", holds: &[Category::LocalCopies] }
+    Kind { icon: Icon::Cloud, name: Page::Cloud.label(), note: "", holds: &[Category::LocalCopies], found: "" }
 }
 
 /// The Cloud page's cards. Only what this Mac has twice comes with a button: deleting from a cloud is for the list.
@@ -117,8 +202,8 @@ pub fn cloud(report: &Report, home: &Path, now: i64) -> Vec<Group> {
     let note = tr("Files over 50 MB that are only in the cloud. Removing one removes it everywhere.");
     let copies = tr("The cloud has these too. Left there, they free space on this Mac.");
     vec![
-        Group::new(Icon::Cloud, tr("Large Cloud Files"), note, "", rows(Category::CloudFiles)),
-        Group::new(Icon::Disk, tr("Also on This Mac"), copies, tr("Leave in the Cloud"), rows(Category::LocalCopies)),
+        Group::new(Icon::Cloud, tr("Large Cloud Files"), note, "", rows(Category::CloudFiles)).sized(tr("{} of Large Cloud Files Found")),
+        Group::new(Icon::Disk, tr("Also on This Mac"), copies, tr("Leave in the Cloud"), rows(Category::LocalCopies)).sized(tr("{} Also on This Mac")),
     ]
 }
 
@@ -153,11 +238,13 @@ fn shares(mut shares: Vec<(&str, u64)>, colors: [u32; 3]) -> Vec<Slice> {
 }
 
 /// The row's tag is the item's place in the report.
-fn row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> Item {
+pub(crate) fn row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> Item {
     let parts = item.parts.as_deref();
     let note = match (item.in_use, item.safety) {
         (true, _) => tr("In use"),
-        _ if parts.is_some_and(|p| p.guarded) => tr("Remove in Finder"),
+        _ if item.needs_password() => tr("Asks for your password"),
+        _ if item.is_simulator_system() => tr("Deleted for good; Xcode can load it again"),
+        _ if !item.removable() && parts.is_some_and(|p| p.guarded) => tr("Remove in Finder"),
         _ if item.category.is_app() => "",
         _ if item.category == Category::AppLeftovers => match parts.map(|p| p.holds) {
             Some(Holds::Cache) => tr("Caches"),
@@ -165,7 +252,7 @@ fn row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> Item {
             Some(Holds::Data) | None => tr("App data"),
         },
         (false, Safety::Review) if item.removable() => tr("Check first"),
-        _ => tr(item.category.title()),
+        _ => "",
     };
     let mut row = Item::new(&*item.label, note, item.usage.bytes);
     if !item.removable() {
@@ -177,7 +264,117 @@ fn row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> Item {
     let kept = kept.or_else(|| parts.map(|p| belongings(p, home)));
     row.tip = tip(&item.path, home, &kept.unwrap_or_default());
     row.tag = tag;
+    row.warns = item.needs_password();
+    row.forever = item.goes_for_good();
+    row.inside = item.can_open().then_some(false);
+    row.date = item.last_used;
+    row.ignorable = !matches!(item.category, Category::Trash | Category::BrowserData);
     row
+}
+
+const DAY: i64 = 24 * 60 * 60;
+
+/// The filters of My Clutter's lists. [`fits`] numbers them in this order.
+fn filters() -> Vec<[String; 2]> {
+    let kinds = FileKind::ALL.map(|k| match k {
+        FileKind::Pictures => tr("Images"),
+        FileKind::Videos => tr("Videos"),
+        FileKind::Audio => tr("Audio"),
+        FileKind::Documents => tr("Text and Documents"),
+        FileKind::Archives => tr("Archives"),
+        FileKind::Other => tr("Other"),
+    });
+    [headed(tr("Kind"), &kinds), sizes_and_ages()].concat()
+}
+
+/// The filters an item fits, one bit each.
+fn fits(name: &str, bytes: u64, used: Option<i64>, now: i64) -> u64 {
+    let kind = FileKind::ALL.iter().position(|k| *k == FileKind::of(name)).unwrap_or_default();
+    1 << kind | fits_size_and_age(bytes, used, now) << FileKind::ALL.len()
+}
+
+fn headed(title: &str, names: &[&str]) -> Vec<[String; 2]> {
+    names.iter().map(|n| [title.to_owned(), (*n).to_owned()]).collect()
+}
+
+/// Eight filters, which [`fits_size_and_age`] numbers in this order.
+fn sizes_and_ages() -> Vec<[String; 2]> {
+    let sizes = [tr("Over 1 GB"), tr("100 MB to 1 GB"), tr("Under 100 MB")];
+    let ages = [tr("In the last week"), tr("Over a week ago"), tr("Over a month ago"), tr("Over six months ago"), tr("Over a year ago")];
+    [headed(tr("Size"), &sizes), headed(tr("Last used"), &ages)].concat()
+}
+
+fn fits_size_and_age(bytes: u64, used: Option<i64>, now: i64) -> u64 {
+    let size = match bytes {
+        1_000_000_000.. => 0,
+        100_000_000.. => 1,
+        _ => 2,
+    };
+    let Some(age) = used.map(|used| now - used) else { return 1 << size };
+    let past = [age < 7 * DAY, age >= 7 * DAY, age >= 30 * DAY, age >= 182 * DAY, age >= 365 * DAY];
+    past.iter().enumerate().filter(|(_, on)| **on).fold(1 << size, |all, (n, _)| all | 1 << (3 + n))
+}
+
+const CHIPS: [Chip; 3] = [Chip::Own, Chip::Intel, Chip::Gone];
+const STORES: [Store; 4] = [Store::AppStore, Store::Setapp, Store::Steam, Store::Elsewhere];
+
+/// What is wrong with a shot, and its place among the filters.
+fn flaw_text(flaw: Flaw) -> (&'static str, usize) {
+    match flaw {
+        Flaw::Blurry => (tr("Blurry"), 0),
+        Flaw::Noisy => (tr("Noisy"), 1),
+    }
+}
+
+/// Makers with more than one app here, those with the most first.
+fn makers(report: &Report) -> Vec<String> {
+    most(report.items.iter().filter_map(|i| i.parts.as_ref()?.made.as_ref()?.maker.clone()), 2)
+}
+
+/// The names that come at least so many times, the most frequent first.
+fn most(names: impl Iterator<Item = String>, least: usize) -> Vec<String> {
+    /// The list of filters has to fit the window.
+    const MOST: usize = 8;
+    let mut count: HashMap<String, usize> = HashMap::new();
+    names.for_each(|name| *count.entry(name).or_default() += 1);
+    let mut all: Vec<(String, usize)> = count.into_iter().filter(|(_, n)| *n >= least).collect();
+    all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    all.into_iter().take(MOST).map(|(name, _)| name).collect()
+}
+
+/// The filters of the lists of apps. [`fits_app`] numbers them in this order.
+fn app_filters(makers: &[String]) -> Vec<[String; 2]> {
+    let chips = [tr("This Mac"), tr("Intel Macs"), tr("Macs of the past")];
+    let stores = [tr("App Store"), "Setapp", "Steam", tr("Elsewhere")];
+    let makers: Vec<&str> = makers.iter().map(String::as_str).collect();
+    [headed(tr("Made for"), &chips), headed(tr("Comes from"), &stores), sizes_and_ages(), headed(tr("Maker"), &makers)].concat()
+}
+
+fn fits_app(app: &cleancraft_engine::Item, makers: &[String], now: i64) -> u64 {
+    let rest = fits_size_and_age(app.usage.bytes, app.last_used, now) << (CHIPS.len() + STORES.len());
+    let Some(made) = app.parts.as_ref().and_then(|p| p.made.as_ref()) else { return rest };
+    let chip = CHIPS.iter().position(|c| Some(*c) == made.chip).map_or(0, |n| 1 << n);
+    let store = STORES.iter().position(|s| *s == made.store).map_or(0, |n| 1 << (CHIPS.len() + n));
+    let maker = makers.iter().position(|m| Some(m) == made.maker.as_ref()).map_or(0, |n| 1 << (CHIPS.len() + STORES.len() + 8 + n));
+    chip | store | rest | maker
+}
+
+pub const TAKES: [Take; 3] = [Take::Everything, Take::KeepData, Take::OnlyFiles];
+
+/// Says what of an app goes, and lets a person choose it.
+pub fn dress(row: &mut Item, app: &cleancraft_engine::Item) {
+    let take = app.take();
+    row.bytes = app.weight();
+    let names = [tr("Take everything"), tr("Keep its data"), tr("Reset: only its files")];
+    row.choices = names.into_iter().zip(TAKES).map(|(name, t)| (name.to_owned(), t == take)).collect();
+    match take {
+        Take::Everything if app.parts.as_ref().and_then(|p| p.made.as_ref()?.chip) == Some(Chip::Gone) => {
+            row.detail = tr("Can't be opened on this Mac").to_owned()
+        }
+        Take::Everything => {}
+        Take::KeepData => row.detail = tr("Its data stays").to_owned(),
+        Take::OnlyFiles => row.detail = tr("The app stays").to_owned(),
+    }
 }
 
 /// What goes to the Trash with an app, and what doesn't.
@@ -188,18 +385,14 @@ fn belongings(parts: &Parts, home: &Path) -> String {
         let rest = if more > 0 { format!("  {}\n", fill("and {} more", &[&more.to_string()])) } else { String::new() };
         if lines.is_empty() { lines } else { format!("{title}\n{lines}{rest}") }
     };
-    let guarded = if parts.guarded {
-        format!("{}\n", tr("An administrator installed it. Finder asks for the password when you drag it to the Trash."))
-    } else {
-        String::new()
-    };
+    let guarded = if parts.guarded { format!("{}\n", tr("An administrator installed it, so macOS asks for the password.")) } else { String::new() };
     let with = list(tr("Goes with it:"), &mut parts.with.iter().map(|p| &p.path), 8);
-    let stays = list(tr("Stays, because only an administrator can remove it:"), &mut parts.stays.iter(), 4);
-    format!("{guarded}{with}{stays}")
+    let shared = list(tr("Goes too, once you give the password:"), &mut parts.shared.iter().map(|p| &p.path), 4);
+    format!("{guarded}{with}{shared}")
 }
 
 /// A path as people write it.
-fn short(path: &Path, home: &Path) -> String {
+pub fn short(path: &Path, home: &Path) -> String {
     path.strip_prefix(home).map_or_else(|_| path.display().to_string(), |p| format!("~/{}", p.display()))
 }
 
@@ -244,7 +437,7 @@ pub fn map(map: &Map, home: &Path) -> Node {
             draw(c, name, on.as_deref(), home)
         });
         let node = if n.children.is_empty() { Node::file(name, n.bytes) } else { Node::folder(name, children.collect()) };
-        let node = node.tag(n.tag);
+        let node = node.tag(n.tag).warns(n.cloud);
         match n.shape {
             Shape::Rest => node.note(tr("Each of them is too small to list.")),
             _ if !n.free => node.system(),
@@ -257,8 +450,12 @@ pub fn map(map: &Map, home: &Path) -> Node {
         Some(name) => name.to_string_lossy(),
     };
     let mut root = draw(&map.root, &name, Some(&map.folder), home);
+    if map.purgeable > 0 {
+        let node = Node::file(tr("Purgeable space"), map.purgeable).tag(usize::MAX - 1);
+        root.children.push(node.note(tr("macOS frees this by itself as soon as room runs short: snapshots, caches and what it can download again.")));
+    }
     if map.hidden > 0 {
-        let hidden = Node::file(tr("Hidden space"), map.hidden).tag(usize::MAX);
+        let hidden = Node::file(tr("Hidden space"), map.hidden - map.purgeable).tag(usize::MAX);
         root.children.push(hidden.note(tr("Snapshots, swap files and folders that only macOS can look into.")));
         root = Node::folder(root.name, root.children).system();
     }
@@ -283,11 +480,16 @@ fn ago(seconds: i64) -> String {
 /// its tag comes after those of the items, in the order of [`clutter_paths`].
 pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&Arc<Picture>) -> SizedTexture) -> Vec<Group> {
     let mut sets: BTreeMap<&Path, usize> = BTreeMap::new();
+    let about = |i: &cleancraft_engine::Item| i.parts.as_ref().and_then(|p| p.about.clone());
+    let bringer = |i: &cleancraft_engine::Item| if let Some(About::Brought(by)) = about(i) { Some(by) } else { None };
+    let bringers = most(report.items.iter().filter_map(bringer), 1);
+    let own = FileKind::ALL.len() + 8;
     let mut card = |kind: Kind| {
         let mut rows = Vec::new();
         for (tag, item) in report.items.iter().enumerate().filter(|(_, i)| kind.holds.contains(&i.category)) {
             let mut row = row(tag, item, home);
             row.picture = item.picture.as_ref().map(&mut picture);
+            row.fits = fits(&item.path.file_name().unwrap_or_default().to_string_lossy(), item.usage.bytes, item.last_used, now);
             if let Some(kept) = &item.kept {
                 let next = sets.len() + 1;
                 let set = *sets.entry(&kept.path).or_insert(next);
@@ -305,15 +507,65 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
                 if !item.in_use {
                     row.detail = folder(&item.path, home);
                 }
+                if kept.free {
+                    row.choices = vec![(tr("Keep this one instead").to_owned(), false)];
+                }
             }
             if let Some(used) = item.last_used.filter(|_| !item.in_use) {
                 row.detail = ago(now - used);
+                row.smart = item.category == Category::OldDownloads && now - used > OLD;
+            }
+            let word = match about(item) {
+                Some(About::Brought(by)) => {
+                    row.fits |= bringers.iter().position(|b| *b == by).map_or(0, |n| 1 << (own + n));
+                    Some(by)
+                }
+                Some(About::Shot(flaw)) => {
+                    let (word, bit) = flaw_text(flaw);
+                    row.fits |= 1 << (own + bit);
+                    Some(word.to_owned())
+                }
+                _ => None,
+            };
+            if let Some(word) = word.filter(|_| !item.in_use) {
+                row.detail = format!("{word} · {}", row.detail);
             }
             rows.push(row);
         }
-        Group::new(kind.icon, kind.name, kind.note, tr("Move to Trash"), rows)
+        let mut card = kind.card(tr("Move to Trash"), rows);
+        card.filters = filters();
+        // In the order of `Favour::ALL`.
+        card.sides = match kind.holds {
+            [Category::SimilarPhotos] => vec![tr("The oldest"), tr("The newest"), tr("The smallest"), tr("The largest")],
+            // Copies are equally large.
+            [Category::Duplicates] => vec![tr("The oldest"), tr("The newest")],
+            _ => Vec::new(),
+        }
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        let names: Vec<&str> = bringers.iter().map(String::as_str).collect();
+        card.filters.extend(match kind.holds {
+            [Category::OldDownloads] => headed(tr("Came with"), &names),
+            [Category::SimilarPhotos] => headed(tr("Flaws"), &[Flaw::Blurry, Flaw::Noisy].map(|f| flaw_text(f).0)),
+            _ => Vec::new(),
+        });
+        card
     };
     clutter_kinds().map(&mut card).into()
+}
+
+/// What the list of My Clutter with this number holds, if it comes in sets of which one stays.
+pub fn sided(nth: usize) -> Option<Category> {
+    match clutter_kinds().get(nth)?.holds {
+        [category @ (Category::SimilarPhotos | Category::Duplicates)] => Some(*category),
+        _ => None,
+    }
+}
+
+/// The updates among a report's tags that CleanCraft installs itself.
+pub fn installs(report: &Report) -> HashSet<usize> {
+    report.updates.iter().enumerate().filter(|(_, u)| u.can_install()).map(|(n, _)| 2 * report.items.len() + n).collect()
 }
 
 /// The path of each tag: those of the items, then what stays for each of them, then the apps with an update.
@@ -322,18 +574,29 @@ pub fn paths(report: &Report) -> Vec<PathBuf> {
     report.items.iter().map(|i| i.path.clone()).chain(kept).chain(report.updates.iter().map(|u| u.path.clone())).collect()
 }
 
+/// The row of an app with a newer version.
+pub(crate) fn update(report: &Report, home: &Path, n: usize, u: &Update) -> Item {
+    let versions = format!("{} → {}", u.from, u.to);
+    let mut row = Item::new(&*u.name, if u.store { format!("App Store · {versions}") } else { versions }, 0);
+    row.tag = 2 * report.items.len() + n;
+    row.ignorable = true;
+    row.no_file = u.system;
+    row.tip = tip(&u.path, home, "");
+    row
+}
+
 /// The Applications page's cards.
 pub fn apps(report: &Report, home: &Path, now: i64) -> Vec<Group> {
-    let update = |(n, u): (usize, &Update)| {
-        let versions = format!("{} → {}", u.from, u.to);
-        let mut row = Item::new(&*u.name, if u.store { format!("App Store · {versions}") } else { versions }, 0).unpicked();
-        row.tag = 2 * report.items.len() + n;
-        row.tip = tip(&u.path, home, "");
-        row
-    };
-    let note = tr("New versions are out. An app updates itself once it is open, or in the App Store.");
-    let updates = Group::new(Icon::Up, tr("Updates"), note, tr("Update"), report.updates.iter().enumerate().map(update).collect());
+    let update = |(n, u): (usize, &Update)| update(report, home, n, u).unpicked();
+    let (ready, others): (Vec<_>, Vec<_>) = report.updates.iter().enumerate().partition(|(_, u)| u.can_install());
+    let rows_of = |list: Vec<_>| list.into_iter().map(update).collect::<Vec<Item>>();
+    let note = tr("CleanCraft fetches the new version and checks who signed it. The old one goes to the Trash.");
+    let ready = Group::new(Icon::Up, tr("Updates"), note, tr("Update"), rows_of(ready)).counted(tr("{} App Update Found"), tr("{} App Updates Found"));
+    let note = tr("These update themselves once they are open, or in the App Store.");
+    let others = Group::new(Icon::Rocket, tr("Open to Update"), note, tr("Open"), rows_of(others));
+    let others = others.counted(tr("{} App Updates Itself"), tr("{} Apps Update Themselves"));
 
+    let makers = makers(report);
     let mut cards: Vec<Group> = app_kinds()
         .into_iter()
         .map(|k| {
@@ -341,11 +604,24 @@ pub fn apps(report: &Report, home: &Path, now: i64) -> Vec<Group> {
             for row in rows.iter_mut().filter(|r| r.detail.is_empty()) {
                 row.detail = report.items.get(row.tag).and_then(|i| i.last_used).map(|used| ago(now - used)).unwrap_or_default();
             }
-            let card = Group::new(k.icon, k.name, k.note, tr("Remove"), rows);
-            if k.holds.iter().any(|c| c.is_app()) { card.unit(tr("apps")) } else { card }
+            let is_app = k.holds.iter().any(|c| c.is_app());
+            for row in rows.iter_mut().filter(|_| is_app) {
+                if let Some(app) = report.items.get(row.tag) {
+                    row.fits = fits_app(app, &makers, now);
+                    dress(row, app);
+                }
+            }
+            let mut card = k.card(tr("Remove"), rows);
+            if is_app {
+                card.filters = app_filters(&makers);
+                card.faces = true;
+                card = card.unit(tr("apps"));
+            }
+            card
         })
         .collect();
-    cards.insert(2, updates.unit(tr("updates")).opens());
+    cards.insert(2, ready.unit(tr("updates")));
+    cards.insert(3, others.unit(tr("updates")).opens());
     cards
 }
 
@@ -358,7 +634,7 @@ pub fn task(tag: usize) -> Option<Work> {
     Task::ALL.get(tag.checked_sub(TASKS)?).copied().map(Work::Run)
 }
 
-fn chore(chore: &Chore, tag: usize, now: i64) -> Item {
+pub(crate) fn chore(chore: &Chore, tag: usize, now: i64) -> Item {
     let (name, tip) = match chore.task {
         Task::FlushDns => (tr("Forget remembered web addresses"), tr("Empties the DNS cache. Helps when a site won't open although it works elsewhere.")),
         Task::SpeedUpMail => (tr("Speed up Mail"), tr("Packs Mail's index, so mailboxes open and search faster. Your mail isn't touched.")),
@@ -366,13 +642,22 @@ fn chore(chore: &Chore, tag: usize, now: i64) -> Item {
             tr("Build the search index anew"),
             tr("For when search gives wrong results. It takes hours, and until then search finds little. macOS also forgets when you last opened your apps."),
         ),
+        Task::FreeMemory => (
+            tr("Free up memory"),
+            tr("Empties the file cache of macOS. It is suggested only while memory is short: at other times the cache makes your Mac faster."),
+        ),
         Task::RepairHome => {
             (tr("Repair the rights to your home folder"), tr("For when you can't open or save your own files. macOS gives you the usual rights again."))
         }
+        Task::FreePurgeable => (
+            tr("Free up purgeable space"),
+            tr("Asks macOS to give up files it can do without, like copies of what is in iCloud. They don't pass through the Trash."),
+        ),
     };
     let password = chore.task.needs_password().then(|| tr("Asks for your password").to_owned());
     let last = chore.last.map(|last| fill("Last run: {}", &[&ago(now - last)]));
-    let detail = if chore.busy { tr("Quit Mail first").to_owned() } else { last.or(password).unwrap_or_default() };
+    let room = chore.room.filter(|r| *r > 0).map(|room| fill("Up to {}", &[&buton3d::pages::size_text(room)]));
+    let detail = if chore.busy { tr("Quit Mail first").to_owned() } else { room.or(last).or(password).unwrap_or_default() };
     let mut row = Item::new(name, detail, 0);
     if chore.busy {
         row = row.locked();
@@ -382,6 +667,15 @@ fn chore(chore: &Chore, tag: usize, now: i64) -> Item {
     row.tag = tag;
     row.tip = tip.to_owned();
     row.no_file = true;
+    row.warns = chore.task.needs_password() || chore.task == Task::FreePurgeable;
+    row.mark = Some(match chore.task {
+        Task::FlushDns => Icon::Globe,
+        Task::SpeedUpMail => Icon::Mail,
+        Task::ReindexSpotlight => Icon::Search,
+        Task::FreeMemory => Icon::Chip,
+        Task::RepairHome => Icon::Lock,
+        Task::FreePurgeable => Icon::Disk,
+    });
     row
 }
 
@@ -394,7 +688,7 @@ fn running(memory: Option<u64>, idle: &str) -> String {
     }
 }
 
-/// The Performance page's cards. A row's tag is its place among the tasks, login items, agents and services.
+/// The Performance page's cards. A row's tag is its place among the tasks, login items, agents, disk images and services.
 pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
     let mut tags = 0..;
     let mut tag = || tags.next().unwrap_or_default();
@@ -403,6 +697,7 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         let mut row = Item::new(name, detail, 0).unpicked();
         row.tag = tag();
         row.tip = tip;
+        row.ignorable = true;
         row
     };
     let logins = found.logins.iter().map(|l| row(&l.name, tr("Opens at login").to_owned(), tip(&l.path, home, ""))).collect();
@@ -415,23 +710,49 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         let program = format!("{}\n", fill("Runs {}", &[&short(&a.program, home)]));
         row(&a.name, running(a.running, starts), tip(&a.path, home, &program))
     };
-    let agents = found.agents.iter().map(agent).collect();
-    let service = |s: &Service| {
+    let mut agents: Vec<Item> = found.agents.iter().map(agent).collect();
+    // Their tags come before those of the services.
+    let image = |i: &Image| {
+        let mut row = row(&i.name, fill("{} on the disk", &[&buton3d::pages::size_text(i.bytes)]), tip(&i.file, home, ""));
+        row.ignorable = false;
+        row
+    };
+    let images = found.images.iter().map(image).collect();
+    let mut service = |s: &Service| {
         let files: String = s.paths.iter().skip(1).map(|p| format!("{}\n", short(p, home))).collect();
         let first = s.paths.first().map(PathBuf::as_path).unwrap_or(home);
-        row(&s.name, running(s.running, tr("Not running now")), tip(first, home, &files)).locked()
+        let mut row = row(&s.name, running(s.running, tr("Not running now")), tip(first, home, &files));
+        row.ignorable = false;
+        if s.can_stop() {
+            row.detail = format!("{} · {}", tr("For everyone"), row.detail);
+            row
+        } else {
+            row.locked()
+        }
     };
-    let services = found.services.iter().map(service).collect();
+    let (everyones, services): (Vec<&Service>, Vec<&Service>) = found.services.iter().partition(|s| s.can_stop());
+    agents.extend(everyones.into_iter().map(&mut service));
+    let services = services.into_iter().map(&mut service).collect();
 
     let due = found.chores.iter().any(|c| c.due);
     let weekly =
         if due { tr("Your weekly maintenance is ready. Run it in one go.") } else { tr("This week's maintenance is done. You can run it again if you like.") };
-    let settings = tr("These start for everyone or from inside an app. Only System Settings can switch them off.");
+    let settings = tr("These start from inside an app. Only System Settings can switch them off.");
     vec![
-        Group::new(Icon::Wrench, tr("Weekly Maintenance"), weekly, tr("Run"), tasks),
-        Group::new(Icon::Power, tr("Login Items"), tr("Apps that open by themselves when you log in."), "", logins).unit(tr("apps")),
-        Group::new(Icon::Rocket, tr("Background Items"), tr("Helpers that work without a window. Stop those you don't need."), "", agents).unit(tr("programs")),
-        Group::new(Icon::Lock, tr("In System Settings"), settings, tr("Open"), services).unit(tr("programs")).opens(),
+        Group::new(Icon::Wrench, tr("Weekly Maintenance"), weekly, tr("Run"), tasks).counted(tr("{} Maintenance Task"), tr("{} Maintenance Tasks")),
+        Group::new(Icon::Power, tr("Login Items"), tr("Apps that open by themselves when you log in."), "", logins)
+            .unit(tr("apps"))
+            .counted(tr("{} Login Item Found"), tr("{} Login Items Found")),
+        Group::new(Icon::Rocket, tr("Background Items"), tr("Helpers that work without a window. Stop those you don't need."), "", agents)
+            .unit(tr("programs"))
+            .counted(tr("{} Background Item Found"), tr("{} Background Items Found")),
+        Group::new(Icon::Disk, tr("Open Disk Images"), tr("Installers that are still open. Ejecting one deletes nothing."), tr("Eject"), images)
+            .unit(tr("disk images"))
+            .counted(tr("{} Open Disk Image"), tr("{} Open Disk Images")),
+        Group::new(Icon::Lock, tr("In System Settings"), settings, tr("Open"), services)
+            .unit(tr("programs"))
+            .counted(tr("{} Item in System Settings"), tr("{} Items in System Settings"))
+            .opens(),
     ]
 }
 
@@ -449,14 +770,59 @@ pub fn works(found: &Startup) -> (Vec<Work>, Vec<PathBuf>) {
     let tasks = found.chores.iter().map(|c| Work::Run(c.task));
     let logins = found.logins.iter().map(|l| Work::StopLogin(l.path.clone()));
     let agents = found.agents.iter().map(|a| Work::StopAgent(a.path.clone()));
-    let works: Vec<Work> = tasks.chain(logins).chain(agents).collect();
+    let (everyones, services): (Vec<&Service>, Vec<&Service>) = found.services.iter().partition(|s| s.can_stop());
+    let everyones = everyones.into_iter().filter_map(|s| s.paths.first().cloned()).map(Work::StopService);
+    let images = found.images.iter().map(|i| Work::Eject(i.volume.clone()));
+    let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(everyones).collect();
     let file = |w: &Work| match w {
-        Work::Run(_) | Work::Revoke(..) | Work::Forget(_) => PathBuf::new(),
-        Work::StopLogin(path) | Work::StopAgent(path) => path.clone(),
+        Work::Run(_) | Work::Revoke(..) | Work::Forget(_) | Work::Update(_) | Work::CloseTab(_) | Work::Erase(..) | Work::ForgetNetwork(_) => PathBuf::new(),
+        Work::StopLogin(path) | Work::StopAgent(path) | Work::StopService(path) => path.clone(),
+        Work::Eject(volume) => found.images.iter().find(|i| i.volume == *volume).map(|i| i.file.clone()).unwrap_or_default(),
     };
-    let services = found.services.iter().map(|s| s.paths.first().cloned().unwrap_or_default());
+    let services = services.into_iter().map(|s| s.paths.first().cloned().unwrap_or_default());
     let paths = works.iter().map(file).chain(services).collect();
     (works, paths)
+}
+
+/// The Browser Care page's cards. A row's tag is the tab's place in the list.
+pub fn tabs(found: &Tabs, now: i64) -> Vec<Group> {
+    let rows = |fate: Fate| -> Vec<Item> {
+        let row = |(tag, tab): (usize, &Tab)| {
+            let name = if tab.title.is_empty() { tab.url() } else { &tab.title };
+            let when = if tab.in_front { tr("in front").to_owned() } else { tab.seen.map(|seen| ago(now - seen)).unwrap_or_default() };
+            let detail = [tab.browser, host(tab.url()), &when].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ");
+            let mut row = Item::new(name, detail, 0);
+            if fate != Fate::Double {
+                row = row.unpicked();
+            }
+            row.tag = tag;
+            row.date = tab.seen;
+            row.no_file = true;
+            row.tip = tab.url().to_owned();
+            row
+        };
+        found.tabs.iter().enumerate().filter(|(_, t)| t.fate == fate).map(row).collect()
+    };
+    let card = |icon, name, note, fate| Group::new(icon, name, note, tr("Close"), rows(fate)).unit(tr("tabs"));
+    vec![
+        card(Icon::Copy, tr("Duplicate Tabs"), tr("The same page is open in another tab of that browser, which stays."), Fate::Double)
+            .counted(tr("{} Duplicate Tab Found"), tr("{} Duplicate Tabs Found")),
+        card(Icon::Layers, tr("Old Tabs"), tr("Their pages were loaded more than a week ago."), Fate::Old)
+            .counted(tr("{} Old Tab Found"), tr("{} Old Tabs Found")),
+        card(Icon::Browser, tr("Other Tabs"), tr("All the others. Search and sort to find the one you want."), Fate::Stays)
+            .counted(tr("{} Other Tab"), tr("{} Other Tabs")),
+    ]
+}
+
+/// `Chrome takes 3.2 GB of memory with 48 tabs`, for the browser that takes the most.
+pub fn tabs_title(found: &Tabs) -> String {
+    match found.memory.iter().max_by_key(|m| m.1) {
+        Some((browser, bytes)) => {
+            let count = found.tabs.iter().filter(|t| t.browser == *browser).count();
+            fill("{} takes {} of memory with {} tabs", &[browser, &buton3d::pages::size_text(*bytes), &count.to_string()])
+        }
+        None => fill("{} tabs are open", &[&found.tabs.len().to_string()]),
+    }
 }
 
 /// A threat or what a browser remembers.
@@ -466,31 +832,61 @@ fn guarded_row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> Item 
         Some(About::Threat { name, .. }) => {
             // It is there to be removed, not to make room.
             row.bytes = 0;
-            row.detail = if item.removable() { name.clone() } else { format!("{name} · {}", tr("Remove in Finder")) };
+            row.detail = if item.needs_password() { format!("{name} · {}", tr("Asks for your password")) } else { name.clone() };
         }
         Some(About::Trace { browser, trace, profiles, entries }) => {
-            let (name, loss) = match trace {
-                Trace::Cookies => (tr("Cookies"), tr("You will have to sign in to websites again.")),
-                Trace::History if browser.family == Family::Chromium => {
-                    (tr("History and downloads"), tr("If this browser syncs, its history comes back from your account."))
-                }
-                Trace::History => (tr("Browsing history"), tr("If this browser syncs, its history comes back from your account.")),
-                Trace::Downloads => (tr("Download history"), tr("Only the list goes. The files you downloaded stay.")),
-                Trace::Forms => (tr("Search and form entries"), tr("What you typed into search fields and forms is no longer suggested.")),
-                Trace::Tabs => (tr("Last open tabs"), tr("The tabs that were open last won't come back.")),
-            };
+            let (name, loss) = trace_text(browser, *trace, true);
             row.name = format!("{} · {name}", browser.name);
             let count = entries.map(|n| fill("{} entries", &[&thousands(n)]));
             let count = count.or_else(|| (*profiles > 1).then(|| fill("{} profiles", &[&profiles.to_string()])));
             row.detail = if item.in_use { fill("Quit {} first", &[browser.name]) } else { count.unwrap_or_default() };
             row.tip = format!("{loss}\n{}", tip(&item.path, home, &belongings(item.parts.as_deref().unwrap_or(&Parts::default()), home)));
         }
-        Some(About::Cloud { .. }) | None => {}
+        Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_)) | None => {}
     }
     row
 }
 
-fn guarded_rows(report: &Report, home: &Path, holds: &[Category]) -> Vec<Item> {
+/// What a trace is called and what is lost with it. `whole` is for all the files of it, and not for one kind in a database.
+fn trace_text(browser: &Browser, trace: Trace, whole: bool) -> (&'static str, &'static str) {
+    match trace {
+        Trace::Cookies => (tr("Cookies"), tr("You will have to sign in to websites again.")),
+        Trace::History if whole && browser.family == Family::Chromium => {
+            (tr("History and downloads"), tr("If this browser syncs, its history comes back from your account."))
+        }
+        Trace::History => (tr("Browsing history"), tr("If this browser syncs, its history comes back from your account.")),
+        Trace::Downloads => (tr("Download history"), tr("Only the list goes. The files you downloaded stay.")),
+        Trace::Searches => (tr("Searches"), tr("What you searched for is no longer suggested.")),
+        Trace::Forms => (tr("Search and form entries"), tr("What you typed into search fields and forms is no longer suggested.")),
+        Trace::Tabs => (tr("Last open tabs"), tr("The tabs that were open last won't come back.")),
+        Trace::Sites => (tr("Website storage"), tr("Websites start anew: drafts, settings and sign-ins that they keep in the browser are gone.")),
+        Trace::Passwords => {
+            (tr("Saved passwords"), tr("Make sure that you have them somewhere else. If this browser syncs, they come back from your account."))
+        }
+    }
+}
+
+/// Something that shares a database with other things.
+fn scrap(scrap: &Scrap, tag: usize) -> Item {
+    let (name, loss) = trace_text(scrap.browser, scrap.trace, false);
+    let count = fill("{} entries", &[&thousands(scrap.entries)]);
+    let detail = if scrap.in_use { fill("Quit {} first", &[scrap.browser.name]) } else { count.clone() };
+    let mut row = Item::new(format!("{} · {name}", scrap.browser.name), detail, 0).unpicked();
+    row.tip = format!("{loss}\n{count}");
+    row.no_file = true;
+    row.tag = tag;
+    if scrap.in_use { row.locked() } else { row }
+}
+
+fn network(name: &str, tag: usize) -> Item {
+    let mut row = Item::new(name, "", 0).unpicked();
+    row.tip = tr("Your Mac no longer joins it by itself. To join it again you need its password.").to_owned();
+    row.no_file = true;
+    row.tag = tag;
+    row
+}
+
+pub(crate) fn guarded_rows(report: &Report, home: &Path, holds: &[Category]) -> Vec<Item> {
     report.items.iter().enumerate().filter(|(_, i)| holds.contains(&i.category)).map(|(tag, i)| guarded_row(tag, i, home)).collect()
 }
 
@@ -528,17 +924,19 @@ fn weak(weak: Weak, tag: usize) -> Item {
 /// What the rows of the Protection page do that aren't files, and the app to show for each. Their tags begin at [`TASKS`].
 pub fn guards(found: &Protection) -> Vec<(Work, PathBuf)> {
     let grants = found.grants.iter().map(|g| (Work::Revoke(g.client.clone(), g.rights.clone()), g.app.clone().unwrap_or_default()));
-    grants.chain(found.recents.iter().map(|(list, _)| (Work::Forget(*list), PathBuf::new()))).collect()
+    let recents = found.recents.iter().map(|(list, _)| Work::Forget(*list));
+    let scraps = found.scraps.iter().map(|s| Work::Erase(s.browser.id, s.trace));
+    let networks = found.networks.iter().map(|n| Work::ForgetNetwork(n.clone()));
+    grants.chain(recents.chain(scraps).chain(networks).map(|work| (work, PathBuf::new()))).collect()
 }
 
 /// The Protection page's cards.
 pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group> {
     let mut tags = TASKS..;
     let mut tag = || tags.next().unwrap_or_default();
-    let mut cards: Vec<Group> =
-        protection_kinds().into_iter().map(|k| Group::new(k.icon, k.name, k.note, tr("Remove"), guarded_rows(report, home, k.holds))).collect();
+    let mut cards: Vec<Group> = protection_kinds().into_iter().map(|k| k.card(tr("Remove"), guarded_rows(report, home, k.holds))).collect();
     if let Some(malware) = cards.first_mut() {
-        malware.unit = tr("threats").to_owned();
+        *malware = malware.clone().unit(tr("threats")).counted(tr("{} Threat Found"), tr("{} Threats Found"));
         malware.note = match found.checked {
             None => tr("The malware rules of macOS couldn't be read, so nothing was checked.").to_owned(),
             Some(_) if !malware.items.is_empty() => tr("Remove these soon to stay safe.").to_owned(),
@@ -551,7 +949,9 @@ pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group
     } else {
         tr("See who can use the screen, the keyboard and your files. macOS shows the camera and microphone only in System Settings.")
     };
-    cards.push(Group::new(Icon::Lock, tr("App Permissions"), note, "", grants).unit(tr("apps")));
+    cards.push(
+        Group::new(Icon::Lock, tr("App Permissions"), note, "", grants).unit(tr("apps")).counted(tr("{} App With Permissions"), tr("{} Apps With Permissions")),
+    );
     let recent = |(list, count): &(Recent, usize)| {
         let name = match list {
             Recent::Documents => tr("Recent documents"),
@@ -566,11 +966,28 @@ pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group
     };
     let recents = found.recents.iter().map(recent).collect();
     let note = tr("Clear the traces of the documents and apps you opened last.");
-    cards.push(Group::new(Icon::Clock, tr("Recent Items"), note, tr("Clear"), recents).unit(tr("lists")));
+    cards.push(
+        Group::new(Icon::Clock, tr("Recent Items"), note, tr("Clear"), recents)
+            .unit(tr("lists"))
+            .counted(tr("{} List of Recent Items"), tr("{} Lists of Recent Items")),
+    );
+    if let Some(browsers) = cards.get_mut(1) {
+        browsers.items.extend(found.scraps.iter().map(|s| scrap(s, tag())));
+        // Everything of one browser together, in the order of the browsers.
+        let place = |row: &Item| BROWSERS.iter().position(|b| row.name.split(" · ").next() == Some(b.name));
+        browsers.items.sort_by_key(place);
+    }
+    if !found.networks.is_empty() {
+        let rows = found.networks.iter().map(|n| network(n, tag())).collect();
+        let note = tr("Your Mac joins these by itself. Forget the ones of hotels and cafés: anybody can use the same name.");
+        let card = Group::new(Icon::Globe, tr("Wi-Fi Networks"), note, tr("Forget"), rows).unit(tr("networks"));
+        cards.push(card.counted(tr("{} Known Wi-Fi Network"), tr("{} Known Wi-Fi Networks")));
+    }
     if !found.weak.is_empty() {
         let rows = found.weak.iter().map(|w| weak(*w, tag())).collect();
         let note = tr("These protections of macOS are off. Switch them on in System Settings.");
-        cards.push(Group::new(Icon::Shield, tr("Protections That Are Off"), note, tr("Open"), rows).unit(tr("settings")).opens());
+        let card = Group::new(Icon::Shield, tr("Protections That Are Off"), note, tr("Open"), rows).unit(tr("settings")).opens();
+        cards.push(card.counted(tr("{} Protection Is Off"), tr("{} Protections Are Off")));
     }
     cards
 }
@@ -590,61 +1007,8 @@ pub fn threats(removed: &[(u64, String)], now: u64) -> Vec<(String, String)> {
     removed.iter().rev().take(3).map(|(time, name)| (name.clone(), ago(now as i64 - *time as i64))).collect()
 }
 
-fn rows(report: &Report, home: &Path, holds: &[Category]) -> Vec<Item> {
+pub(crate) fn rows(report: &Report, home: &Path, holds: &[Category]) -> Vec<Item> {
     report.items.iter().enumerate().filter(|(_, i)| holds.contains(&i.category)).map(|(tag, i)| row(tag, i, home)).collect()
-}
-
-pub fn groups(report: &Report, home: &Path) -> Vec<Group> {
-    kinds()
-        .into_iter()
-        .map(|k| {
-            // Emptying the Trash is permanent, so that stays with Finder.
-            let verb = if k.holds == [Category::Trash] { "" } else { tr("Clean Up") };
-            Group::new(k.icon, k.name, k.note, verb, rows(report, home, k.holds))
-        })
-        .collect()
-}
-
-/// Smart Care's cards: one for each part of the app. Parts that aren't built say so. What AI tools
-/// leave is only on the Cleanup page: people should see what they lose there before they clean it.
-pub fn summary(report: &Report, home: &Path, now: i64) -> Vec<Group> {
-    let ai = [Category::AiTools, Category::AiModels];
-    let wanted = |i: &Item| !i.locked && report.items.get(i.tag).is_some_and(|found| !ai.contains(&found.category));
-    let found = groups(report, home).into_iter().flat_map(|g| g.items).filter(wanted).collect();
-    let mut cards = vec![Group::new(Icon::Trash, Page::Cleanup.label(), tr("to clean up"), "", found).theme(Page::Cleanup.theme())];
-    for (icon, page) in [(Icon::Shield, Page::Protection), (Icon::Bolt, Page::Performance), (Icon::Puzzle, Page::Applications)] {
-        // Files that a person may miss are only on the Applications page.
-        let left = |i: &Item| report.items.get(i.tag).is_some_and(|found| found.selected_by_default());
-        let (note, found) = match page {
-            Page::Protection => {
-                let threats = guarded_rows(report, home, &[Category::Threats]);
-                let note = if threats.is_empty() { tr("no threats found") } else { tr("to remove") };
-                (if report.unchecked { tr("couldn't be checked") } else { note }, threats)
-            }
-            Page::Applications => (tr("left by removed apps"), rows(report, home, &[Category::AppLeftovers]).into_iter().filter(left).collect()),
-            Page::Performance => {
-                let place = |c: &Chore| Task::ALL.iter().position(|t| *t == c.task).unwrap_or_default();
-                let due = report.chores.iter().filter(|c| c.due && !c.busy);
-                (tr("to run · asks for your password"), due.map(|c| chore(c, TASKS + place(c), now)).collect())
-            }
-            _ => ("", Vec::new()),
-        };
-        let mut card = Group::new(icon, page.label(), note, "", found).theme(page.theme());
-        card.soon = !page.ready();
-        if page == Page::Protection {
-            card = card.unit(tr("threats"));
-        }
-        if page == Page::Performance {
-            card = card.unit(tr("tasks"));
-            // A password window nobody expects would be a bad surprise.
-            card.on = !report.chores.iter().any(|c| c.due && c.task.needs_password());
-        }
-        cards.push(card);
-    }
-    // Smart Care looks for copies in Downloads only; the page itself looks everywhere.
-    let copies = rows(report, home, &[Category::Duplicates]);
-    cards.push(Group::new(Icon::Copy, Page::Clutter.label(), tr("identical copies in Downloads"), "", copies).theme(Page::Clutter.theme()));
-    cards
 }
 
 const MONTH: u64 = 30 * 24 * 60 * 60;
@@ -757,32 +1121,6 @@ mod tests {
     }
 
     #[test]
-    fn smart_care_leaves_ai_tools_to_the_cleanup_page() {
-        let item = |category| cleancraft_engine::Item {
-            path: "/home/x".into(),
-            root: "/home".into(),
-            label: "Tool · x".into(),
-            category,
-            safety: Safety::Safe,
-            in_use: false,
-            usage: Default::default(),
-            id: cleancraft_engine::FileId { dev: 0, ino: 0 },
-            kept: None,
-            last_used: None,
-            picture: None,
-            parts: None,
-        };
-        let report = Report { items: Category::ALL.map(item).into(), ..Report::default() };
-        // The last four are My Clutter's, the one before them is the Disk Map's, three are the Applications page's
-        // two the Protection page's and two the Cloud page's.
-        let all = Category::ALL.len() - 12;
-        assert_eq!(groups(&report, Path::new("/home")).iter().map(|g| g.items.len()).sum::<usize>(), all);
-        // Neither the AI tools and their models nor the Trash. Copies have their own card.
-        let cards = summary(&report, Path::new("/home"), 0);
-        assert_eq!([0, 1, 3, 4].map(|n| cards[n].items.len()), [all - 3, 1, 1, 1]);
-    }
-
-    #[test]
     fn ages_read_well() {
         const DAY: i64 = 24 * 60 * 60;
         let days = [0, 1, 5, 30, 59, 60, 364, 365, 730, 1200];
@@ -830,7 +1168,7 @@ mod tests {
             entry(MONTH * 2, Category::AppCaches, 1),
         ];
         let (slices, month, line) = cleaned(&old, MONTH * 2 + 5);
-        assert_eq!(slices.iter().map(|s| s.bytes).collect::<Vec<_>>(), [40, 30, 26]);
+        assert_eq!(slices.iter().map(|s| s.bytes).collect::<Vec<_>>(), [46, 30, 20]);
         assert_eq!(month, 51);
         assert_eq!(line, "2 cleanups so far");
         assert_eq!(cleaned(&[], 5).0.len(), 0);

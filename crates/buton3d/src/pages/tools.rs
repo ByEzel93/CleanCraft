@@ -3,9 +3,9 @@
 use super::kit::{faint, mixed, panel, Kind, Pen, Style, WHITE};
 use super::slot::Slot;
 use super::{PAGE, SIDEBAR};
-use crate::widgets::fade;
+use crate::widgets::{fade, info};
 use crate::{Icon, Theme};
-use egui::{vec2, Align2, Rect, ScrollArea, Sense, Ui, UiBuilder};
+use egui::{vec2, Align2, CursorIcon, Rect, ScrollArea, Sense, Ui, UiBuilder};
 
 pub struct Tool {
     pub theme: Theme,
@@ -16,6 +16,15 @@ pub struct Tool {
     pub new: bool,
     /// Araç daha yapılmadı: düğmesi "Yakında" yazar ve basılmaz.
     pub soon: bool,
+    /// Sık kullanılanlardan: sayfanın başında durur.
+    pub starred: bool,
+}
+
+/// Araçlar sayfasında basılan şey; sayı aracın sırasıdır.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Use(usize),
+    Star(usize),
 }
 
 pub struct Tools {
@@ -31,8 +40,37 @@ impl Tools {
         Self { theme, title: title.into(), subtitle: subtitle.into(), tools, query: String::new() }
     }
 
-    /// Düğmesine basılan aracın sırasını döndürür.
-    pub fn show(&mut self, ui: &mut Ui, area: Rect, st: &Style) -> Option<usize> {
+    /// Sayfadaki kümeler: başlık ve araçların sırası.
+    fn shelves(&self, st: &Style) -> Vec<(String, Vec<usize>)> {
+        let q = self.query.trim().to_lowercase();
+        let all = 0..self.tools.len();
+        if !q.is_empty() {
+            let has = |s: &str| s.to_lowercase().contains(&q);
+            let found: Vec<usize> = all.filter(|i| has(&self.tools[*i].name) || has(&self.tools[*i].note)).collect();
+            return vec![(st.words.tools_found.replace("{}", &found.len().to_string()), found)];
+        }
+        let (stars, rest): (Vec<usize>, Vec<usize>) = all.partition(|i| self.tools[*i].starred);
+        if stars.is_empty() {
+            return vec![(String::new(), rest)];
+        }
+        [(st.words.favourites, stars), (st.words.other_tools, rest)].into_iter().filter(|s| !s.1.is_empty()).map(|(t, s)| (t.to_owned(), s)).collect()
+    }
+
+    /// Yıldız: basılınca `true`.
+    fn star(p: &mut Pen, x: f32, y: f32, nth: usize, on: bool, st: &Style) -> bool {
+        let r = p.rect(x - 15.0, y - 15.0, 30.0, 30.0);
+        let resp = p.ui.interact(r, p.ui.id().with(("yildiz", nth)), Sense::click());
+        let label = if on { st.words.unstar } else { st.words.star };
+        info(&resp, true, label);
+        let look = fade(p.ui, &resp);
+        let was = p.ui.opacity();
+        p.ui.multiply_opacity(if on { 1.0 } else { 0.28 + 0.5 * look.hover });
+        p.icon(x, y, 19.0, Icon::Star, None);
+        p.ui.set_opacity(was);
+        resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label).clicked()
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, area: Rect, st: &Style) -> Option<Pick> {
         let dx = ((area.width() - PAGE[0]) / 2.0).max(0.0);
         let o = area.min + vec2(dx, 0.0);
         let theme = self.theme;
@@ -43,47 +81,60 @@ impl Tools {
             p.wrapped(302.0, 110.0, 470.0, 2, 24.0, &self.subtitle, st.r(18.0), faint(178));
             p.search(889.0, 83.0, 260.0, &mut self.query);
         }
-        let q = self.query.trim().to_lowercase();
-        let found: Vec<usize> = (0..self.tools.len())
-            .filter(|i| q.is_empty() || self.tools[*i].name.to_lowercase().contains(&q) || self.tools[*i].note.to_lowercase().contains(&q))
-            .collect();
-        if found.is_empty() {
+        let shelves = self.shelves(st);
+        if shelves.iter().all(|s| s.1.is_empty()) {
             Pen::new(ui, o, st, theme).text((SIDEBAR + PAGE[0]) / 2.0, 360.0, Align2::CENTER_CENTER, st.words.no_tools, st.r(16.0), faint(170));
             return None;
         }
         let list = Rect::from_min_max(o + vec2(292.0, 180.0), egui::pos2(o.x + 1180.0, area.bottom()));
         ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("araclar"), |ui| {
             ScrollArea::vertical().id_salt("araclar").auto_shrink(false).show(ui, |ui| {
-                let rows = found.len().div_ceil(3);
-                let (rect, _) = ui.allocate_exact_size(vec2(880.0, 14.0 + rows as f32 * 257.0), Sense::hover());
+                let title = |t: &str| if t.is_empty() { 0.0 } else { 38.0 };
+                let height: f32 = shelves.iter().map(|(t, s)| title(t) + s.len().div_ceil(3) as f32 * 257.0).sum();
+                let (rect, _) = ui.allocate_exact_size(vec2(880.0, 14.0 + height), Sense::hover());
                 let base = rect.min + vec2(16.0, 14.0);
-                for (k, i) in found.iter().enumerate() {
-                    let t = &self.tools[*i];
-                    let (x, y) = ((k % 3) as f32 * 289.0, (k / 3) as f32 * 257.0);
-                    let mut p = Pen::new(ui, base, st, theme);
-                    let r = p.rect(x, y, 273.0, 241.0);
-                    if !p.ui.is_rect_visible(r) {
-                        continue;
+                let mut top = 0.0;
+                for (name, found) in &shelves {
+                    if !name.is_empty() {
+                        Pen::new(ui, base, st, theme).text(2.0, top + 11.0, Align2::LEFT_CENTER, name, st.b(16.0), faint(210));
                     }
-                    let resp = p.ui.interact(r, p.ui.id().with(("arac", *i)), Sense::hover());
-                    let look = fade(p.ui, &resp);
-                    let lift = (look.hover * 12.0) as u8;
-                    p.panel(r, 16.0, 20 + lift, 26 + lift, 44);
-                    p.badge(x + 40.0, y + 39.0, 38.0, &t.theme, t.icon);
-                    p.line(x + 22.0, y + 89.0, 232.0, &t.name, st.b(16.0), WHITE);
-                    p.wrapped(x + 22.0, y + 105.0, 230.0, 3, 20.0, &t.note, st.r(14.0), faint(178));
-                    let label = if t.soon { st.words.soon } else { &t.button };
-                    let bw = p.button_width(label, None);
-                    if p.button(("ac", *i), x + 253.0 - bw, y + 190.0, label, None, if t.soon { Kind::Glass } else { Kind::White }, !t.soon) {
-                        hit = Some(*i);
+                    top += title(name);
+                    for (k, i) in found.iter().enumerate() {
+                        let (x, y) = ((k % 3) as f32 * 289.0, top + (k / 3) as f32 * 257.0);
+                        hit = self.card(&mut Pen::new(ui, base, st, theme), *i, [x, y], st).or(hit);
                     }
-                    if t.new {
-                        p.tag(x - 7.0, y - 6.0, st.words.new);
-                    }
+                    top += found.len().div_ceil(3) as f32 * 257.0;
                 }
             });
         });
         hit
+    }
+
+    fn card(&self, p: &mut Pen, nth: usize, [x, y]: [f32; 2], st: &Style) -> Option<Pick> {
+        let t = &self.tools[nth];
+        let r = p.rect(x, y, 273.0, 241.0);
+        if !p.ui.is_rect_visible(r) {
+            return None;
+        }
+        let resp = p.ui.interact(r, p.ui.id().with(("arac", nth)), Sense::hover());
+        let look = fade(p.ui, &resp);
+        let lift = (look.hover * 12.0) as u8;
+        p.panel(r, 16.0, 20 + lift, 26 + lift, 44);
+        p.badge(x + 40.0, y + 39.0, 38.0, &t.theme, t.icon);
+        p.line(x + 22.0, y + 89.0, 232.0, &t.name, st.b(16.0), WHITE);
+        p.wrapped(x + 22.0, y + 105.0, 230.0, 3, 20.0, &t.note, st.r(14.0), faint(178));
+        let label = if t.soon { st.words.soon } else { &t.button };
+        let bw = p.button_width(label, None);
+        let used = p.button(("ac", nth), x + 253.0 - bw, y + 190.0, label, None, if t.soon { Kind::Glass } else { Kind::White }, !t.soon);
+        if t.new {
+            p.tag(x - 7.0, y - 6.0, st.words.new);
+        }
+        let starred = Self::star(p, x + 243.0, y + 32.0, nth, t.starred, st);
+        if used {
+            Some(Pick::Use(nth))
+        } else {
+            starred.then_some(Pick::Star(nth))
+        }
     }
 }
 
@@ -185,4 +236,31 @@ fn wrap(p: &Pen, s: &str, w: f32) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn favourites_come_first_and_a_search_counts() {
+        let st = Style::default();
+        let tool = |name: &str, starred| Tool {
+            theme: Theme::BLUE,
+            icon: Icon::Star,
+            name: name.into(),
+            note: String::new(),
+            button: String::new(),
+            new: false,
+            soon: false,
+            starred,
+        };
+        let mut page = Tools::new(Theme::BLUE, "", "", vec![tool("Bir", false), tool("İki", false), tool("Üç", false)]);
+        assert_eq!(page.shelves(&st), [(String::new(), vec![0, 1, 2])]);
+        page.tools[1].starred = true;
+        let order: Vec<_> = page.shelves(&st).into_iter().map(|s| s.1).collect();
+        assert_eq!(order, [vec![1], vec![0, 2]]);
+        page.query = " bir".into();
+        assert_eq!(page.shelves(&st), [("1 araç bulundu".to_owned(), vec![0])]);
+    }
 }

@@ -1,0 +1,212 @@
+//! What the menu in the menu bar says. The app draws it with macOS's own menu.
+use crate::i18n::{fill, tr};
+use buton3d::pages::size_text;
+use cleancraft_engine::{DeviceKind, Eater, Guard, Link, Network, Speed, Vitals};
+
+/// What a line of the menu does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Choice {
+    Open,
+    SmartCare,
+    Trash,
+    Memory,
+    /// Handled in the menu itself: no window has to open for it.
+    Speed,
+    Settings,
+    Quit,
+}
+
+/// The test of the connection's speed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Test {
+    #[default]
+    Never,
+    Running,
+    /// `None` if it didn't work.
+    Done(Option<Speed>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Row {
+    /// A title above the lines that follow.
+    Head(&'static str),
+    /// The name of a symbol of macOS, and a line that only says something.
+    Fact(&'static str, String),
+    Do(Choice, String),
+    Line,
+}
+
+const WEEK: u64 = 7 * 86_400;
+
+fn time(seconds: u64) -> String {
+    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
+    if days > 0 { fill("{} d {} h", &[&days.to_string(), &hours.to_string()]) } else { fill("{} h {} min", &[&hours.to_string(), &minutes.to_string()]) }
+}
+
+/// "250 Mbit/s": lines are sold in bits.
+fn bits(speed: u64) -> String {
+    match speed {
+        1_000_000_000.. => format!("{:.1} Gbit/s", speed as f64 / 1e9),
+        10_000_000.. => format!("{} Mbit/s", speed / 1_000_000),
+        _ => format!("{:.1} Mbit/s", speed as f64 / 1e6),
+    }
+}
+
+/// What a finished test says.
+pub fn tested(speed: Option<Speed>) -> String {
+    let Some(speed) = speed else { return tr("The speed couldn't be tested. Is this Mac online?").to_owned() };
+    let delay = speed.delay.map(|d| format!(" · {d} ms")).unwrap_or_default();
+    format!("{}{delay}", fill("Speed: ↓ {} · ↑ {}", &[&bits(speed.down), &bits(speed.up)]))
+}
+
+fn network(now: &Network, before: Option<&Network>) -> Vec<Row> {
+    let (symbol, name) = match now.link {
+        Link::Wifi(_) => ("wifi", "Wi-Fi"),
+        Link::Wired => ("cable.connector", tr("cable")),
+        Link::Phone => ("personalhotspot", tr("through a phone")),
+    };
+    let name = if now.vpn { format!("{name}, VPN") } else { name.to_owned() };
+    let speed = before.and_then(|b| now.speed(b)).map(|(down, up)| format!(" · ↓ {}/s ↑ {}/s", size_text(down), size_text(up)));
+    let mut rows = vec![Row::Fact(symbol, format!("{}{}", fill("Network: {}", &[&name]), speed.unwrap_or_default()))];
+    let warning = match now.link {
+        Link::Wifi(Some(Guard::Open)) => tr("This Wi-Fi has no password: be careful what you send"),
+        Link::Wifi(Some(Guard::Weak)) => tr("This Wi-Fi uses an old lock that is easily broken"),
+        _ => return rows,
+    };
+    rows.push(Row::Fact("exclamationmark.triangle", warning.to_owned()));
+    rows
+}
+
+/// What is connected: devices with their charge, then disks with their room.
+fn connected(now: &Vitals) -> Vec<Row> {
+    let device = |d: &cleancraft_engine::Device| {
+        let symbol = match d.kind {
+            DeviceKind::Headphones => "headphones",
+            DeviceKind::Keyboard => "keyboard",
+            DeviceKind::Mouse => "computermouse",
+            DeviceKind::Trackpad => "rectangle.and.hand.point.up.left",
+            DeviceKind::Other => "dot.radiowaves.left.and.right",
+        };
+        let text = match d.battery {
+            Some(low) if low <= 15 => format!("{} · {low}%, {}", d.name, tr("charge it soon")),
+            Some(charge) => format!("{} · {charge}%", d.name),
+            None => d.name.clone(),
+        };
+        Row::Fact(symbol, text)
+    };
+    let drive = |d: &cleancraft_engine::Volume| Row::Fact("externaldrive", fill("{}: {} free of {}", &[&d.name, &size_text(d.free), &size_text(d.whole)]));
+    let all: Vec<Row> = now.devices.iter().map(device).chain(now.drives.iter().map(drive)).collect();
+    if all.is_empty() { all } else { [vec![Row::Line, Row::Head(tr("Connected"))], all].concat() }
+}
+
+/// `before` are the numbers read before these; how much runs through the network is known only between two looks.
+pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test) -> Vec<Row> {
+    let mut rows = Vec::new();
+    if let Some((free, whole)) = now.disk {
+        rows.push(Row::Fact("internaldrive", fill("Disk: {} free of {}", &[&size_text(free), &size_text(whole)])));
+    }
+    if let Some((used, all)) = now.memory {
+        let text = fill("Memory: {} of {} in use", &[&size_text(used), &size_text(all)]);
+        rows.push(Row::Fact("memorychip", if now.memory_short { format!("{text} · {}", tr("running short")) } else { text }));
+    }
+    if let Some(load) = now.load {
+        rows.push(Row::Fact("cpu", fill("Processor: {}%", &[&load.to_string()])));
+    }
+    if let Some(b) = now.battery {
+        let state = if b.charging {
+            tr("charging")
+        } else if b.plugged {
+            tr("plugged in")
+        } else {
+            tr("on battery")
+        };
+        rows.push(Row::Fact("battery.75percent", fill("Battery: {}%, {}", &[&b.percent.to_string(), state])));
+        if let Some((health, cycles)) = b.health.zip(b.cycles) {
+            rows.push(Row::Fact("heart", fill("Battery health: {}%, {} cycles", &[&health.to_string(), &cycles.to_string()])));
+        }
+    }
+    if let Some(awake) = now.awake {
+        let text = fill("Running for {}", &[&time(awake)]);
+        rows.push(Row::Fact("clock", if awake >= WEEK { format!("{text} · {}", tr("a restart would do it good")) } else { text }));
+    }
+    match &now.network {
+        Some(n) => rows.extend(network(n, before.and_then(|b| b.network.as_ref()))),
+        // Without a disk there are no numbers yet.
+        None if now.disk.is_some() => rows.push(Row::Fact("wifi.slash", tr("Network: not connected").to_owned())),
+        None => {}
+    }
+    match test {
+        Test::Running => rows.push(Row::Fact("speedometer", tr("Testing the speed, about 15 seconds…").to_owned())),
+        Test::Done(speed) => rows.push(Row::Fact("speedometer", tested(speed))),
+        Test::Never => {}
+    }
+    rows.extend(connected(now));
+    let mut list = |title, all: &[Eater], text: &dyn Fn(&Eater) -> String| {
+        if !all.is_empty() {
+            rows.extend([Row::Line, Row::Head(title)]);
+            rows.extend(all.iter().map(|e| Row::Fact("", format!("{} · {}", e.name, text(e)))));
+        }
+    };
+    let busy: Vec<Eater> = now.busiest.iter().filter(|e| e.load >= 5.0).cloned().collect();
+    list(tr("Keep the processor busy"), &busy, &|e| format!("{:.0}%", e.load));
+    list(tr("Take the most memory"), &now.largest, &|e| size_text(e.memory));
+    rows.push(Row::Line);
+    rows.push(Row::Do(Choice::SmartCare, tr("Run Smart Care").to_owned()));
+    if now.network.is_some() && test != Test::Running {
+        rows.push(Row::Do(Choice::Speed, tr("Test the connection speed").to_owned()));
+    }
+    if now.memory_short {
+        rows.push(Row::Do(Choice::Memory, tr("Free up memory").to_owned()));
+    }
+    if let Some(trash) = now.trash.filter(|t| *t > 0) {
+        rows.push(Row::Do(Choice::Trash, fill("Open the Trash ({})", &[&size_text(trash)])));
+    }
+    rows.extend([
+        Row::Line,
+        Row::Do(Choice::Open, tr("Open CleanCraft").to_owned()),
+        Row::Do(Choice::Settings, format!("{}…", tr("Settings"))),
+        Row::Do(Choice::Quit, tr("Quit CleanCraft").to_owned()),
+    ]);
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cleancraft_engine::{Device, Volume};
+
+    fn texts(now: &Vitals, test: Test) -> Vec<String> {
+        let text = |r: Row| match r {
+            Row::Fact(_, text) | Row::Do(_, text) => Some(text),
+            Row::Head(text) => Some(text.to_owned()),
+            Row::Line => None,
+        };
+        rows(now, None, test).into_iter().filter_map(text).collect()
+    }
+
+    #[test]
+    fn the_menu_lists_what_is_connected() {
+        let device = |name: &str, battery| Device { name: name.into(), kind: DeviceKind::Mouse, battery };
+        let now = Vitals {
+            awake: Some(8 * 86_400),
+            devices: vec![device("Mouse", Some(12)), device("Keys", None)],
+            drives: vec![Volume { name: "Backup".into(), free: 5_000_000_000, whole: 9_000_000_000 }],
+            ..Vitals::default()
+        };
+        let all = texts(&now, Test::Never);
+        for line in ["Running for 8 d 0 h · a restart would do it good", "Connected", "Mouse · 12%, charge it soon", "Keys"] {
+            assert!(all.iter().any(|t| t == line), "{line} isn't in {all:?}");
+        }
+        assert!(all.iter().any(|t| t.starts_with("Backup: ") && t.contains("free of")));
+        // Without a connection there is nothing to test.
+        assert!(!all.iter().any(|t| t.contains("speed")));
+    }
+
+    #[test]
+    fn a_speed_test_says_how_it_went() {
+        let speed = Speed { down: 250_900_000, up: 8_400_000, delay: Some(21) };
+        assert_eq!(tested(Some(speed)), "Speed: ↓ 250 Mbit/s · ↑ 8.4 Mbit/s · 21 ms");
+        assert!(texts(&Vitals::default(), Test::Done(None)).iter().any(|t| t.starts_with("The speed couldn't be tested")));
+        assert_eq!(bits(1_250_000_000), "1.2 Gbit/s");
+    }
+}

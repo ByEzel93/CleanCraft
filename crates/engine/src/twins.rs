@@ -22,6 +22,8 @@ pub struct Twin {
     pub path: PathBuf,
     /// The equal one that stays.
     pub kept: PathBuf,
+    /// Whether that one could go as well, if this one stayed.
+    pub kept_free: bool,
     pub is_dir: bool,
 }
 
@@ -189,12 +191,12 @@ fn sort_out(things: Vec<Thing>, progress: &Progress) -> Vec<Twin> {
     };
     let compare = |(is_dir, mut group): (bool, Vec<Order>)| {
         group.sort();
-        let (mut stay, mut extra): (Vec<PathBuf>, Vec<Twin>) = (Vec::new(), Vec::new());
+        let (mut stay, mut extra): (Vec<(PathBuf, bool)>, Vec<Twin>) = (Vec::new(), Vec::new());
         for Order { path, free, .. } in group {
             // Which of the fixed ones are equal doesn't matter.
-            match stay.iter().filter(|_| free).find(|kept| same(kept, &path, progress)) {
-                Some(kept) => extra.push(Twin { path, kept: kept.clone(), is_dir }),
-                None => stay.push(path),
+            match stay.iter().filter(|_| free).find(|(kept, _)| same(kept, &path, progress)) {
+                Some((kept, kept_free)) => extra.push(Twin { path, kept: kept.clone(), kept_free: *kept_free, is_dir }),
+                None => stay.push((path, free)),
             }
         }
         extra

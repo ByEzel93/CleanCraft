@@ -100,6 +100,69 @@ const PARTS: &[&str] = &[
     "py", "pyi", "rb", "rs", "so", "svg", "swift", "ts", "wasm", "woff", "woff2", "xml",
 ];
 
+/// What a file is, by its name, to look at one kind at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Pictures,
+    Videos,
+    Audio,
+    Documents,
+    Archives,
+    Other,
+}
+
+impl FileKind {
+    pub const ALL: [Self; 6] = [Self::Pictures, Self::Videos, Self::Audio, Self::Documents, Self::Archives, Self::Other];
+
+    pub fn of(name: &str) -> Self {
+        const PHOTOS: &[&str] = &["ai", "arw", "avif", "cr2", "cr3", "dng", "eps", "nef", "orf", "psb", "psd", "raf", "raw", "rw2", "svg", "xcf"];
+        const VIDEOS: &[&str] = &["3gp", "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "mts", "ogv", "ts", "vob", "webm", "wmv"];
+        const AUDIO: &[&str] = &["aac", "aif", "aiff", "alac", "caf", "flac", "m4a", "m4b", "mid", "mp3", "ogg", "opus", "wav", "wma"];
+        const DOCUMENTS: &[&str] = &[
+            "csv",
+            "doc",
+            "docx",
+            "epub",
+            "htm",
+            "html",
+            "json",
+            "key",
+            "log",
+            "md",
+            "mobi",
+            "numbers",
+            "odp",
+            "ods",
+            "odt",
+            "pages",
+            "pdf",
+            "ppt",
+            "pptx",
+            "rtf",
+            "srt",
+            "tex",
+            "tsv",
+            "txt",
+            "webarchive",
+            "xls",
+            "xlsx",
+            "xml",
+        ];
+        const ARCHIVES: &[&str] = &[
+            "7z", "aab", "apk", "bz2", "cab", "cpgz", "dmg", "gz", "img", "ipa", "iso", "jar", "mpkg", "pkg", "rar", "tar", "tbz", "tgz", "xip", "xz", "zip",
+            "zst",
+        ];
+        match () {
+            () if is_picture(name) || ends_in(name, PHOTOS) => Self::Pictures,
+            () if ends_in(name, VIDEOS) => Self::Videos,
+            () if ends_in(name, AUDIO) => Self::Audio,
+            () if ends_in(name, DOCUMENTS) => Self::Documents,
+            () if ends_in(name, ARCHIVES) => Self::Archives,
+            () => Self::Other,
+        }
+    }
+}
+
 fn ends_in(name: &str, list: &[&str]) -> bool {
     name.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && list.iter().any(|e| e.eq_ignore_ascii_case(ext)))
 }
@@ -144,6 +207,13 @@ pub const APP_FOLDERS: &[&str] = &["Movies/CapCut", "Movies/TV", "Music/Audio Mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_have_a_kind() {
+        let kinds = ["a.HEIC", "a.psd", "film.MKV", "song.flac", "bill.pdf", "a.tar.gz", "disk.dmg", "Folder", ".zip"].map(FileKind::of);
+        use FileKind::{Archives, Audio, Documents, Other, Pictures, Videos};
+        assert_eq!(kinds, [Pictures, Pictures, Videos, Audio, Documents, Archives, Archives, Other, Other]);
+    }
 
     #[test]
     fn names_say_what_they_are() {

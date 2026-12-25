@@ -1,14 +1,19 @@
 //! L0: what CleanCraft looks for and how it is described. No I/O.
+pub mod alerts;
 pub mod apps;
 pub mod clutter;
 pub mod drives;
 pub mod map;
+pub mod origin;
+pub mod projects;
 pub mod protection;
 mod rules;
 pub mod startup;
+pub mod tabs;
+pub mod thin;
 pub mod versions;
 
-pub use rules::{Base, CHROMIUM_CACHES, Category, Pick, RULES, Rule, Safety, is_apple};
+pub use rules::{Base, CHROMIUM_CACHES, Category, Pick, RULES, Rule, Safety, is_apple, is_kept_cache};
 
 /// A size the way Finder writes it: decimal units, one digit after the point.
 pub fn human_size(bytes: u64) -> String {

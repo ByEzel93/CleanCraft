@@ -1,9 +1,11 @@
 //! The Protection page: malware, what browsers and macOS remember about a person, what apps may do, and which of
 //! macOS's own protections are off.
-use crate::browsers;
+use crate::browsers::{self, Scrap};
 use crate::cleanup::{Item, Report};
 use crate::lists;
 use crate::machine::{Machine, Places, ask};
+use crate::photos::Flaw;
+use crate::remove::quoted;
 use crate::rights::{self, Grant};
 use crate::threats::{self, Look, Rules};
 use crate::walk::Walker;
@@ -28,6 +30,10 @@ pub enum About {
         /// How many things it remembers, when that can be counted.
         entries: Option<u64>,
     },
+    /// What is wrong with a picture that looks like a better one.
+    Shot(Flaw),
+    /// The app that a download came with.
+    Brought(String),
     /// A file in a cloud drive.
     Cloud {
         /// The name of the service.
@@ -47,11 +53,16 @@ pub struct Protection {
     pub personal: bool,
     /// The lists of recent items that aren't empty, and how much is in them.
     pub recents: Vec<(Recent, usize)>,
+    /// What browsers remember in one database with other things.
+    pub scraps: Vec<Scrap>,
+    /// The names of the wireless networks this Mac joins by itself.
+    pub networks: Vec<String>,
     /// The gravest first.
     pub weak: Vec<Weak>,
 }
 
 /// The malware on this Mac.
+#[derive(Default)]
 pub(crate) struct Malware {
     pub items: Vec<Item>,
     /// Folders macOS would not let us look into.
@@ -59,21 +70,44 @@ pub(crate) struct Malware {
     pub checked: Option<usize>,
 }
 
-/// `counts` says whether the walker's progress is that of this search.
-pub(crate) fn malware(places: &Places, machine: &Machine, walker: &Walker, look: Look, counts: bool) -> Malware {
+/// Leaves one step to whoever asked, for everything else they look at.
+pub(crate) fn malware(places: &Places, machine: &Machine, walker: &Walker, look: Look) -> Malware {
     let progress = &walker.progress;
     let (rules, (files, blocked)) = rayon::join(Rules::of_macos, || threats::gather(places, look, progress));
-    if counts {
-        // One more for everything else on the page.
-        progress.expect(files.len() + 1);
-    }
+    progress.expect(files.len() + 1);
     let Some(rules) = rules else { return Malware { items: Vec::new(), blocked, checked: None } };
-    let hits = threats::compare(&files, &rules, &places.home, progress, || {
-        if counts {
-            progress.step();
-        }
-    });
+    let hits = threats::compare(&files, &rules, &places.home, progress, || progress.step());
     Malware { items: threats::items(hits, places, machine, walker), blocked, checked: Some(files.len()) }
+}
+
+/// What macOS calls the part of this Mac that does Wi-Fi.
+fn wireless() -> Option<String> {
+    let ports = ask("/usr/sbin/networksetup", &["-listallhardwareports"]).filter(|a| a.0)?.1;
+    let mut lines = ports.lines().skip_while(|l| *l != "Hardware Port: Wi-Fi");
+    lines.find_map(|l| l.strip_prefix("Device: ")).map(str::to_owned)
+}
+
+/// The networks in the order in which this Mac looks for them.
+pub(crate) fn networks() -> Vec<String> {
+    let list = wireless().and_then(|device| ask("/usr/sbin/networksetup", &["-listpreferredwirelessnetworks", &device]));
+    list.filter(|a| a.0).map(|a| names(&a.1)).unwrap_or_default()
+}
+
+/// Only the tab in front isn't part of the name.
+fn names(list: &str) -> Vec<String> {
+    list.lines().filter_map(|l| l.strip_prefix('\t')).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+}
+
+/// What forgets these networks, for an administrator. `None` for a name that can't be handed on as it is.
+pub(crate) fn forgetting(network: &str, device: &str) -> Option<String> {
+    let plain = !network.contains(char::is_control) && device.chars().all(|c| c.is_ascii_alphanumeric());
+    plain.then(|| format!("/usr/sbin/networksetup -removepreferredwirelessnetwork {device} {} >/dev/null 2>&1\n", quoted(network)))
+}
+
+/// One script for all of them. What it says doesn't count: the list is read again.
+pub(crate) fn forget_script(networks: &[&str]) -> String {
+    let device = if networks.is_empty() { None } else { wireless() };
+    device.map(|device| networks.iter().filter_map(|n| forgetting(n, &device)).collect()).unwrap_or_default()
 }
 
 /// What is said for sure to be off. A Mac that doesn't answer isn't blamed.
@@ -102,17 +136,34 @@ pub fn scan(places: &Places, machine: &Machine, walker: &Walker, look: Look) -> 
         let recents = Recent::ALL.map(|kind| s.spawn(move || if real { count(kind) } else { None }));
         let weak = s.spawn(|| if real { weak() } else { Vec::new() });
         let grants = s.spawn(|| rights::scan(places));
+        let scraps = s.spawn(|| browsers::scraps(places, machine));
+        let networks = s.spawn(|| if real { networks() } else { Vec::new() });
         let (Malware { mut items, blocked, checked }, traces) =
-            rayon::join(|| malware(places, machine, walker, look, true), || browsers::scan(places, machine, walker));
+            rayon::join(|| malware(places, machine, walker, look), || browsers::scan(places, machine, walker));
         items.extend(traces);
         let found = Protection {
             checked,
             grants: grants.join().unwrap_or_default(),
             personal: rights::is_personal(places),
             recents: recents.into_iter().filter_map(|r| r.join().ok().flatten()).collect(),
+            scraps: scraps.join().unwrap_or_default(),
+            networks: networks.join().unwrap_or_default(),
             weak: weak.join().unwrap_or_default(),
         };
         walker.progress.step();
         (Report { items, blocked, ..Report::default() }, found)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn networks_are_named_as_they_are() {
+        assert_eq!(names("Preferred networks on en0:\n\tHome\n\t  Two spaces \n\tJane's 'place'; ls\n"), ["Home", "  Two spaces ", "Jane's 'place'; ls"]);
+        let line = forgetting("Jane's; ls", "en0").unwrap();
+        assert_eq!(line, "/usr/sbin/networksetup -removepreferredwirelessnetwork en0 'Jane'\\''s; ls' >/dev/null 2>&1\n");
+        assert_eq!((forgetting("a\u{1}b", "en0"), forgetting("a", "en0; ls")), (None, None));
+    }
 }

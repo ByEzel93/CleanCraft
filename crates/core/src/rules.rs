@@ -13,10 +13,18 @@ pub enum Category {
     /// Files that a cloud drive has and that take room on this Mac too. Only this copy goes.
     LocalCopies,
     AppCaches,
+    /// Caches in the folder for everyone.
+    SystemCaches,
     Logs,
+    /// Logs of macOS and of what works for everyone.
+    SystemLogs,
     BrokenAgents,
     BrokenPreferences,
     OldBackups,
+    /// The home folders of people whose accounts were removed, which macOS puts into disk images.
+    DeletedUsers,
+    /// What apps carry for other kinds of Macs and in languages nobody here reads.
+    AppExtras,
     Xcode,
     DevTools,
     AiTools,
@@ -28,6 +36,8 @@ pub enum Category {
     Apps,
     /// What apps that are gone left in the home folder.
     AppLeftovers,
+    /// Audio effects, screen savers and the like that somebody added to macOS.
+    PlugIns,
     DiskImages,
     Trash,
     // The rest are a person's own files. They are found by looking and comparing, not by a rule.
@@ -35,6 +45,8 @@ pub enum Category {
     DiskMap,
     LargeFiles,
     OldDownloads,
+    /// What tools built inside projects and can build again.
+    Projects,
     /// After the ones above: by then it is settled whether the picture that stays did stay.
     SimilarPhotos,
     /// Cleaned last, so that one of each is sure to stay.
@@ -42,16 +54,20 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 30] = [
         Self::Threats,
         Self::BrowserData,
         Self::CloudFiles,
         Self::LocalCopies,
         Self::AppCaches,
+        Self::SystemCaches,
         Self::Logs,
+        Self::SystemLogs,
         Self::BrokenAgents,
         Self::BrokenPreferences,
         Self::OldBackups,
+        Self::DeletedUsers,
+        Self::AppExtras,
         Self::Xcode,
         Self::DevTools,
         Self::AiTools,
@@ -60,11 +76,13 @@ impl Category {
         Self::UnusedApps,
         Self::Apps,
         Self::AppLeftovers,
+        Self::PlugIns,
         Self::DiskImages,
         Self::Trash,
         Self::DiskMap,
         Self::LargeFiles,
         Self::OldDownloads,
+        Self::Projects,
         Self::SimilarPhotos,
         Self::Duplicates,
     ];
@@ -82,9 +100,12 @@ impl Category {
             Self::CloudFiles => "Large files in the cloud",
             Self::LocalCopies => "Local copies of cloud files",
             Self::AppCaches => "App caches",
+            Self::SystemCaches => "System caches",
             Self::Logs => "Logs",
+            Self::SystemLogs => "System logs",
             Self::Xcode => "Xcode leftovers",
             Self::DevTools => "Developer tools",
+            Self::Projects => "Builds in projects",
             Self::AiTools => "AI tool leftovers",
             Self::AiModels => "Local AI models",
             Self::MailDownloads => "Attachments opened in Mail",
@@ -92,12 +113,15 @@ impl Category {
             Self::BrokenAgents => "Orphaned launch agents",
             Self::BrokenPreferences => "Damaged settings files",
             Self::OldBackups => "Old iPhone and iPad backups",
+            Self::DeletedUsers => "Folders of deleted users",
+            Self::AppExtras => "Unneeded parts of apps",
             Self::Trash => "Trash",
             Self::UnusedApps => "Unused apps",
             Self::Apps => "Apps",
             Self::AppLeftovers => "Left by removed apps",
+            Self::PlugIns => "Plug-ins",
             Self::LargeFiles => "Large files",
-            Self::OldDownloads => "Old downloads",
+            Self::OldDownloads => "Downloads",
             Self::DiskMap => "Picked on the Disk Map",
             Self::SimilarPhotos => "Similar pictures",
             Self::Duplicates => "Extra copies",
@@ -112,9 +136,12 @@ impl Category {
             Self::CloudFiles => "cloud-files",
             Self::LocalCopies => "local-copies",
             Self::AppCaches => "app-caches",
+            Self::SystemCaches => "system-caches",
             Self::Logs => "logs",
+            Self::SystemLogs => "system-logs",
             Self::Xcode => "xcode",
             Self::DevTools => "dev-tools",
+            Self::Projects => "projects",
             Self::AiTools => "ai-tools",
             Self::AiModels => "ai-models",
             Self::MailDownloads => "mail-downloads",
@@ -122,10 +149,13 @@ impl Category {
             Self::BrokenAgents => "broken-agents",
             Self::BrokenPreferences => "broken-preferences",
             Self::OldBackups => "old-backups",
+            Self::DeletedUsers => "deleted-users",
+            Self::AppExtras => "app-extras",
             Self::Trash => "trash",
             Self::UnusedApps => "unused-apps",
             Self::Apps => "apps",
             Self::AppLeftovers => "app-leftovers",
+            Self::PlugIns => "plug-ins",
             Self::LargeFiles => "large-files",
             Self::OldDownloads => "old-downloads",
             Self::DiskMap => "disk-map",
@@ -163,13 +193,25 @@ pub enum Pick {
     OldVersions(&'static str),
     /// Backups of a device that has a newer, finished one.
     OldBackups,
+    /// Versions of a Homebrew package older than the one in use.
+    OldKegs,
     /// Simulators whose system is no longer installed.
     DeadSimulators,
+    /// Logs that were closed and put aside: `system.log.3.gz`, `keybagd.log.0`.
+    ClosedLogs,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Base {
     Home,
+    /// `/Library`, the folder for everyone on this Mac.
+    Shared,
+    /// `/private/var/log`, where macOS and its helpers write.
+    SystemLog,
+    /// Where Homebrew keeps its packages: `/opt/homebrew`, or `/usr/local` on older Macs.
+    Homebrew,
+    /// `/Users`, where everybody's home folder is.
+    Users,
     /// The person's own cache folder outside the home folder, `getconf DARWIN_USER_CACHE_DIR`.
     UserCache,
 }
@@ -199,6 +241,18 @@ impl Rule {
     const fn named(self, app: &'static str) -> Self {
         Self { app: Some(app), ..self }
     }
+    const fn for_everyone(self) -> Self {
+        Self { base: Base::Shared, ..self }
+    }
+    const fn of_the_system(self) -> Self {
+        Self { base: Base::SystemLog, ..self }
+    }
+    const fn of_homebrew(self) -> Self {
+        Self { base: Base::Homebrew, ..self }
+    }
+    const fn among_users(self) -> Self {
+        Self { base: Base::Users, ..self }
+    }
     const fn in_user_cache(self) -> Self {
         Self { base: Base::UserCache, ..self }
     }
@@ -223,13 +277,49 @@ pub const CHROMIUM_CACHES: &[&str] = &[
 const APPLE: &[&str] =
     &["AMSDataMigratorTool", "Animoji", "CloudKit", "FamilyCircle", "GameKit", "GeoServices", "PassKit", "askpermissiond", "familycircled", "ssu"];
 
-/// Whether a cache belongs to macOS. Those can hold sync state, so a person decides about them.
+/// Apple's caches that hold more than copies: what is still to be sent to iCloud, homes, families, cards and sign-ins,
+/// and the lists of dangerous websites, which protect whoever surfs next.
+const APPLE_KEEPS: &[&str] = &[
+    "AMSDataMigratorTool",
+    "CloudKit",
+    "FamilyCircle",
+    "GameKit",
+    "PassKit",
+    "askpermissiond",
+    "familycircled",
+    "ssu",
+    "com.apple.HomeKit",
+    "com.apple.Safari.SafeBrowsing",
+    "com.apple.homed",
+    "com.apple.akd",
+    "com.apple.bird",
+    "com.apple.cloudd",
+    "com.apple.iCloud",
+    "com.apple.icloud",
+    "com.apple.passd",
+    "com.apple.remindd",
+    "com.apple.ap.",
+    "com.apple.Passwords",
+    "com.apple.accountsd",
+    "com.apple.appleaccount",
+    "com.apple.biome",
+    "com.apple.Biome",
+    "com.apple.communicationtrustd",
+    "com.apple.transparencyd",
+];
+
+/// Whether a person should decide about a cache of macOS, because it isn't surely only a copy.
+pub fn is_kept_cache(name: &str) -> bool {
+    APPLE_KEEPS.iter().any(|k| name.starts_with(k))
+}
+
+/// Whether something belongs to macOS.
 pub fn is_apple(name: &str) -> bool {
     name.starts_with("com.apple.") || APPLE.contains(&name)
 }
 
-use Category::{AiModels, AiTools, AppCaches, BrokenAgents, DevTools, DiskImages, Logs, MailDownloads, Trash, Xcode};
-use Pick::{Attachments, Children, Chromium, DeadAgents, DeadSimulators, Files, Named, OldVersions};
+use Category::{AiModels, AiTools, AppCaches, BrokenAgents, DevTools, DiskImages, Logs, MailDownloads, SystemCaches, SystemLogs, Trash, Xcode};
+use Pick::{Attachments, Children, Chromium, ClosedLogs, DeadAgents, DeadSimulators, Files, Named, OldKegs, OldVersions};
 use Safety::{Review, Safe};
 
 const XCODE: &str = "com.apple.dt.Xcode";
@@ -261,6 +351,18 @@ pub const RULES: &[Rule] = &[
     rule(DevTools, ".npm/_cacache", Children, Safe).of("npm").named("npm"),
     rule(DevTools, ".cargo/registry/cache", Children, Safe).of("cargo").named("Cargo"),
     rule(DevTools, ".gradle/caches", Children, Review).named("Gradle"),
+    rule(DevTools, ".gradle/wrapper/dists", Children, Review).named("Gradle"),
+    rule(DevTools, ".bun/install", Named(&["cache"]), Review).of("bun").named("Bun"),
+    rule(DevTools, "go/pkg/mod/cache", Named(&["download"]), Review).of("go").named("Go"),
+    rule(DevTools, ".cargo/registry", Named(&["src"]), Review).of("cargo").named("Cargo"),
+    rule(DevTools, ".cargo/git", Named(&["checkouts", "db"]), Review).of("cargo").named("Cargo"),
+    rule(DevTools, ".composer/cache", Children, Review).named("Composer"),
+    rule(DevTools, ".cocoapods/repos", Children, Review).of("pod").named("CocoaPods"),
+    rule(DevTools, ".cache/prisma", Children, Review).named("Prisma"),
+    // What the editor fetched to install an extension, and its program in a faster form, once for every version.
+    rule(DevTools, "Library/Application Support/Code", Named(&["CachedData", "CachedExtensionVSIXs"]), Review).named("VS Code"),
+    rule(DevTools, "Library/Application Support/Cursor", Named(&["CachedData", "CachedExtensionVSIXs"]), Review).named("Cursor"),
+    rule(DevTools, "Cellar/*", OldKegs, Review).of_homebrew(),
     rule(DevTools, "Library/pnpm/store", Children, Review).of("pnpm").named("pnpm"),
     rule(AiTools, "Library/Caches/claude-cli-nodejs", Children, Safe).of("claude").named("Claude Code"),
     rule(AiTools, ".claude/debug", Children, Safe).of("claude").named("Claude Code"),
@@ -295,7 +397,11 @@ pub const RULES: &[Rule] = &[
     rule(AppCaches, "Library/Containers/*/Data/Library/Caches", Children, Safe),
     rule(AppCaches, "Library/Caches", Children, Safe),
     rule(AppCaches, "", Children, Safe).in_user_cache(),
-    rule(Trash, ".Trash", Children, Review),
+    rule(SystemCaches, "Caches", Children, Safe).for_everyone(),
+    rule(SystemLogs, "Logs", Children, Safe).for_everyone(),
+    rule(SystemLogs, "", ClosedLogs, Safe).of_the_system(),
+    rule(Category::DeletedUsers, "Deleted Users", Files(&["dmg"]), Review).among_users(),
+    rule(Trash, ".Trash", Children, Safe),
 ];
 
 #[cfg(test)]
@@ -306,7 +412,17 @@ mod tests {
     fn rules_stay_inside_their_base() {
         for r in RULES {
             assert!(!r.folder.starts_with('/') && !r.folder.split('/').any(|part| part == ".." || part.matches('*').count() > 1), "{}", r.folder);
-            assert!(!r.folder.is_empty() || r.base == Base::UserCache, "a rule may not cover the whole home folder");
+            assert!(!r.folder.is_empty() || matches!(r.base, Base::UserCache | Base::SystemLog), "a rule may not cover the whole home folder");
+        }
+    }
+
+    #[test]
+    fn caches_with_more_than_copies_are_known() {
+        for name in ["CloudKit", "com.apple.HomeKit", "com.apple.ap.adprivacyd", "com.apple.iCloudHelper"] {
+            assert!(is_kept_cache(name), "{name}");
+        }
+        for name in ["com.apple.helpd", "GeoServices", "com.apple.parsecd", "com.apple.appstoreagent", "Google"] {
+            assert!(!is_kept_cache(name), "{name}");
         }
     }
 

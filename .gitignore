@@ -1,6 +1,7 @@
 /target
 /graft/.cache
 .DS_Store
+/tasarim
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/

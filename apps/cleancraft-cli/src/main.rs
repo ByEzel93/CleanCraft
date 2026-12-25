@@ -1,8 +1,10 @@
 use clap::{Parser, Subcommand};
+use cleancraft_core::protection::Depth;
+use cleancraft_core::tabs::Fate;
 use cleancraft_core::{Category, human_size as human};
 use cleancraft_engine::{
-    About, Look, Machine, Node, Online, Places, Progress, Protection, Report, Shape, Startup, Walker, clean, find_drives, now, scan, scan_apps, scan_clutter,
-    scan_drive, scan_map, scan_protection, scan_startup,
+    About, Ignored, Item, Look, Machine, Node, Online, Places, Prefs, Progress, Protection, Report, Shape, Startup, Walker, clean, find_drives, now, scan,
+    scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, vitals,
 };
 use std::path::PathBuf;
 use std::time::Instant;
@@ -41,11 +43,24 @@ enum Command {
     },
     /// List maintenance tasks and what starts by itself; changes nothing
     Startup,
+    /// Say how this Mac is doing: disk, memory, processor, battery
+    Status,
+    /// List the open tabs of browsers that are double or old; macOS asks you first. Closes nothing
+    Tabs,
     /// Look for malware and list what browsers remember and what apps may do; changes nothing
     Protect {
         /// Look in every folder
         #[arg(long)]
         deep: bool,
+        /// Only look at what runs or starts by itself
+        #[arg(long, conflicts_with = "deep")]
+        quick: bool,
+        /// Also look into archives
+        #[arg(long)]
+        archives: bool,
+        /// Also look into disk images
+        #[arg(long)]
+        images: bool,
         /// Also look at what came with mails
         #[arg(long)]
         mail: bool,
@@ -80,6 +95,9 @@ enum Command {
         /// Without this, only say what would happen
         #[arg(long)]
         yes: bool,
+        /// Also empty the Trash, which can't be undone
+        #[arg(long)]
+        empty_trash: bool,
     },
     /// Measure the space a folder takes on disk
     Size { path: PathBuf },
@@ -97,8 +115,8 @@ fn list(report: &Report, categories: &[Category], top: usize) {
             for part in i.with() {
                 println!("       + {:>9}  {}", human(part.bytes), part.path.display());
             }
-            for stays in i.parts.iter().flat_map(|p| &p.stays) {
-                println!("       stays      {}", stays.display());
+            for shared in i.shared() {
+                println!("       password   {}", shared.path.display());
             }
         }
     }
@@ -120,6 +138,8 @@ fn list_startup(found: &Startup) {
     found.logins.iter().for_each(|l| println!("   · {}  {}", l.name, l.path.display()));
     println!("Background items  {}", found.agents.len());
     found.agents.iter().for_each(|a| println!("   · {}  {:?}, {}  {}", a.name, a.starts, memory(a.running), a.path.display()));
+    println!("Open disk images  {}", found.images.len());
+    found.images.iter().for_each(|i| println!("   · {}  {}  {}", i.name, human(i.bytes), i.file.display()));
     println!("In System Settings  {}", found.services.len());
     for s in &found.services {
         println!("   · {}  {}", s.name, memory(s.running));
@@ -140,7 +160,7 @@ fn list_protection(report: &Report, found: &Protection) {
                 let entries = entries.map(|n| format!("{n} entries, ")).unwrap_or_default();
                 println!("   · {:<14}{trace:<10?}{entries}{profiles} profiles, {}{state}", browser.name, human(item.usage.bytes));
             }
-            Some(About::Cloud { .. }) | None => {}
+            Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_)) | None => {}
         }
     }
     println!("App permissions  {}", found.grants.len());
@@ -148,7 +168,12 @@ fn list_protection(report: &Report, found: &Protection) {
         let rights: Vec<_> = g.rights.iter().map(|r| r.title()).collect();
         println!("   {} {}  {}", if g.free { "·" } else { "-" }, g.name, rights.join(", "));
     }
+    for s in &found.scraps {
+        let state = if s.in_use { " (in use)" } else { "" };
+        println!("   · {:<14}{:<10?}{} entries inside a database, {} profiles{state}", s.browser.name, s.trace, s.entries, s.profiles);
+    }
     println!("Recent items  {:?}", found.recents);
+    println!("Wi-Fi networks  {}", found.networks.len());
     println!("Protections that are off  {:?}", found.weak);
     report.blocked.iter().for_each(|b| println!("no access: {}", b.display()));
 }
@@ -184,25 +209,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let machine = Machine::now(&places);
+    let (prefs, ignored) = (Prefs::load(&places.home), Ignored::load(&places.home));
     match args.command {
         Command::Scan { top } => {
-            let report = scan(&places, &machine, &walker);
-            let own = [Category::LargeFiles, Category::OldDownloads, Category::DiskMap, Category::SimilarPhotos];
+            let mut report = scan(&places, &machine, &walker, &prefs);
+            ignored.hide(&mut report);
+            let own = [Category::LargeFiles, Category::OldDownloads, Category::Projects, Category::DiskMap, Category::SimilarPhotos];
             list(&report, &Category::ALL.into_iter().filter(|c| !own.contains(c)).collect::<Vec<_>>(), top);
             println!("{} files, {:.2?}", walker.files_done(), start.elapsed());
         }
         Command::Clutter { folder, top } => {
             let folder = folder.map_or(Ok(home), |f| f.canonicalize())?;
-            let report = scan_clutter(&places, &folder, &machine, &walker, now() as i64);
-            list(&report, &[Category::LargeFiles, Category::OldDownloads, Category::SimilarPhotos, Category::Duplicates], top);
+            let mut report = scan_clutter(&places, &folder, &machine, &walker);
+            ignored.hide(&mut report);
+            list(&report, &[Category::LargeFiles, Category::OldDownloads, Category::Projects, Category::SimilarPhotos, Category::Duplicates], top);
             println!("took {:.2?}", start.elapsed());
         }
         Command::Apps { updates, top } => {
             let online = if updates { Online::Updates } else { Online::No };
-            let report = scan_apps(&places, &machine, &walker, now() as i64, online);
-            list(&report, &[Category::UnusedApps, Category::Apps, Category::AppLeftovers, Category::DiskImages], top);
+            let mut report = scan_apps(&places, &machine, &walker, now() as i64, online);
+            ignored.hide(&mut report);
+            list(&report, &[Category::UnusedApps, Category::Apps, Category::AppLeftovers, Category::PlugIns, Category::DiskImages], top);
             for u in &report.updates {
-                println!("update: {} {} → {}{}", u.name, u.from, u.to, if u.store { " (App Store)" } else { "" });
+                let how = if u.system {
+                    " (System Settings)"
+                } else if u.store {
+                    " (App Store)"
+                } else {
+                    u.source().unwrap_or(" (in the app itself)")
+                };
+                println!("update: {} {} → {} {how}", u.name, u.from, u.to);
             }
             if report.offline {
                 println!("nobody answered about updates");
@@ -210,34 +246,67 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("took {:.2?}", start.elapsed());
         }
         Command::Startup => {
-            list_startup(&scan_startup(&places, &machine, &Progress::default(), now() as i64));
+            let mut found = scan_startup(&places, &machine, &Progress::default(), now() as i64);
+            ignored.hide_startup(&mut found);
+            list_startup(&found);
             println!("took {:.2?}", start.elapsed());
         }
-        Command::Protect { deep, mail, disks } => {
-            let (report, found) = scan_protection(&places, &machine, &walker, Look { deep, mail, disks });
+        Command::Status => {
+            println!("{:#?}\ntook {:.2?}", vitals(&places.home), start.elapsed());
+        }
+        Command::Tabs => {
+            let found = scan_tabs(&places, &machine, &Progress::default(), now() as i64);
+            for tab in found.tabs.iter().filter(|t| t.fate != Fate::Stays) {
+                println!("{:?}: {} · {} · {}", tab.fate, tab.browser, tab.title, tab.url());
+            }
+            println!("{} tabs open; not allowed to ask: {:?}", found.tabs.len(), found.refused);
+            found.memory.iter().for_each(|(browser, bytes)| println!("{browser}: {} of memory", human(*bytes)));
+        }
+        Command::Protect { deep, quick, archives, images, mail, disks } => {
+            let depth = match (quick, deep) {
+                (true, _) => Depth::Quick,
+                (_, true) => Depth::Deep,
+                _ => Depth::Balanced,
+            };
+            let (mut report, found) = scan_protection(&places, &machine, &walker, Look { depth, mail, disks, archives, images });
+            ignored.hide(&mut report);
             list_protection(&report, &found);
             println!("took {:.2?}", start.elapsed());
         }
         Command::Cloud { name, ask, top } => {
             for drive in find_drives(&places).iter().filter(|d| name.as_ref().is_none_or(|n| d.name.to_lowercase().contains(&n.to_lowercase()))) {
                 let start = Instant::now();
-                let (report, seen) = scan_drive(&places, drive, &machine, &Walker::default(), now() as i64, ask);
+                let (mut report, seen) = scan_drive(&places, drive, &machine, &Walker::default(), now() as i64, ask);
+                ignored.hide(&mut report);
                 println!("== {} {}", drive.name, drive.account);
                 println!("{} files, {}; {} of it on this Mac; {} folders never opened here", seen.files, human(seen.bytes), human(seen.here), seen.unseen);
                 list(&report, &[Category::CloudFiles, Category::LocalCopies], top);
                 println!("took {:.2?}\n", start.elapsed());
             }
         }
-        Command::Clean { yes } => {
-            let report = scan(&places, &machine, &walker);
-            let chosen: Vec<_> = report.items.into_iter().filter(|i| i.selected_by_default()).collect();
-            let total: u64 = chosen.iter().map(|i| i.usage.bytes).sum();
+        Command::Clean { yes, empty_trash } => {
+            let mut report = scan(&places, &machine, &walker, &prefs);
+            ignored.hide(&mut report);
+            let wanted = |i: &Item| i.selected_by_default() && (empty_trash || !i.goes_for_good());
+            let chosen: Vec<_> = report.items.into_iter().filter(wanted).collect();
+            let sums = |items: &[Item]| {
+                let (gone, moved): (Vec<&Item>, Vec<&Item>) = items.iter().partition(|i| i.goes_for_good());
+                [moved, gone].map(|part| (part.len(), human(part.iter().map(|i| i.usage.bytes).sum())))
+            };
+            let [moves, goes] = sums(&chosen);
             if !yes {
-                println!("{} items, {}, would move to the Trash. Confirm with --yes", chosen.len(), human(total));
+                println!("{} items, {}, would move to the Trash. Confirm with --yes", moves.0, moves.1);
+                if goes.0 > 0 {
+                    println!("{} items, {}, in the Trash would be deleted for good", goes.0, goes.1);
+                }
                 return Ok(());
             }
-            let out = clean(chosen, &Machine::now(&places), &Progress::default());
-            println!("{} items moved to the Trash", out.moved.len());
+            let out = clean(chosen, &Machine::now(&places), "CleanCraft wants to move what was found to the Trash.", &Progress::default());
+            let [moved, gone] = sums(&out.moved);
+            println!("{} items moved to the Trash", moved.0);
+            if gone.0 > 0 {
+                println!("{} items, {}, deleted for good", gone.0, gone.1);
+            }
             for (item, why) in &out.failed {
                 eprintln!("skipped: {} ({why})", item.path.display());
             }
