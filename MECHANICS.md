@@ -269,7 +269,8 @@ What it knows is in `crates/core/src/protection.rs`. The work is in `crates/engi
 | Browser data | deletes entries from the browsers' databases | moves whole files to the Trash, only while the browser is closed |
 | Saved passwords, autofill | can be deleted | never touched, and neither are bookmarks and cards |
 | App permissions | reads macOS's list, resets with `tccutil` | the same |
-| Recent items | empties the lists | the same, and the history of downloads that macOS keeps in `QuarantineEventsV2` and shows nowhere |
+| Altered apps | calls some of them "Cracked Software" | every app in the app folders that carries its maker's papers under somebody else's signature |
+| Recent items | each entry, or all | the same, and the history of downloads that macOS keeps in `QuarantineEventsV2` and shows nowhere |
 | Wi-Fi networks | lists them, removing needs System Settings | left out |
 | Protections of macOS that are off | – | firewall, FileVault, Gatekeeper, System Integrity Protection, security updates |
 
@@ -282,9 +283,14 @@ What it knows is in `crates/core/src/protection.rs`. The work is in `crates/engi
 - **Quick the second time.** Files that were found harmless are remembered in
   `~/Library/Application Support/CleanCraft/harmless.txt` as fingerprints of their number on the disk, length and time of
   the last change, without names. New rules start the list anew.
+- **Altered apps** (`altered.rs`). Whoever patches a program breaks its maker's signature and has to sign it again. An app
+  is listed when it still has what only a maker's signature brings (Apple's stapled note, a receipt of the App Store or
+  a provisioning profile) while Apple knows nothing of who signed it now. No list of names is needed. On the test Mac
+  this found two, one of which CleanMyMac didn't name. That says who touched the app, not that it is harmful: nothing is
+  selected. A cracked copy without any of these papers, or a program changed without a new signature, isn't noticed.
 - **Removing a threat.** The app it belongs to goes as a whole. First macOS is told not to start it any more and what
-  runs of it is ended; the files that start it go to the Trash with it. What only an administrator can remove is shown,
-  but can't be ticked. Threats are the only thing on the page that is selected.
+  runs of it is ended; the files that start it go to the Trash with it. What only an administrator can remove goes
+  with the password macOS asks for. Known malware is the only thing on the page that is selected.
 - **Browser data.** One line for each browser and kind, over all its profiles. Firefox keeps its history in one file with
   the bookmarks, so it isn't offered.
 - **Permissions.** From macOS 27 on, the list for the camera, the microphone and folders can no longer be read, so the page

@@ -529,7 +529,13 @@ impl Shell {
     /// Shows Smart Care as it looks while it scans a card, by its place from 1. Only for pictures.
     pub fn show_scan(&mut self, nth: usize) {
         let nth = nth.saturating_sub(1);
-        if let Some(flow) = self.flow(Page::SmartCare) {
+        if self.page != Page::SmartCare {
+            if let Some(flow) = self.flow(self.page) {
+                flow.stage = Stage::Scanning;
+                flow.progress = 0.3;
+                flow.sight = "~/Library/LaunchAgents/com.example.helper.plist".to_owned();
+            }
+        } else if let Some(flow) = self.flow(Page::SmartCare) {
             flow.stage = Stage::Scanning;
             flow.progress = shares(nth, 0.5);
             flow.at_card(nth, "com.example.app".to_owned());
@@ -1162,7 +1168,9 @@ impl Shell {
             return true;
         }
         let steps = self.session.steps();
+        // A card has room for a name, not for a path.
         let sight = if shown == real { self.session.sight() } else { String::new() };
+        let sight = sight.rsplit('/').next().unwrap_or_default().to_owned();
         let cards = news.then(|| care::summary(self.session.report(Part::Care), self.session.home(), cleancraft_engine::now() as i64, self.session.prefs()));
         if let Some(flow) = self.flow(Page::SmartCare).filter(|f| f.stage == Stage::Scanning) {
             if let Some(cards) = cards {
@@ -1224,11 +1232,14 @@ impl Shell {
 
     fn show_progress(&mut self) {
         let (done, total) = self.session.steps();
+        let sight = self.session.sight();
+        let sight = if sight.starts_with('/') { results::short(Path::new(&sight), self.session.home()) } else { sight };
         match self.running {
             Some(Running::Scan(Part::Care)) => {}
             Some(Running::Scan(part)) => {
                 if let Some(flow) = self.showing(part).filter(|f| f.stage == Stage::Scanning) {
                     flow.progress = (done as f32 / total.max(1) as f32).min(1.0);
+                    flow.sight = sight;
                 }
             }
             Some(Running::Clean(page, _) | Running::Tune(page, _)) => {

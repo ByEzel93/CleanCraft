@@ -29,7 +29,7 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 <table>
 <tr>
 <td width="25%" valign="top"><img src="docs/images/icons/clean.svg" width="44" alt=""><br><b>Clean up</b><br>Caches, logs, Xcode and package manager leftovers, AI tools, mail attachments, installers and the Trash.</td>
-<td width="25%" valign="top"><img src="docs/images/icons/protect.svg" width="44" alt=""><br><b>Find malware</b><br>By the rules macOS brings along, so nothing is downloaded. Browser traces and app permissions too.</td>
+<td width="25%" valign="top"><img src="docs/images/icons/protect.svg" width="44" alt=""><br><b>Find malware</b><br>By the rules macOS brings along, so nothing is downloaded. Apps that somebody altered, browser traces and app permissions too.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/speed.svg" width="44" alt=""><br><b>Keep it quick</b><br>Maintenance tasks, login and background items, and disk images that nobody closed.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/apps.svg" width="44" alt=""><br><b>Remove apps whole</b><br>An app goes with its files. See unused apps, what removed ones left, and new versions.</td>
 </tr>

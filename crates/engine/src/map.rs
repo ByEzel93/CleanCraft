@@ -84,6 +84,7 @@ impl Scan<'_> {
         if self.walker.progress.is_stopped() {
             return folder;
         }
+        self.walker.progress.look_at(&path.to_string_lossy());
         let mut rest = node(String::new(), Shape::Rest, NOWHERE);
         let mut folders = Vec::new();
         let listed = list_dir(path, |e| {

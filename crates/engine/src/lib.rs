@@ -1,5 +1,6 @@
 //! L1: scanning, removal and the commands every front end uses.
 mod album;
+mod altered;
 mod apps;
 mod autostart;
 mod browsers;
@@ -51,6 +52,7 @@ pub use history::{Cleaned, Freed, Watch, load as load_history, now, remember};
 pub use icons::{Face, SIDE as ICON_SIDE};
 pub use ignored::{Ignored, Shelf};
 pub use images::Image;
+pub use lists::Entry;
 pub use machine::{Machine, Places};
 pub use map::{Map, Node, Shape, scan as scan_map};
 pub use net::{Device, Drive as Volume, Guard, Kind as DeviceKind, Link, Network, Speed, test_speed};

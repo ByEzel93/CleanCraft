@@ -792,6 +792,7 @@ fn protection_leaves_every_choice_to_the_person() {
 #[test]
 fn threats_and_open_doors_come_forward() {
     use cleancraft_core::protection::{Recent, Weak};
+    use cleancraft_engine::Entry;
     use cleancraft_engine::{About, FileId, Item, Parts, Protection, Report};
     let threat = |name: &str, guarded| Item {
         path: format!("/home/{name}").into(),
@@ -806,18 +807,26 @@ fn threats_and_open_doors_come_forward() {
         kept: None,
         last_used: None,
         picture: None,
-        parts: Some(Box::new(Parts { guarded, about: Some(About::Threat { name: "MACOS.TEST".into(), agents: Vec::new() }), ..Parts::default() })),
+        parts: Some(Box::new(Parts {
+            guarded,
+            about: Some(About::Threat { name: "MACOS.TEST".into(), agents: Vec::new(), altered: false }),
+            ..Parts::default()
+        })),
     };
     let report = Report { items: vec![threat("Bad.app", false), threat("Worse.app", true)], ..Report::default() };
-    let found =
-        Protection { checked: Some(1200), recents: vec![(Recent::Documents, 10)], weak: vec![Weak::FileVault, Weak::Firewall], ..Protection::default() };
+    let found = Protection {
+        checked: Some(1200),
+        recents: vec![(Recent::Documents, vec![Entry::default(); 10])],
+        weak: vec![Weak::FileVault, Weak::Firewall],
+        ..Protection::default()
+    };
     let cards = results::protection(&report, &found, std::path::Path::new("/home"));
     assert_eq!(results::protection_title(&report, &found), "2 threats found");
     let rows: Vec<_> = cards[0].items.iter().map(|i| (i.detail.as_str(), i.picked, i.locked)).collect();
     assert_eq!(rows, [("MACOS.TEST", true, false), ("MACOS.TEST · Asks for your password", true, false)]);
     assert_eq!(cards[0].bytes(), 0, "a threat is counted, not weighed");
     // Recent items can't be put back, so nobody chooses them but the person.
-    assert!(!cards[3].items[0].picked);
+    assert!(cards[3].items.len() == 10 && !cards[3].items[0].picked);
     assert!(cards[4].opens && cards[4].items.iter().all(|i| i.locked));
     assert_eq!(cards[4].items.len(), 2);
     let nothing = Protection { checked: None, ..Protection::default() };
