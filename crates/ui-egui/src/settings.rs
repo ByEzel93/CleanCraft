@@ -142,6 +142,7 @@ pub fn tabs(session: &Session, access: bool) -> (Vec<Tab>, Vec<Vec<Deed>>) {
         choice(tr("Remind me to wipe the screen"), [tr("Never"), tr("Every 2 weeks"), tr("Every month")], often(prefs.wipe), Deed::Wipe),
         tell(Topic::Finished, tr("Finished work"), tr("When a scan or a cleanup ends while the window is hidden.")),
         tell(Topic::LowDisk, tr("Disk almost full"), tr("Less than 10 GB are free.")),
+        tell(Topic::FailingDisk, tr("Failing disk"), tr("The disk itself warns that it may break soon.")),
         tell(Topic::FullTrash, tr("Large Trash"), tr("More than 5 GB wait in the Trash.")),
         tell(Topic::ShortMemory, tr("Memory running short"), tr("macOS says that apps need more than there is.")),
         tell(Topic::AppInTrash, tr("Apps thrown away by hand"), tr("Their files stay behind. CleanCraft offers to take them along.")),

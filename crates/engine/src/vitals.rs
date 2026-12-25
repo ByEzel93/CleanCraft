@@ -28,6 +28,8 @@ pub struct Eater {
 pub struct Vitals {
     /// Free and whole size of the disk, in bytes.
     pub disk: Option<(u64, u64)>,
+    /// What the disk's own watch over itself says. `None` when it has none.
+    pub well: Option<bool>,
     /// Memory in use and all of it, in bytes.
     pub memory: Option<(u64, u64)>,
     /// macOS says that memory is short.
@@ -113,6 +115,20 @@ pub(crate) fn disk(path: &Path) -> Option<(u64, u64)> {
     answered.then(|| (disk.f_bavail * u64::from(disk.f_bsize), disk.f_blocks * u64::from(disk.f_bsize)))
 }
 
+/// Reads what `diskutil` says about a disk's watch over itself (S.M.A.R.T.).
+fn wellness(info: &[u8]) -> Option<bool> {
+    match plist::Value::from_reader_xml(info).ok()?.as_dictionary()?.get("SMARTStatus")?.as_string()? {
+        "Verified" => Some(true),
+        "Failing" | "About to Fail" => Some(false),
+        _ => None,
+    }
+}
+
+/// Whether the disk macOS runs from is well.
+pub(crate) fn disk_is_well() -> Option<bool> {
+    wellness(ask("/usr/sbin/diskutil", &["info", "-plist", "/"])?.1.as_bytes())
+}
+
 /// Reads everything at once. That takes a tenth of a second, or longer on a busy Mac: not for the thread that draws.
 pub fn vitals(home: &Path) -> Vitals {
     std::thread::scope(|s| {
@@ -122,6 +138,7 @@ pub fn vitals(home: &Path) -> Vitals {
         let details = s.spawn(|| ask("/usr/sbin/ioreg", &["-rn", "AppleSmartBattery", "-d", "1"]).unwrap_or_default().1);
         let cores = s.spawn(|| number("hw.logicalcpu"));
         let started = s.spawn(|| ask("/usr/sbin/sysctl", &["-n", "kern.boottime"])?.1.split_once("sec = ")?.1.split(',').next()?.trim().parse::<u64>().ok());
+        let well = s.spawn(disk_is_well);
         let network = s.spawn(Network::now);
         let devices = s.spawn(net::devices);
         let trash = home.join(".Trash");
@@ -132,6 +149,7 @@ pub fn vitals(home: &Path) -> Vitals {
         let cores = cores.join().ok().flatten().filter(|c| *c > 0);
         Vitals {
             disk: disk(home),
+            well: well.join().ok().flatten(),
             memory: memory.join().ok().flatten(),
             memory_short: crate::startup::memory_is_short(),
             load: cores.map(|c| (work / c as f32).clamp(0.0, 100.0) as u8),
@@ -174,6 +192,14 @@ mod tests {
         assert_eq!(battery("Now drawing from 'AC Power'\n", ""), None);
         let charging = battery("Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t5%; charging; 1:00 remaining\n", "").unwrap();
         assert!(charging.charging && charging.plugged && charging.health.is_none());
+    }
+
+    #[test]
+    fn only_a_disk_that_says_so_is_failing() {
+        let info = |status: &str| format!("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>SMARTStatus</key><string>{status}</string></dict></plist>");
+        let all = ["Verified", "Failing", "Not Supported"].map(|s| wellness(info(s).as_bytes()));
+        assert_eq!(all, [Some(true), Some(false), None]);
+        assert_eq!((wellness(b""), wellness(b"<plist version=\"1.0\"><dict/></plist>")), (None, None));
     }
 
     /// Only looks.

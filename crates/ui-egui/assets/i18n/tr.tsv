@@ -843,3 +843,9 @@ cleaned up. {} of it waits in the Trash.	temizlendi. {} kadarı Çöp Sepeti'nde
 {} cleaned up	{} temizlendi
 What you threw away before, also on connected disks. It is deleted for good.	Daha önce çöpe attıkların, bağlı disklerdekiler de. Kalıcı olarak silinir.
 Deleted for good; Xcode can load it again	Kalıcı silinir; Xcode yeniden indirebilir
+Disk health: good	Disk sağlığı: iyi
+Your disk is failing: back up your files now	Diskin bozuluyor: dosyalarını hemen yedekle
+Your disk is failing	Diskin bozuluyor
+It says so itself. Back up your files now, and have the disk replaced.	Bunu diskin kendisi söylüyor. Dosyalarını hemen yedekle ve diski değiştirt.
+Failing disk	Bozulan disk
+The disk itself warns that it may break soon.	Disk yakında bozulabileceğini kendisi haber veriyor.

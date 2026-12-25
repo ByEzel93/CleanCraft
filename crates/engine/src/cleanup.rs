@@ -198,7 +198,7 @@ fn wanted(pick: Pick, e: &Entry<'_>) -> bool {
             e.kind == Kind::File && e.name.to_str().and_then(|n| n.split_once(".log.")).is_some_and(|(_, end)| end.starts_with(|c: char| c.is_ascii_digit()))
         }
         Pick::DeadAgents | Pick::BrokenPreferences => e.kind == Kind::File && has_ext(&["plist"]),
-        Pick::OldBackups | Pick::DeadSimulators | Pick::OldKegs => e.kind == Kind::Dir,
+        Pick::OldBackups | Pick::DeadSimulators | Pick::OldKegs | Pick::WrittenOff => e.kind == Kind::Dir,
     };
     fits && !e.is_mount && !named(&[".DS_Store", ".localized"])
 }
@@ -211,6 +211,7 @@ fn judge(root: &Root, path: &Path, home: &Path, machine: &Machine) -> Option<Str
         Pick::BrokenPreferences => judge::is_broken_preference(path),
         Pick::OldVersions(link) => judge::is_old_version(path, &home.join(link)),
         Pick::OldKegs => judge::is_old_keg(path),
+        Pick::WrittenOff => judge::is_written_off(path),
         Pick::OldBackups => return judge::old_backup(path),
         Pick::DeadSimulators => {
             let dead = machine.dead_simulators.contains(name.as_ref());

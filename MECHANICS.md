@@ -56,7 +56,7 @@ Changes made while moving the design into the app:
 | 5 | Startup | login and background items, maintenance tasks | an administrator's password for some tasks | working; items that apps start from inside themselves are only listed |
 | 6 | Safety | malware scan, browser traces, app permissions, recent items, protections that are off | Full Disk Access for some lists | working; there is no live watching, macOS does that itself |
 | 7 | Cloud drives | large files in cloud drives, copies that also take room on the Mac | the cloud's app, or iCloud | working; clouds without an app on this Mac are not reached |
-| 8 | Menu bar | processor, memory, disk, battery, network, connected devices and disks, a test of the connection's speed | IOKit, `system_profiler`, `networkQuality` | working; the speed test runs only when somebody asks for it |
+| 8 | Menu bar | processor, memory, disk and what it says about its own health, battery, network, connected devices and disks, a test of the connection's speed | IOKit, `system_profiler`, `networkQuality` | working; the speed test runs only when somebody asks for it |
 | 9 | Smart Care | runs the others in one go | modules 1 and 3 to 6 | runs Cleanup, clears extra copies in Downloads and old settings of removed apps, and offers app updates and the weekly maintenance |
 | 10 | Mail and browser tools | newsletters, old mail, open tabs | mail accounts, browser access | page only |
 
@@ -77,7 +77,7 @@ CleanCraft does:
 | Settings files | selected when macOS can't read them | shown, "Check first"; our reader and `plutil` must both fail |
 | iPhone backups | selects all but the newest of each device, and folders without a device name | shows only those with a newer, finished one, "Check first" |
 | Xcode | selects DerivedData except the two shared caches, and simulators without a system | the same DerivedData; the simulators are "Check first". The systems they run are listed, never selected, and deleted for good with `simctl runtime delete` as in CleanMyMac; while a simulator is open they are locked |
-| Developer tools | Homebrew, npm, pip, Go and others | the same selected ones; Bun, Cargo's sources, Gradle's old versions, VS Code's downloads and old Homebrew versions are listed too, never selected |
+| Developer tools | Homebrew, npm, pip, Go and others | the same selected ones; Bun, Cargo's sources, Gradle's old versions, VS Code's downloads, the extensions it wrote off itself (`.obsolete`) and old Homebrew versions are listed too, never selected |
 | Homes of deleted users | disk images in `/Users/Deleted Users`, never selected | the same |
 | AI tools | caches, logs and old versions; left out of Smart Care | the same, listed everywhere and selected nowhere, but `~/.gemini/tmp` and Claude's statistics are not touched: they hold chats and history |
 | Local models | never selected | never selected |
@@ -319,7 +319,7 @@ about that only names and texts are known:
 `crates/engine/src/machine.rs` asks before every scan, and again right before a cleanup:
 
 - `lsof`: which files are open and which programs run. An item is in use when anything inside it is open. If the list
-  can't be read, everything counts as in use. A cache or log that is only read may still go, unless it is a program: who
+  can't be read, everything counts as in use. What only Spotlight reads isn't: it looks into every new file for a moment. A cache or log that is only read may still go, unless it is a program: who
   reads a file keeps it, even when it is moved. What an app may write to stays.
 - `hdiutil info`: which disk images are mounted.
 - The names, bundle ids and makers of open apps. Chrome's cache is in a folder called `Google`.

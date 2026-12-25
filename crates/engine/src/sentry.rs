@@ -7,7 +7,7 @@ use crate::prefs::Prefs;
 use crate::progress::Progress;
 use crate::startup::memory_is_short;
 use crate::threats::{self, Rules};
-use crate::vitals::disk;
+use crate::vitals::{disk, disk_is_well};
 use crate::walk::Walker;
 use cleancraft_core::Category;
 use cleancraft_core::alerts::{FULL_TRASH, LOW_DISK, Topic, is_due};
@@ -30,6 +30,7 @@ pub enum Alert {
     Wipe,
     /// Free bytes.
     LowDisk(u64),
+    FailingDisk,
     FullTrash(u64),
     ShortMemory,
     /// An app that is in the Trash while its files are still here.
@@ -45,6 +46,7 @@ impl Alert {
             Self::Reminder(_) => Some(Topic::Reminder),
             Self::Wipe => Some(Topic::Wipe),
             Self::LowDisk(_) => Some(Topic::LowDisk),
+            Self::FailingDisk => Some(Topic::FailingDisk),
             Self::FullTrash(_) => Some(Topic::FullTrash),
             Self::ShortMemory => Some(Topic::ShortMemory),
             Self::AppInTrash(_) => Some(Topic::AppInTrash),
@@ -125,6 +127,9 @@ impl Sentry {
         }
         if let Some((free, _)) = disk(home).filter(|(free, _)| *free < LOW_DISK) {
             alerts.push(Alert::LowDisk(free));
+        }
+        if self.places.is_real() && disk_is_well() == Some(false) {
+            alerts.push(Alert::FailingDisk);
         }
         let trash = Walker::default().measure(&home.join(".Trash")).bytes;
         if trash >= FULL_TRASH {
