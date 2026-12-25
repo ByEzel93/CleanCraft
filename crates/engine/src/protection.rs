@@ -1,8 +1,9 @@
 //! The Protection page: malware, what browsers and macOS remember about a person, what apps may do, and which of
 //! macOS's own protections are off.
+use crate::altered;
 use crate::browsers::{self, Scrap};
 use crate::cleanup::{Item, Report};
-use crate::lists;
+use crate::lists::{self, Entry};
 use crate::machine::{Machine, Places, ask};
 use crate::photos::Flaw;
 use crate::remove::quoted;
@@ -20,6 +21,9 @@ pub enum About {
         name: String,
         /// What macOS calls the things that start it for this person.
         agents: Vec<String>,
+        /// Not known malware, but an app that somebody changed. The name is then the one of who signed it since, and
+        /// empty if they gave none.
+        altered: bool,
     },
     /// What a browser remembers.
     Trace {
@@ -52,7 +56,7 @@ pub struct Protection {
     /// Whether macOS showed what was allowed for this person alone, like the camera and the microphone.
     pub personal: bool,
     /// The lists of recent items that aren't empty, and how much is in them.
-    pub recents: Vec<(Recent, usize)>,
+    pub recents: Vec<(Recent, Vec<Entry>)>,
     /// What browsers remember in one database with other things.
     pub scraps: Vec<Scrap>,
     /// The names of the wireless networks this Mac joins by itself.
@@ -75,9 +79,9 @@ pub(crate) fn malware(places: &Places, machine: &Machine, walker: &Walker, look:
     let progress = &walker.progress;
     let (rules, (files, blocked)) = rayon::join(Rules::of_macos, || threats::gather(places, look, progress));
     progress.expect(files.len() + 1);
-    let Some(rules) = rules else { return Malware { items: Vec::new(), blocked, checked: None } };
-    let hits = threats::compare(&files, &rules, &places.home, progress, || progress.step());
-    Malware { items: threats::items(hits, places, machine, walker), blocked, checked: Some(files.len()) }
+    let altered = altered::find(places, progress);
+    let hits = rules.as_ref().map(|rules| threats::compare(&files, rules, &places.home, progress, || progress.step()));
+    Malware { checked: hits.is_some().then_some(files.len()), items: threats::items(hits.unwrap_or_default(), altered, places, machine, walker), blocked }
 }
 
 /// What macOS calls the part of this Mac that does Wi-Fi.
@@ -130,10 +134,10 @@ fn weak() -> Vec<Weak> {
 /// Scanning only looks. A folder that merely looks like a home has nothing to do with how this Mac is set up.
 pub fn scan(places: &Places, machine: &Machine, walker: &Walker, look: Look) -> (Report, Protection) {
     let real = places.is_real();
-    let count = |kind: Recent| lists::count(kind, &places.home).filter(|n| *n > 0).map(|n| (kind, n));
+    let list = |kind: Recent| lists::entries(kind, &places.home).filter(|e| !e.is_empty()).map(|e| (kind, e));
     std::thread::scope(|s| {
         // These mostly wait for macOS.
-        let recents = Recent::ALL.map(|kind| s.spawn(move || if real { count(kind) } else { None }));
+        let recents = Recent::ALL.map(|kind| s.spawn(move || if real { list(kind) } else { None }));
         let weak = s.spawn(|| if real { weak() } else { Vec::new() });
         let grants = s.spawn(|| rights::scan(places));
         let scraps = s.spawn(|| browsers::scraps(places, machine));

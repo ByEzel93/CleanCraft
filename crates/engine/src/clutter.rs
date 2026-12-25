@@ -85,6 +85,7 @@ impl Scan<'_> {
         if inside.is_some_and(|f| CLOSED_FOLDERS.contains(&f)) || self.builds.contains(folder) {
             return files;
         }
+        self.walker.progress.look_at(&folder.to_string_lossy());
         let mut here = Ground::Open;
         let mut folders = Vec::new();
         let listed = list_dir(folder, |e| {

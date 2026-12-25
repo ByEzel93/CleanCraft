@@ -444,6 +444,17 @@ impl<'a> Pen<'a> {
         self.ui.painter().layout_no_wrap(s.to_owned(), font, WHITE).size().x
     }
 
+    /// Sığmıyorsa baştan kısaltır; sonu okunur kalır.
+    pub fn ending(&self, s: &str, font: FontId, w: f32) -> String {
+        if self.width(s, font.clone()) <= w {
+            return s.to_owned();
+        }
+        let starts: Vec<usize> = s.char_indices().map(|c| c.0).collect();
+        // Baştan ne kadar çok atılırsa o kadar kısalır, o yüzden yer ikiye bölerek bulunur.
+        let cut = starts.partition_point(|i| self.width(&format!("…{}", &s[*i..]), font.clone()) > w);
+        format!("…{}", starts.get(cut).map_or("", |i| &s[*i..]))
+    }
+
     /// Küçük düğmenin genişliği.
     pub fn button_width(&self, label: &str, icon: Option<Icon>) -> f32 {
         self.width(label, self.st.m(14.0)) + 20.0 + if icon.is_some() { 22.0 } else { 0.0 }

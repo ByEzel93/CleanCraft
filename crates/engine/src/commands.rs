@@ -812,7 +812,10 @@ impl Session {
                 self.protection.grants.retain(|g| !tuned.done.iter().any(|w| matches!(w, Work::Revoke(client, _) if *client == g.client)));
                 self.protection.scraps.retain(|s| !tuned.done.contains(&Work::Erase(s.browser.id, s.trace)));
                 self.protection.networks.retain(|n| !tuned.done.contains(&Work::ForgetNetwork(n.clone())));
-                self.protection.recents.retain(|(list, _)| !tuned.done.contains(&Work::Forget(*list)));
+                for (list, entries) in &mut self.protection.recents {
+                    entries.retain(|e| !tuned.done.contains(&Work::Forget(*list, e.key.clone())));
+                }
+                self.protection.recents.retain(|(_, entries)| !entries.is_empty());
                 self.tuned = Some(tuned);
                 self.phase = Phase::Ready;
             }
@@ -1001,6 +1004,8 @@ impl Session {
 /// The name of a threat.
 fn threat(item: &Item) -> Option<String> {
     match item.parts.as_ref()?.about.as_ref()? {
+        // Of a changed app the name only says who signed it.
+        About::Threat { altered: true, .. } => Some(item.label.clone()),
         About::Threat { name, .. } => Some(name.clone()),
         About::Trace { .. } | About::Cloud { .. } | About::Shot(_) | About::Brought(_) => None,
     }

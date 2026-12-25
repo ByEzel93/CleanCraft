@@ -30,7 +30,7 @@ struct Args {
     /// Take the picture of a card's list: of the first card, the second and so on, or of the one with the biggest files.
     #[arg(long, value_name = "CARD", num_args = 0..=1, default_missing_value = "0", requires = "screenshot", conflicts_with = "start_page")]
     list_page: Option<usize>,
-    /// With --screenshot: Smart Care while it scans the card with this number.
+    /// With --screenshot: the page while it scans, and Smart Care at the card with this number.
     #[arg(long, value_name = "CARD", requires = "screenshot", conflicts_with_all = ["start_page", "list_page"])]
     scan_page: Option<usize>,
     /// Open on this page, by its place in the sidebar (1 is Smart Care). 0 is the settings.
