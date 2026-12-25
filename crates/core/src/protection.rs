@@ -311,16 +311,18 @@ impl Right {
     }
 }
 
-/// The lists of the Apple menu's "Recent Items".
+/// The lists of the Apple menu's "Recent Items", and what macOS notes about every download.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Recent {
     Documents,
     Apps,
     Servers,
+    /// From where a file came, when, and by which app.
+    Downloads,
 }
 
 impl Recent {
-    pub const ALL: [Self; 3] = [Self::Documents, Self::Apps, Self::Servers];
+    pub const ALL: [Self; 4] = [Self::Documents, Self::Apps, Self::Servers, Self::Downloads];
 }
 
 /// A protection of macOS that is off. The gravest comes first.

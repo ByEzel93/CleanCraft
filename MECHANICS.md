@@ -261,7 +261,7 @@ What it knows is in `crates/core/src/protection.rs`. The work is in `crates/engi
 | Browser data | deletes entries from the browsers' databases | moves whole files to the Trash, only while the browser is closed |
 | Saved passwords, autofill | can be deleted | never touched, and neither are bookmarks and cards |
 | App permissions | reads macOS's list, resets with `tccutil` | the same |
-| Recent items | empties the lists | the same |
+| Recent items | empties the lists | the same, and the history of downloads that macOS keeps in `QuarantineEventsV2` and shows nowhere |
 | Wi-Fi networks | lists them, removing needs System Settings | left out |
 | Protections of macOS that are off | – | firewall, FileVault, Gatekeeper, System Integrity Protection, security updates |
 

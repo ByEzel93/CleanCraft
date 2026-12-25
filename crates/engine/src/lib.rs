@@ -44,7 +44,7 @@ pub use clutter::scan as scan_clutter;
 pub use commands::{Command, Favour, LastClean, Part, Phase, Session};
 pub use crowd::OpenApp;
 pub use drives::{Cloud, Drive, find as find_drives, scan as scan_drive};
-pub use history::{Cleaned, Freed, Watch, now};
+pub use history::{Cleaned, Freed, Watch, load as load_history, now, remember};
 pub use icons::{Face, SIDE as ICON_SIDE};
 pub use ignored::{Ignored, Shelf};
 pub use images::Image;
