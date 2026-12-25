@@ -1,10 +1,10 @@
 //! CleanCraft in the menu bar. Closed it costs nothing: the numbers are read only while somebody looks at them.
-use cleancraft_engine::{Speed, Vitals, test_speed, vitals};
+use cleancraft_engine::{Prefs, Speed, Vitals, test_speed, vitals};
 use cleancraft_ui_egui::menu::{Choice, Row, Test, rows};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem};
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSStatusBar, NSStatusItem};
 use objc2_foundation::{NSInteger, NSRunLoop, NSRunLoopCommonModes, NSString, NSTimer};
 use std::cell::{Cell, RefCell};
 use std::mem::discriminant;
@@ -90,7 +90,7 @@ impl Keeper {
             inside.reading.take();
             inside.read_at.set(Some(Instant::now()));
             let before = inside.last.replace(Some(now.clone()));
-            self.fill(rows(&now, before.as_ref(), inside.test.get()));
+            self.fill(rows(&now, before.as_ref(), inside.test.get(), &Prefs::load(&inside.home)));
         }
         if inside.reading.borrow().is_none() && inside.read_at.get().is_none_or(|at| at.elapsed() >= PAUSE) {
             let (send, receive) = channel();
@@ -112,7 +112,7 @@ impl Keeper {
         });
         inside.testing.replace(Some(receive));
         inside.test.set(Test::Running);
-        self.fill(rows(&inside.last.borrow().clone().unwrap_or_default(), None, Test::Running));
+        self.fill(rows(&inside.last.borrow().clone().unwrap_or_default(), None, Test::Running, &Prefs::load(&inside.home)));
     }
 
     /// Lines of the same kind only get their new text, so the one under the mouse stays lit.
@@ -186,7 +186,7 @@ impl MenuBar {
         // SAFETY: a plain init of NSObject.
         let keeper: Retained<Keeper> = unsafe { msg_send![super(keeper), init] };
         // Until the first numbers are there.
-        keeper.fill(rows(&Vitals::default(), None, Test::Never));
+        keeper.fill(rows(&Vitals::default(), None, Test::Never, &Prefs::default()));
         // -2 is NSSquareStatusItemLength.
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(-2.0);
         let name = NSString::from_str("CleanCraft");
@@ -223,6 +223,16 @@ impl Drop for MenuBar {
 pub fn hide() {
     if let Some(main) = MainThreadMarker::new() {
         NSApplication::sharedApplication(main).hide(None);
+    }
+}
+
+/// Takes the icon out of the Dock while the app is hidden and only in the menu bar, if that is wanted.
+pub fn tend_dock(stays: bool) {
+    let Some(main) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(main);
+    let wanted = if app.isHidden() && !stays { NSApplicationActivationPolicy::Accessory } else { NSApplicationActivationPolicy::Regular };
+    if app.activationPolicy() != wanted {
+        app.setActivationPolicy(wanted);
     }
 }
 

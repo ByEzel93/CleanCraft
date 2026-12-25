@@ -129,6 +129,17 @@ pub(crate) fn disk_is_well() -> Option<bool> {
     wellness(ask("/usr/sbin/diskutil", &["info", "-plist", "/"])?.1.as_bytes())
 }
 
+/// Whether a cable feeds this Mac.
+pub(crate) fn is_plugged() -> bool {
+    ask("/usr/bin/pmset", &["-g", "batt"]).is_some_and(|(_, state)| state.contains("'AC Power'"))
+}
+
+/// The app that takes the most memory, and all memory there is.
+pub(crate) fn largest() -> Option<(Eater, u64)> {
+    let all = eaters(&ask("/bin/ps", &["-Axo", "pcpu=,rss=,comm="])?.1);
+    all.into_iter().max_by_key(|e| e.memory).zip(number("hw.memsize"))
+}
+
 /// Reads everything at once. That takes a tenth of a second, or longer on a busy Mac: not for the thread that draws.
 pub fn vitals(home: &Path) -> Vitals {
     std::thread::scope(|s| {

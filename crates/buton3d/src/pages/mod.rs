@@ -30,7 +30,7 @@ mod flow;
 mod kit;
 mod manager;
 mod map;
-mod settings;
+pub mod settings;
 mod sheet;
 mod slot;
 mod tools;
@@ -40,7 +40,7 @@ pub use ask::{dialog, Answer, Opener, Quitting};
 pub use data::{decimal_comma, size_text, Control, Family, Group, Headline, Item, Node, Section, Shelf};
 pub use flow::{Event, Flow, Stage};
 pub use kit::{backdrop, backdrop_rounded, popover, sidebar, Entry, Row, Style, Words};
-pub use settings::{Change, Line, Settings, Tab};
+pub use settings::Settings;
 pub use slot::{Face, Place, Slot, EDGE, ROUND};
 pub use tools::{Carousel, Pick, Slide, Tool, Tools};
 

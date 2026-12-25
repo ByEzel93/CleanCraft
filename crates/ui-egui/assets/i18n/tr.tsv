@@ -372,7 +372,7 @@ Camera	Kamera
 Microphone	Mikrofon
 Screen Recording	Ekran kaydı
 Sound Recording	Ses kaydı
-Full Disk Access	Tam disk erişimi
+Full Disk Access	Tam Disk Erişimi
 Accessibility	Erişilebilirlik
 Input Monitoring	Klavye izleme
 Typing and Clicking	Yazma ve tıklama
@@ -464,24 +464,11 @@ The language changes when CleanCraft starts again.	Dil, CleanCraft yeniden açı
 It won't be listed again.	Bir daha listelenmeyecek.
 Put Back	Geri Al
 General	Genel
-Language	Dil
 System	Sistem
-Moving colours	Hareketli renkler
 On	Açık
-Sounds	Sesler
-A short sound when a scan or a cleanup is finished.	Tarama ya da temizlik bitince kısa bir ses çalar.
-Turned on for CleanCraft.	CleanCraft için açık.
-Some folders can't be looked into without it.	Bu izin olmadan bazı klasörlere bakılamaz.
 What Smart Care takes care of:	Akıllı Bakım'ın ilgilendikleri:
-What a scan looks for, on the Cleanup page and in Smart Care:	Temizlik sayfasında ve Akıllı Bakım'da arananlar:
-Malware Scan	Zararlı Taraması
 Ignore List	Yok Sayılanlar
-Nothing is hidden. Right-click a row in any list and choose Ignore.	Gizlenen bir şey yok. Herhangi bir listede satıra sağ tıklayıp Yok Say'ı seç.
-These don't show up in results. A change counts from the next scan.	Bunlar sonuçlarda görünmez. Değişiklik bir sonraki taramada geçerli olur.
-{} items are hidden	{} öğe gizli
-Show All Again	Hepsini Geri Getir
 Starts by itself	Kendiliğinden başlar
-Show Again	Geri Getir
 Scanning	Tarama
 Your settings couldn't be saved.	Ayarların kaydedilemedi.
 Unneeded parts of apps	Uygulamaların gereksiz parçaları
@@ -542,8 +529,6 @@ Run Smart Care	Akıllı Bakım'ı Çalıştır
 Open the Trash ({})	Çöp Sepeti'ni Aç ({})
 Open CleanCraft	CleanCraft'ı Aç
 Quit CleanCraft	CleanCraft'tan Çık
-Menu in the menu bar	Menü çubuğunda menü
-Shows how your Mac is doing. CleanCraft stays there when you close its window.	Mac'inin durumunu gösterir. Pencereyi kapatınca CleanCraft orada kalır.
 Time to look after your Mac	Mac'ine bakma zamanı
 The last cleanup was {} days ago. A Smart Care scan takes less than a minute.	Son temizlik {} gün önceydi. Akıllı Bakım taraması bir dakikadan kısa sürer.
 Your disk is almost full	Diskin neredeyse dolu
@@ -556,25 +541,12 @@ Your Mac may get slow. See which apps take the most.	Mac'in yavaşlayabilir. En 
 The app is in the Trash, but its files are still here. See what can go with it.	Uygulama Çöp Sepeti'nde ama dosyaları hâlâ burada. Birlikte gidebileceklere bak.
 Malware found!	Kötü amaçlı yazılım bulundu!
 {} is known as {}. Don't open it. Protection removes it.	{}, {} olarak biliniyor. Açma. Koruma bölümü onu kaldırır.
-Live Protection	Canlı Koruma
 Check new files as they arrive	Yeni dosyaları geldikçe denetle
 Downloads, new apps and what starts by itself, while CleanCraft is in the menu bar.	CleanCraft menü çubuğundayken indirilenler, yeni uygulamalar ve kendiliğinden başlayanlar.
 Notifications	Bildirimler
-They come while CleanCraft is in the menu bar. Nothing is said twice on one day.	CleanCraft menü çubuğundayken gelirler. Aynı şey bir günde iki kez söylenmez.
-Remind me to clean up	Temizliği hatırlat
 Never	Hiçbir zaman
 Every week	Her hafta
 Every month	Her ay
-Finished work	Biten işler
-When a scan or a cleanup ends while the window is hidden.	Pencere gizliyken bir tarama ya da temizlik bitince.
-Disk almost full	Disk neredeyse dolu
-Less than 10 GB are free.	10 GB'tan az yer kalınca.
-Large Trash	Büyük Çöp Sepeti
-More than 5 GB wait in the Trash.	Çöp Sepeti'nde 5 GB'tan fazlası bekleyince.
-Memory running short	Azalan bellek
-macOS says that apps need more than there is.	macOS, uygulamaların var olandan fazlasını istediğini söyleyince.
-Apps thrown away by hand	Elle atılan uygulamalar
-Their files stay behind. CleanCraft offers to take them along.	Dosyaları geride kalır. CleanCraft onları da götürmeyi önerir.
 Open at login	Oturum açılınca başlat
 CleanCraft waits in the menu bar, without a window.	CleanCraft penceresiz, menü çubuğunda bekler.
 This couldn't be changed.	Bu değiştirilemedi.
@@ -604,10 +576,6 @@ What is packed in ZIP files and the like.	ZIP ve benzeri dosyaların içindekile
 Look into disk images	Disk görüntülerinin içine bak
 DMG files are opened for a moment, without a window.	DMG dosyaları pencere açılmadan, kısa bir an açılır.
 How thoroughly	Ne kadar ayrıntılı
-Quick	Hızlı
-Balanced	Dengeli
-Deep	Derin
-Quick looks at what runs or starts by itself, Balanced also at downloads and apps, Deep at every folder.	Hızlı, çalışanlara ve kendiliğinden başlayanlara bakar; Dengeli, indirilenlere ve uygulamalara da; Derin, her klasöre.
 Searches	Aramalar
 What you searched for is no longer suggested.	Aradıkların artık önerilmez.
 Website storage	Site verileri
@@ -844,8 +812,6 @@ Disk health: good	Disk sağlığı: iyi
 Your disk is failing: back up your files now	Diskin bozuluyor: dosyalarını hemen yedekle
 Your disk is failing	Diskin bozuluyor
 It says so itself. Back up your files now, and have the disk replaced.	Bunu diskin kendisi söylüyor. Dosyalarını hemen yedekle ve diski değiştirt.
-Failing disk	Bozulan disk
-The disk itself warns that it may break soon.	Disk yakında bozulabileceğini kendisi haber veriyor.
 macOS notes where every download came from, even when the file is long gone. The files themselves stay.	macOS her indirmenin nereden geldiğini not eder, dosya çoktan silinmiş olsa bile. Dosyaların kendisi kalır.
 Homebrew still counts it as installed	Homebrew hâlâ kurulu sanıyor
 {} in the Photos app	Fotoğraflar uygulamasında {}
@@ -864,3 +830,93 @@ From the Apple menu. The files and apps themselves stay.	Apple menüsündeki lis
 entries	kayıt
 {} Recent Item Found	{} Son Kullanılan Bulundu
 {} Recent Items Found	{} Son Kullanılan Bulundu
+A change counts from the next scan.	Değişiklik bir sonraki taramadan itibaren geçerli olur.
+A quick look once a day, while your Mac is plugged in and CleanCraft is in the menu bar.	Mac'in prize takılıyken ve CleanCraft menü çubuğundayken günde bir kez hızlıca bakılır.
+AI Files	Yapay Zekâ Dosyaları
+Add a file or folder	Dosya ya da klasör ekle
+Balanced Scan	Dengeli Tarama
+Choose what CleanCraft leaves alone. A folder counts with everything in it.	CleanCraft'ın dokunmayacağı şeyi seç. Klasör, içindeki her şeyle birlikte sayılır.
+Choose what your scans take in:	Taramalarda nelere bakılacağını seç:
+CleanCraft Menu	CleanCraft Menüsü
+CleanCraft has Full Disk Access	CleanCraft'ın Tam Disk Erişimi var
+CleanCraft has no Full Disk Access	CleanCraft'ın Tam Disk Erişimi yok
+What comes from your own clouds is rarely a threat. Leaving it out makes a Deep Scan shorter.	Kendi bulutlarından gelenler nadiren tehdittir. Atlanırsa Derin Tarama kısalır.
+Connected Disks and Devices	Bağlı Diskler ve Aygıtlar
+Connected Mail Accounts	Bağlı E-posta Hesapları
+Deep Scan	Derin Tarama
+Depth:	Derinlik:
+Developer Junk	Geliştirici Çöpü
+Disk Space	Disk Alanı
+Empty	Boşalt
+Empty all ignore lists?	Bütün yoksayma listeleri boşaltılsın mı?
+Empty all lists	Bütün listeleri boşalt
+Empty this ignore list?	Bu yoksayma listesi boşaltılsın mı?
+Empty this list	Bu listeyi boşalt
+Every 3 days	3 günde bir
+Fastest	En hızlı
+Goes through every folder of your Mac. Best after something suspicious happened, or when you want to be sure.	Mac'indeki her klasöre bakar. Şüpheli bir şey olduğunda ya da emin olmak istediğinde en iyisi budur.
+Headphones, keyboards, mice and trackpads with less than 15% left.	Şarjı %15'in altına düşen kulaklık, klavye, fare ve izleme dörtgeni.
+In between	Orta
+It holds {}. Quitting it or opening it again frees that.	{} yer tutuyor. Kapatmak ya da yeniden açmak bunu boşaltır.
+Keep the icon in the Dock while the window is closed	Pencere kapalıyken simge Dock'ta kalsın
+Language:	Dil:
+Large & Old Files	Büyük ve Eski Dosyalar
+Leave out files from iCloud and other clouds	iCloud ve diğer bulut dosyalarını atla
+Lists how much room is left on connected disks, and how full the batteries of headphones, keyboards and mice are.	Bağlı disklerde ne kadar yer kaldığını ve kulaklık, klavye, fare pillerinin ne kadar dolu olduğunu gösterir.
+Look for threats in the background	Arka planda tehdit ara
+Look into DMG disk images	DMG disk görüntülerinin içine bak
+Looks at Downloads, the Desktop and all apps as well, where most threats arrive. The right choice for most people.	İndirilenlere, masaüstüne ve bütün uygulamalara da bakar; tehditlerin çoğu buralardan gelir. Çoğu kişi için doğru seçim budur.
+Looks at what runs now or starts by itself. Good for every day, or when time is short.	Şu an çalışanlara ve kendiliğinden başlayanlara bakar. Her gün için ya da vaktin azken iyidir.
+Menu	Menü
+Menu on	Menü açık
+Moderate	Orta
+Nothing is hidden here. Right-click a row in the results and choose Ignore, or add something with +.	Burada gizlenen bir şey yok. Sonuçlarda bir satıra sağ tıklayıp Yoksay'ı seç ya da + ile ekle.
+Notifications only come while the CleanCraft menu is on.	Bildirimler yalnızca CleanCraft menüsü açıkken gelir.
+Offer to take an app's files along	Uygulamanın dosyalarını da silmeyi öner
+Offers what would do your Mac good right now, such as freeing up memory or opening a full Trash.	Mac'ine o an iyi gelecek şeyleri önerir: belleği boşaltmak ya da dolu Çöp Sepeti'ni açmak gibi.
+On the surface	Yüzeysel
+Only {} are left on it. The Disk Map shows what is large.	Yalnızca {} yer kaldı. Disk Haritası büyük olanları gösterir.
+Play a sound when a scan or a cleanup is finished	Tarama ya da temizlik bitince ses çal
+Purpose:	Amaç:
+Recommendations	Öneriler
+Reduce motion:	Hareketi azalt:
+Remind me to run Smart Care	Akıllı Bakım'ı hatırlat
+Scan mode:	Tarama türü:
+Scan options	Tarama seçenekleri
+Scans	Taramalar
+See what is on it with the Disk Map.	İçinde ne olduğunu Disk Haritası ile gör.
+Show it again	Yeniden göster
+Show recommendations	Önerileri göster
+Show them in the menu	Menüde göster
+Shows in the menu bar how your Mac is doing and has the most useful tools at hand. CleanCraft stays there when you close its window.	Mac'inin durumunu menü çubuğunda gösterir, en çok gereken araçları el altında tutar. Pencereyi kapatınca CleanCraft orada kalır.
+Slowest	En yavaş
+Speed:	Hız:
+Tell me when a disk is connected	Disk bağlanınca haber ver
+Tell me when one app takes too much memory	Bir uygulama çok bellek kullanınca haber ver
+Tell me when the Trash is larger than	Çöp Sepeti şundan büyükse haber ver:
+Tell me when work ends while the window is hidden	Pencere gizliyken iş bitince haber ver
+That is more than a third of all memory.	Bütün belleğin üçte birinden fazlası.
+The mail accounts that Mail Cleanup may look into will be listed here. This part isn't finished yet.	E-posta Temizliği'nin bakabileceği hesaplar burada duracak. Bu bölüm henüz bitmedi.
+They are opened for a moment, without a window. Damaged ones can hold up a scan.	Bir anlığına, penceresiz açılırlar. Bozuk olanlar taramayı yavaşlatabilir.
+Thorough	Kapsamlı
+Threats are found with macOS's own malware rules	Tehditler macOS'in kendi zararlı yazılım kurallarıyla bulunur
+Turn On…	Aç…
+Uninstaller	Uygulama Kaldırma
+Warn me when a connected device is running empty	Bağlı aygıtın pili azalınca uyar
+Warn me when a connected disk is almost full	Bağlı disk dolmak üzereyse uyar
+Warn me when free space is less than	Boş alan şundan azsa uyar:
+Warn me when memory runs short	Bellek azalınca uyar
+Warn me when the disk says that it may fail	Disk bozulabileceğini bildirirse uyar
+Watching for malware	Zararlı yazılım takibi
+What Cleanup looks for:	Temizlik'in aradıkları:
+What you hid from the results of scans:	Tarama sonuçlarından gizlediklerin:
+What you hid shows up in results again. No file is touched.	Gizlediklerin sonuçlarda yeniden görünür. Hiçbir dosyaya dokunulmaz.
+When you put an app into the Trash yourself, its files stay behind.	Uygulamayı Çöp Sepeti'ne kendin atarsan dosyaları geride kalır.
+Without it CleanCraft is only in the menu bar until you open its window again.	Kapalıysa, pencereyi yeniden açana kadar CleanCraft yalnızca menü çubuğunda durur.
+Without it macOS keeps some folders shut, such as Mail and the Trash.	Bu izin olmadan macOS, Mail ve Çöp Sepeti gibi bazı klasörleri kapalı tutar.
+New files are checked as they arrive, and once a day CleanCraft looks for threats by itself, even when you don't run a scan.	Sen tarama yapmasan da yeni dosyalar geldikçe denetlenir ve CleanCraft günde bir kez kendiliğinden tehdit arar.
+{} is almost full	{} dolmak üzere
+{} is connected	{} bağlandı
+{} is running empty	{} aygıtının pili azaldı
+{} takes a lot of memory	{} çok bellek kullanıyor
+{}% are left. Charge it soon.	%{} kaldı. Yakında şarj et.
