@@ -46,6 +46,21 @@ pub fn is_old_version(path: &Path, link: &Path) -> bool {
     older && !active.starts_with(path)
 }
 
+/// A version of a Homebrew package, `Cellar/name/1.2`, older than the one that `opt/name` leads to. Other packages find
+/// it by that link too.
+pub fn is_old_keg(path: &Path) -> bool {
+    let link = || Some(path.ancestors().nth(3)?.join("opt").join(path.parent()?.file_name()?));
+    link().is_some_and(|link| link.canonicalize().is_ok_and(|active| active.parent() == path.parent()) && is_old_version(path, &link))
+}
+
+/// A folder of an extension that the editor put on its list of those to delete, because it has a newer version or the
+/// extension was removed. The list lies beside it.
+pub fn is_written_off(path: &Path) -> bool {
+    let list = || fs::read(path.parent()?.join(".obsolete")).ok();
+    let list: Option<serde_json::Value> = list().and_then(|text| serde_json::from_slice(&text).ok());
+    path.file_name().and_then(|n| n.to_str()).zip(list).is_some_and(|(name, list)| list.get(name).and_then(serde_json::Value::as_bool) == Some(true))
+}
+
 struct Backup {
     device: String,
     name: String,
@@ -94,4 +109,47 @@ pub fn attachment_name(folder: &Path) -> Option<String> {
 /// Whether a folder in Application Support is the data folder of a Chromium app.
 pub fn is_chromium(folder: &Path) -> bool {
     ["Cache/Cache_Data", "Code Cache/js"].iter().any(|d| folder.join(d).symlink_metadata().is_ok_and(|m| m.is_dir()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+    use std::time::Duration;
+
+    #[test]
+    fn only_the_editor_writes_extensions_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let extensions = dir.path().join("extensions");
+        let names = ["maker.tool-1.0", "maker.tool-1.1", "maker.back-2.0"];
+        for name in names {
+            fs::create_dir_all(extensions.join(name)).unwrap();
+        }
+        let gone = || names.map(|n| is_written_off(&extensions.join(n)));
+        assert_eq!(gone(), [false; 3], "without a list all are needed");
+        fs::write(extensions.join(".obsolete"), r#"{"maker.tool-1.0": true, "maker.back-2.0": false, "maker.gone-1": true}"#).unwrap();
+        assert_eq!(gone(), [true, false, false]);
+        fs::write(extensions.join(".obsolete"), "{\"maker.tool-1.0\": tr").unwrap();
+        assert_eq!(gone(), [false; 3], "a torn list says nothing");
+    }
+
+    #[test]
+    fn a_package_keeps_the_version_in_use_and_newer_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let brew = dir.path().canonicalize().unwrap();
+        let kegs = ["1.0", "1.1", "2.0"].map(|v| brew.join("Cellar/tool").join(v));
+        for keg in &kegs {
+            fs::create_dir_all(keg).unwrap();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let old = || kegs.iter().map(|k| is_old_keg(k)).collect::<Vec<_>>();
+        assert_eq!(old(), [false; 3], "without a link nobody knows which one is needed");
+        fs::create_dir_all(brew.join("opt")).unwrap();
+        fs::create_dir_all(brew.join("Cellar/other/9")).unwrap();
+        symlink("../Cellar/other/9", brew.join("opt/tool")).unwrap();
+        assert_eq!(old(), [false; 3], "the link leads to another package");
+        fs::remove_file(brew.join("opt/tool")).unwrap();
+        symlink("../Cellar/tool/1.1", brew.join("opt/tool")).unwrap();
+        assert_eq!(old(), [true, false, false]);
+    }
 }

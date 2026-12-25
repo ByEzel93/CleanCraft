@@ -1,7 +1,7 @@
 //! Maintenance tasks, and how things that start by themselves are told apart.
 //!
-//! CleanMyMac was the measure for which tasks there are (MECHANICS.md). Two of its tasks are left out because
-//! what they clear can't be put back from the Trash.
+//! CleanMyMac was the measure for which tasks there are (MECHANICS.md). Thinning Time Machine's snapshots is left out:
+//! they are backups, and what is gone from them can't be put back.
 
 /// A maintenance task. Each runs one of macOS's own tools.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -14,13 +14,21 @@ pub enum Task {
     ReindexSpotlight,
     /// Gives the person the usual rights to their home folder again.
     RepairHome,
+    /// Empties the file cache macOS keeps in memory.
+    FreeMemory,
+    /// Asks macOS to give up the room it calls purgeable. macOS picks what goes, and backups stay.
+    FreePurgeable,
 }
 
 /// Tasks that do some good now and then are suggested again after this many seconds.
 const WEEK: i64 = 7 * 24 * 60 * 60;
+/// Memory fills up again quickly, and emptying it all the time only slows the Mac down.
+const HOUR: i64 = 60 * 60;
+/// These two take a moment and harm nothing.
+const DAY: i64 = 24 * HOUR;
 
 impl Task {
-    pub const ALL: [Self; 4] = [Self::FlushDns, Self::SpeedUpMail, Self::ReindexSpotlight, Self::RepairHome];
+    pub const ALL: [Self; 6] = [Self::FlushDns, Self::SpeedUpMail, Self::ReindexSpotlight, Self::RepairHome, Self::FreeMemory, Self::FreePurgeable];
 
     /// The name in the file that remembers when it ran.
     pub fn key(self) -> &'static str {
@@ -29,17 +37,31 @@ impl Task {
             Self::SpeedUpMail => "speed-up-mail",
             Self::ReindexSpotlight => "reindex-spotlight",
             Self::RepairHome => "repair-home",
+            Self::FreeMemory => "free-memory",
+            Self::FreePurgeable => "free-purgeable",
         }
     }
 
     /// Whether macOS asks for an administrator's password.
     pub fn needs_password(self) -> bool {
-        self != Self::SpeedUpMail
+        !matches!(self, Self::SpeedUpMail | Self::FreePurgeable)
     }
 
-    /// Whether to suggest it. The other two are for when something is wrong: they take long and gain nothing otherwise.
+    /// Whether Smart Care lists it each time. The others only come up when they are due.
+    pub fn is_basic(self) -> bool {
+        matches!(self, Self::FlushDns | Self::FreePurgeable)
+    }
+
+    /// Whether to suggest it. Two are for when something is wrong: they take long and gain nothing otherwise. Freeing
+    /// memory only helps while it is short, which nobody can tell from here.
     pub fn is_due(self, last: Option<i64>, now: i64) -> bool {
-        matches!(self, Self::FlushDns | Self::SpeedUpMail) && last.is_none_or(|last| now - last >= WEEK)
+        let pause = match self {
+            Self::FlushDns | Self::FreePurgeable => DAY,
+            Self::SpeedUpMail => WEEK,
+            Self::FreeMemory => HOUR,
+            Self::ReindexSpotlight | Self::RepairHome => return false,
+        };
+        last.is_none_or(|last| now - last >= pause)
     }
 }
 
@@ -72,15 +94,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_harmless_tasks_come_up_every_week() {
+    fn only_harmless_tasks_come_up_by_themselves() {
         let day = 24 * 60 * 60;
         for (task, last, due) in [
             (Task::FlushDns, None, true),
             (Task::FlushDns, Some(100 * day), true),
-            (Task::FlushDns, Some(104 * day), false),
+            (Task::FlushDns, Some(106 * day + 1), false),
+            (Task::FreePurgeable, None, true),
+            (Task::SpeedUpMail, Some(104 * day), false),
             (Task::SpeedUpMail, None, true),
             (Task::ReindexSpotlight, None, false),
             (Task::RepairHome, None, false),
+            (Task::FreeMemory, Some(107 * day - 60), false),
+            (Task::FreeMemory, Some(106 * day), true),
         ] {
             assert_eq!(task.is_due(last, 107 * day), due, "{task:?} {last:?}");
         }

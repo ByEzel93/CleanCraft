@@ -1,23 +1,32 @@
 //! L2: the egui shell. Pages come from the design crate, `buton3d`; this layer feeds them what the
 //! session found and turns what the person does into commands. It never changes the session directly.
+mod alerts;
+mod care;
+mod crowd;
 pub mod i18n;
+pub mod menu;
 mod pages;
 mod results;
+mod settings;
 mod theme;
 
+use crate::crowd::Crowd;
 use crate::i18n::{fill, tr};
 use crate::pages::{Goal, Page};
 pub use crate::theme::{OVERHANG, font};
-use buton3d::pages::{Activity, Carousel, Control, Event, Flow, Place, Row, Slot, Stage, Style, Tools, size_text};
+use buton3d::pages::{Activity, Carousel, Change, Control, Event, Flow, Pick, Place, Row, Settings, Slot, Stage, Style, Tools, size_text};
 use buton3d::widgets::GlassButton;
 use buton3d::{Icon, Theme};
 use cleancraft_core::Category;
-use cleancraft_engine::{Command, Look, Part, Phase, Picture, Session, Work};
+use cleancraft_core::alerts::Topic;
+use cleancraft_core::startup::Task;
+use cleancraft_engine::{Alert, Care, Command, Face, Favour, ICON_SIDE, Motion, OpenApp, Part, Phase, Picture, Session, Shelf, Speed, Work};
 use egui::load::SizedTexture;
 use egui::{Align2, Color32, Rect, Sense, TextureHandle, Ui, UiBuilder, ViewportCommand, pos2, vec2};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Work a page asked for.
 enum Job {
@@ -27,8 +36,8 @@ enum Job {
 
 /// A page's work is done in the order of its cards, so files and other things may take turns.
 enum Step {
-    /// Move these to the Trash.
-    Clean(Vec<PathBuf>),
+    /// Move these to the Trash, and run these tasks with the same password.
+    Clean(Vec<PathBuf>, Vec<Task>),
     Tune(Vec<Work>),
 }
 
@@ -50,6 +59,27 @@ impl Running {
     }
 }
 
+/// How Smart Care's scan is shown: one card after the other. Quick parts stay for a moment, so that a person sees them.
+struct Pace {
+    turn: usize,
+    since: Instant,
+}
+
+/// The shortest time a card stays large. Tests don't wait.
+const HOLD: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 700 });
+
+impl Pace {
+    /// Goes on towards the card the scan is really at. `skips` says which ones are left out.
+    fn follow(&mut self, real: usize, hold: Duration, now: Instant, skips: impl Fn(usize) -> bool) {
+        while self.turn < real && (skips(self.turn) || now.saturating_duration_since(self.since) >= hold) {
+            if !skips(self.turn) {
+                self.since = now;
+            }
+            self.turn += 1;
+        }
+    }
+}
+
 /// What the finished steps of a page's work did.
 #[derive(Default)]
 struct Tally {
@@ -57,11 +87,21 @@ struct Tally {
     /// Tags of rows that are done, and why others aren't.
     gone: HashSet<usize>,
     why: HashMap<usize, String>,
-    /// What went to the Trash, and how many files didn't.
+    /// What was cleaned, and how many files stayed.
     bytes: u64,
+    /// How much of it was deleted for good.
+    erased: u64,
     stayed: usize,
     /// Tasks that didn't finish.
     undone: usize,
+}
+
+/// A row that was just hidden, and how the lists looked before.
+struct Hidden {
+    shelf: Shelf,
+    path: PathBuf,
+    /// The page, the card and its rows.
+    lists: Vec<(Page, usize, Vec<buton3d::pages::Item>)>,
 }
 
 /// What a suggestion under the bell does.
@@ -89,6 +129,31 @@ impl Pictures {
     }
 }
 
+/// The icons of files and apps on the graphics card. Things that look the same share one.
+#[derive(Default)]
+struct Icons {
+    faces: HashMap<PathBuf, Option<Face>>,
+    drawn: HashMap<Face, Option<TextureHandle>>,
+}
+
+impl Icons {
+    /// The icon of a file, if it has one, and whether it took work to get it.
+    fn of(&mut self, ctx: &egui::Context, path: &Path) -> (Option<SizedTexture>, bool) {
+        let mut fresh = false;
+        let face = self.faces.entry(path.to_path_buf()).or_insert_with(|| {
+            fresh = true;
+            Face::of(path)
+        });
+        let Some(face) = face else { return (None, fresh) };
+        let handle = self.drawn.entry(face.clone()).or_insert_with(|| {
+            fresh = true;
+            let image = egui::ColorImage::from_rgba_premultiplied([ICON_SIDE, ICON_SIDE], &face.draw(path)?);
+            Some(ctx.load_texture("icon", image, egui::TextureOptions::LINEAR))
+        });
+        (handle.as_ref().map(SizedTexture::from_handle), fresh)
+    }
+}
+
 pub struct Shell {
     ctx: egui::Context,
     session: Session,
@@ -98,13 +163,25 @@ pub struct Shell {
     page: Page,
     flows: Vec<(Page, Flow)>,
     tools: Tools,
-    goals: Vec<Goal>,
+    /// The name and the goal of each tool.
+    goals: Vec<(&'static str, Goal)>,
+    /// The list to open when the page's scan is finished.
+    wanted: Option<(Page, &'static str)>,
     browser: Carousel,
+    /// Somebody went through the browser's tour.
+    toured: bool,
     activity: Activity,
     /// The paths of each part's last scan; a row's tag is its place here. The Disk Map knows its own.
     paths: HashMap<Part, Vec<PathBuf>>,
     /// What the rows of the Performance page do, by tag.
     works: Vec<Work>,
+    /// The rows of the Applications page that are updates to install.
+    installs: HashMap<Part, HashSet<usize>>,
+    /// How many items each part's last scan found, and how many paths it gave out. The tags of its updates come after
+    /// two rounds of the items, those of what lies in opened folders after all others.
+    counts: HashMap<Part, (usize, usize)>,
+    /// The rows of opened folders as they were.
+    folded: HashMap<(Part, usize), buton3d::pages::Item>,
     /// The same for the rows of the Protection page that aren't files, and the app to show for each.
     guards: Vec<(Work, PathBuf)>,
     /// The folders the Disk Map can start from, as its picker lists them, and the chosen one.
@@ -116,15 +193,37 @@ pub struct Shell {
     leaving: Vec<(usize, PathBuf)>,
     /// The small pictures in My Clutter's rows.
     pictures: Pictures,
+    icons: Icons,
+    /// Who keeps things open while the question before a cleanup is shown.
+    crowd: Option<Crowd>,
     /// Starts one by one, as soon as the session is free.
     waiting: VecDeque<Job>,
     running: Option<Running>,
+    /// While Smart Care's scan is shown. Gone when somebody stops it.
+    pace: Option<Pace>,
     tally: Tally,
     tips: bool,
     /// The black screen is on; holds whether the window was full screen before.
-    wipe: Option<bool>,
+    wipe: Option<Wipe>,
     /// A short message, and when it goes away once it has been drawn.
     note: Option<(String, Option<f64>)>,
+    /// What the message is about, when it can be taken back.
+    hidden: Option<Hidden>,
+    settings: Settings,
+    /// What the lines of the settings do.
+    deeds: Vec<Vec<settings::Deed>>,
+    /// The page to go back to from the settings.
+    before: Page,
+    /// macOS is set to move less.
+    calm: bool,
+    /// A file to show with Quick Look.
+    preview: Option<PathBuf>,
+    /// Something is finished that is worth a sound.
+    chime: bool,
+    /// What to tell somebody who doesn't see the window.
+    news: Option<String>,
+    /// What a speed test said, until it is passed on.
+    speed: Option<String>,
 }
 
 impl Shell {
@@ -136,12 +235,12 @@ impl Shell {
         for (page, flow) in &mut flows {
             flow.button.band = OVERHANG;
             if *page == Page::SmartCare {
-                flow.section.groups = results::summary(session.report(Part::Cleanup), session.home(), 0);
+                flow.section.groups = care::summary(session.report(Part::Care), session.home(), 0, session.prefs());
             }
         }
         let mut browser = pages::browser();
         browser.button.band = OVERHANG;
-        let (tools, goals) = pages::tools();
+        let (tools, goals) = pages::tools(&session.prefs().stars);
         let tops = vec![PathBuf::from("/"), session.home().to_path_buf()];
         let mut shell = Self {
             ctx: ctx.clone(),
@@ -152,27 +251,183 @@ impl Shell {
             flows,
             tools,
             goals,
+            wanted: None,
             browser,
+            toured: false,
             activity: pages::activity(),
             paths: HashMap::new(),
             works: Vec::new(),
+            installs: HashMap::new(),
+            counts: HashMap::new(),
+            folded: HashMap::new(),
             guards: Vec::new(),
             tops,
             top: 0,
             asking: false,
             leaving: Vec::new(),
             pictures: Pictures::default(),
+            icons: Icons::default(),
+            crowd: None,
             waiting: VecDeque::new(),
             running: None,
+            pace: None,
             tally: Tally::default(),
             tips: false,
             wipe: None,
             note: None,
+            hidden: None,
+            settings: settings::page(),
+            deeds: Vec::new(),
+            before: Page::default(),
+            calm: false,
+            preview: None,
+            chime: false,
+            news: None,
+            speed: None,
         };
         shell.count_activity();
         shell.start_map_at(1);
         shell.find_drives();
+        shell.move_less();
         shell
+    }
+
+    /// Tells whether macOS is set to move less.
+    pub fn set_calm(&mut self, calm: bool) {
+        self.calm = calm;
+        self.move_less();
+    }
+
+    fn move_less(&self) {
+        buton3d::widgets::still(match self.session.prefs().motion {
+            Motion::System => self.calm,
+            Motion::On => false,
+            Motion::Off => true,
+        });
+    }
+
+    /// The file to show with Quick Look now, if there is one.
+    pub fn take_preview(&mut self) -> Option<PathBuf> {
+        self.preview.take()
+    }
+
+    /// What ended since the last call, for somebody who doesn't see the window: a title and a line.
+    pub fn take_news(&mut self) -> Option<[String; 2]> {
+        // Somebody waits for this one, so it comes even when others are switched off.
+        if let Some(speed) = self.speed.take() {
+            return Some([tr("The speed test is finished").to_owned(), speed]);
+        }
+        let title = self.news.take()?;
+        (!self.session.prefs().quiet.contains(&Topic::Finished)).then(|| [title, tr("Open CleanCraft to see it.").to_owned()])
+    }
+
+    /// The words of something the Mac wants to be told, for a notification.
+    pub fn words(alert: &Alert) -> [String; 2] {
+        alerts::text(alert)
+    }
+
+    /// Says it in the window, where there are no notifications.
+    pub fn tell(&mut self, alert: &Alert) {
+        self.say(alerts::text(alert).join(" · "));
+    }
+
+    /// Somebody wants to do something about it.
+    pub fn follow(&mut self, alert: &Alert) {
+        let page = alerts::page(alert);
+        self.open(page);
+        let looks = matches!(alert, Alert::Threat(..) | Alert::AppInTrash(_) | Alert::Reminder(_));
+        if looks && self.flow(page).is_some_and(|f| !matches!(f.stage, Stage::Scanning | Stage::Cleaning)) {
+            self.scan();
+        }
+    }
+
+    /// Whether to play a sound now.
+    pub fn take_chime(&mut self) -> bool {
+        std::mem::take(&mut self.chime) && self.session.prefs().sounds
+    }
+
+    /// Whether there should be a menu in the menu bar.
+    pub fn wants_menu(&self) -> bool {
+        self.session.prefs().menu
+    }
+
+    /// Does what was chosen in that menu. Quitting is up to the app.
+    pub fn choose(&mut self, choice: menu::Choice) {
+        match choice {
+            menu::Choice::Open | menu::Choice::Quit | menu::Choice::Speed => {}
+            menu::Choice::SmartCare => {
+                self.open(Page::SmartCare);
+                if self.flow(Page::SmartCare).is_some_and(|f| !matches!(f.stage, Stage::Scanning | Stage::Cleaning)) {
+                    self.scan();
+                }
+            }
+            menu::Choice::Trash => self.dispatch(Command::OpenTrash),
+            menu::Choice::Memory => self.open(Page::Performance),
+            menu::Choice::Settings if self.page != Page::Settings => self.toggle_settings(),
+            menu::Choice::Settings => {}
+        }
+    }
+
+    /// Says how fast the connection is, in the window or as a notification.
+    pub fn say_speed(&mut self, speed: Option<Speed>) {
+        let text = menu::tested(speed);
+        self.say(text.clone());
+        self.speed = Some(text);
+    }
+
+    /// Opens the settings, or leaves them.
+    pub fn toggle_settings(&mut self) {
+        if self.page == Page::Settings {
+            self.page = self.before;
+        } else {
+            self.before = self.page;
+            self.show_settings();
+        }
+    }
+
+    fn show_settings(&mut self) {
+        (self.settings.tabs, self.deeds) = settings::tabs(&self.session, self.session.has_disk_access());
+        self.page = Page::Settings;
+    }
+
+    fn change_setting(&mut self, tab: usize, line: usize) {
+        let shown = self.settings.tabs.get(tab).and_then(|t| t.lines.get(line));
+        let deed = self.deeds.get(tab).and_then(|d| d.get(line));
+        let Some(command) = shown.zip(deed).and_then(|(line, deed)| settings::command(line, deed, self.session.prefs())) else { return };
+        let (look, language) = (self.session.look(), self.session.prefs().language);
+        self.dispatch(command);
+        self.move_less();
+        if self.session.look() != look {
+            self.show_look();
+        }
+        if self.session.prefs().language != language {
+            return self.speak();
+        }
+        self.show_settings();
+    }
+
+    /// Shows how a scan for threats will go in the list of its options.
+    fn show_look(&mut self) {
+        let look = self.session.look();
+        if let Some(Control::Options { rows, .. }) = self.flow(Page::Protection).and_then(|f| f.section.control.as_mut()) {
+            rows.iter_mut().zip(pages::look_rows(look)).for_each(|(row, on)| row.2 = on);
+        }
+    }
+
+    /// Starts the window anew in the chosen language. Results would still be in the old one, so it waits for running work.
+    fn speak(&mut self) {
+        if self.running.is_some() || !self.waiting.is_empty() {
+            return self.say(tr("The language changes when CleanCraft starts again."));
+        }
+        i18n::set_language(self.session.prefs().language.code());
+        let (place, before, calm, top) = (self.place, self.before, self.calm, self.top);
+        *self = Self::new(&self.ctx.clone(), self.session.home().to_path_buf());
+        (self.place, self.before) = (place, before);
+        self.set_calm(calm);
+        if top == 0 {
+            self.map_the_disk();
+        }
+        self.show_settings();
     }
 
     /// Lets the Disk Map start with the whole disk instead of the home folder.
@@ -226,8 +481,9 @@ impl Shell {
         self.start_map_at(nth);
     }
 
-    pub fn phase(&self) -> Phase {
-        self.session.phase()
+    /// Whether a scan ended and the page shows what it found.
+    pub fn has_results(&self) -> bool {
+        self.session.phase() == Phase::Ready && self.running.is_none()
     }
 
     /// Opens a page by its place in the sidebar, from 1.
@@ -254,8 +510,7 @@ impl Shell {
         if !self.waiting.iter().any(|j| matches!(j, Job::Scan(p) if *p == part)) {
             self.waiting.push_back(Job::Scan(part));
         }
-        // More than one page can show the same scan.
-        for (_, flow) in self.flows.iter_mut().filter(|(p, _)| p.part() == Some(part)) {
+        if let Some(flow) = self.showing(part) {
             flow.start_scan();
         }
     }
@@ -266,6 +521,16 @@ impl Shell {
         if let Some(flow) = self.flow(page) {
             let biggest = flow.section.groups.iter().enumerate().max_by_key(|(_, g)| g.bytes()).map_or(0, |(i, _)| i);
             flow.stage = Stage::Review(nth.checked_sub(1).unwrap_or(biggest));
+        }
+    }
+
+    /// Shows Smart Care as it looks while it scans a card, by its place from 1. Only for pictures.
+    pub fn show_scan(&mut self, nth: usize) {
+        let nth = nth.saturating_sub(1);
+        if let Some(flow) = self.flow(Page::SmartCare) {
+            flow.stage = Stage::Scanning;
+            flow.progress = shares(nth, 0.5);
+            flow.at_card(nth, "com.example.app".to_owned());
         }
     }
 
@@ -281,14 +546,171 @@ impl Shell {
         path.filter(|p| !p.as_os_str().is_empty()).cloned()
     }
 
+    /// Changes what of an app goes, and picks it: nobody changes this for an app that stays.
+    fn choose_part(&mut self, page: Page, tag: usize, nth: usize) {
+        if page == Page::Clutter {
+            return self.keep_instead(tag);
+        }
+        let (Some(path), Some(take)) = (self.path(page, tag), results::TAKES.get(nth)) else { return };
+        self.dispatch(Command::Take(path.clone(), *take));
+        let Some(app) = self.session.report(Part::Apps).items.iter().find(|i| i.path == path).cloned() else { return };
+        let rows = self.flow(page).into_iter().flat_map(|f| &mut f.section.groups).flat_map(|g| &mut g.items);
+        for row in rows.filter(|r| r.tag == tag) {
+            row.detail = String::new();
+            results::dress(row, &app);
+            row.picked = true;
+        }
+    }
+
+    /// The extra one and the one that stays trade places. Both keep their tags, so what is picked stays picked.
+    fn keep_instead(&mut self, tag: usize) {
+        let Some(path) = self.path(Page::Clutter, tag) else { return };
+        self.dispatch(Command::KeepInstead(path));
+        self.show_clutter_again();
+    }
+
+    /// Shows My Clutter's lists after some things traded places. What is picked stays picked.
+    fn show_clutter_again(&mut self) {
+        let report = self.session.report(Part::Clutter);
+        self.paths.insert(Part::Clutter, results::paths(report));
+        let mut cards = results::clutter(report, self.session.home(), cleancraft_engine::now() as i64, |p| self.pictures.show(&self.ctx, p));
+        let Some(flow) = self.flow(Page::Clutter) else { return };
+        let picked: HashSet<usize> = flow.section.groups.iter().flat_map(|g| &g.items).filter(|i| i.picked).map(|i| i.tag).collect();
+        cards.iter_mut().flat_map(|g| &mut g.items).for_each(|row| row.picked = !row.locked && picked.contains(&row.tag));
+        flow.change_groups(cards);
+    }
+
+    /// Selects all but one of each set of a list in My Clutter.
+    fn favour(&mut self, page: Page, group: usize, nth: usize) {
+        let (Some(category), Some(favour)) = (results::sided(group).filter(|_| page == Page::Clutter), Favour::ALL.get(nth)) else { return };
+        self.dispatch(Command::Favour(category, *favour));
+        self.show_clutter_again();
+        let chosen: HashSet<&PathBuf> = self.session.selected(Part::Clutter).map(|i| &i.path).collect();
+        let paths = self.paths.get(&Part::Clutter);
+        let picked = |tag: usize| paths.and_then(|p| p.get(tag)).is_some_and(|p| chosen.contains(p));
+        let list = self.flows.iter_mut().find(|(p, _)| *p == page).and_then(|(_, f)| f.section.groups.get_mut(group));
+        if let Some(list) = list {
+            list.items.iter_mut().for_each(|row| row.picked = !row.locked && picked(row.tag));
+            list.side = Some(nth);
+        }
+    }
+
+    /// Opens a folder in a list, or closes it again.
+    fn look_inside(&mut self, page: Page, tag: usize) {
+        let (Some(part), Some(path)) = (page.part(), self.path(page, tag)) else { return };
+        if !self.folded.contains_key(&(part, tag)) {
+            let mut before = None;
+            self.dispatch(Command::LookInto(part, path));
+            if let Some(row) = self.flow(page).and_then(|f| f.section.groups.iter_mut().flat_map(|g| &mut g.items).find(|i| i.tag == tag)) {
+                before = Some(row.clone());
+                row.inside = None;
+                row.detail = tr("Looking inside…").to_owned();
+            }
+            self.folded.extend(before.map(|row| ((part, tag), row)));
+            return;
+        }
+        if !self.session.can_fold(part, &path) {
+            return self.say(tr("Some of it is gone already. Scan again to see the rest as one."));
+        }
+        self.dispatch(Command::Fold(part, path));
+        let Some(mut row) = self.folded.remove(&(part, tag)) else { return };
+        let Some(group) = self.flow(page).and_then(|f| f.section.groups.iter_mut().find(|g| g.items.iter().any(|i| i.tag == tag))) else { return };
+        let Some(at) = group.items.iter().position(|i| i.tag == tag) else { return };
+        let below = group.below(at);
+        row.picked = !row.locked && group.items.get(below.clone()).is_some_and(|rows| rows.iter().all(|r| r.picked || r.locked));
+        let gone: HashSet<usize> = group.items.splice(at..below.end, [row]).map(|i| i.tag).collect();
+        self.folded.retain(|(p, tag), _| *p != part || !gone.contains(tag));
+        self.look_anew(page);
+    }
+
+    /// Shows what lies in the folders that were looked into meanwhile.
+    fn show_opened(&mut self) {
+        while let Some((part, path, parts)) = self.session.take_opened() {
+            let home = self.session.home().to_path_buf();
+            let Some(page) = self.flows.iter().map(|f| f.0).find(|p| p.part() == Some(part)) else { continue };
+            let Some(tag) = self.folded.keys().find(|(p, tag)| *p == part && self.path(page, *tag).as_ref() == Some(&path)).map(|k| k.1) else { continue };
+            let paths = self.paths.entry(part).or_default();
+            let first = paths.len();
+            paths.extend(parts.iter().map(|p| p.path.clone()));
+            // Below an app's folder all icons would be that app's.
+            self.icons.faces.extend(parts.iter().map(|p| (p.path.clone(), Face::plain(&p.path))));
+            let Some(before) = self.folded.get(&(part, tag)).cloned() else { continue };
+            let group = self.flow(page).and_then(|f| f.section.groups.iter_mut().find(|g| g.items.iter().any(|i| i.tag == tag)));
+            let Some((group, at)) = group.and_then(|g| g.items.iter().position(|i| i.tag == tag).map(|at| (g, at))) else { continue };
+            if parts.is_empty() {
+                // There is only one thing in it, or nothing any more.
+                group.items.splice(at..=at, [buton3d::pages::Item { inside: None, ..before }]);
+                self.folded.remove(&(part, tag));
+                continue;
+            }
+            // The number of a set only has to be its own.
+            let set = if before.set > 0 { before.set } else { results::TASKS + tag };
+            let mut rows = vec![buton3d::pages::Item {
+                detail: format!("{} · {}", size_text(before.bytes), fill("{} inside", &[&parts.len().to_string()])),
+                bytes: 0,
+                inside: Some(true),
+                set,
+                ..before.clone().locked()
+            }];
+            rows.extend(parts.iter().enumerate().map(|(n, item)| {
+                let mut row = results::row(first + n, item, &home);
+                (row.set, row.depth, row.family, row.fits, row.ignorable) = (set, before.depth + 1, before.family, before.fits, false);
+                row.picked = before.picked && !row.locked;
+                row
+            }));
+            group.items.splice(at..=at, rows);
+            self.look_anew(page);
+        }
+    }
+
+    /// Lets the page put its lists in order again.
+    fn look_anew(&mut self, page: Page) {
+        if let Some(flow) = self.flow(page) {
+            let groups = std::mem::take(&mut flow.section.groups);
+            flow.change_groups(groups);
+        }
+    }
+
+    /// Finds out which open apps keep some of the chosen things from going completely.
+    fn gather_crowd(&mut self, page: Page) {
+        let Some(part) = page.part() else { return };
+        let tags: Vec<usize> = self.flow(page).map(|f| f.targets().iter().map(|(_, i)| i.tag).collect()).unwrap_or_default();
+        let paths = tags.into_iter().filter_map(|tag| self.path(page, tag)).collect();
+        self.crowd = Crowd::new(page, self.session.in_the_way(part, &paths), Instant::now());
+        self.follow_crowd();
+    }
+
+    fn follow_crowd(&mut self) {
+        let Some(mut crowd) = self.crowd.take() else { return };
+        let now = Instant::now();
+        crowd.look(now, OpenApp::is_open);
+        let rows = crowd.rows(&self.ctx, &mut self.icons, now);
+        let Some(flow) = self.flow(crowd.page).filter(|f| f.asks()) else { return };
+        flow.apps = rows;
+        self.crowd = Some(crowd);
+        self.ctx.request_repaint_after(Crowd::pulse());
+    }
+
     /// What a row does if it isn't a file to move to the Trash.
     fn work(&self, page: Page, tag: usize) -> Option<Work> {
         match page {
-            Page::SmartCare => results::task(tag),
+            Page::SmartCare => results::task(tag).or_else(|| self.install(page, tag)),
             Page::Performance => self.works.get(tag).cloned(),
+            Page::Browser => self.session.tabs().tabs.get(tag).map(|t| Work::CloseTab(t.key.clone())),
+            Page::Applications => self.install(page, tag),
             Page::Protection => self.guards.get(tag.checked_sub(results::TASKS)?).map(|g| g.0.clone()),
             _ => None,
         }
+    }
+
+    /// The update behind a row, if CleanCraft installs it itself.
+    fn install(&self, page: Page, tag: usize) -> Option<Work> {
+        self.installs.get(&page.part()?)?.contains(&tag).then(|| self.path(page, tag).map(Work::Update))?
+    }
+
+    /// The page that shows this part's scan. Each has its own, so a scan on one page leaves the others as they are.
+    fn showing(&mut self, part: Part) -> Option<&mut Flow> {
+        self.flows.iter_mut().find(|(p, _)| p.part() == Some(part)).map(|(_, f)| f)
     }
 
     fn flow(&mut self, page: Page) -> Option<&mut Flow> {
@@ -303,6 +725,7 @@ impl Shell {
     }
 
     fn say(&mut self, text: impl Into<String>) {
+        self.hidden = None;
         self.note = Some((text.into(), None));
     }
 
@@ -312,6 +735,9 @@ impl Shell {
         if self.wipe.is_some() {
             self.wipe_screen(ui, window);
             return;
+        }
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma)) {
+            self.toggle_settings();
         }
         let place = self.place;
         let body = if place == Place::Edge { window.with_max_y(window.bottom() - OVERHANG) } else { window };
@@ -323,8 +749,15 @@ impl Shell {
         drag_strip(ui, body);
         self.sidebar(ui, body);
         self.show_page(ui, body);
-        self.bell(ui, window, body);
+        // The manager's own buttons are in that corner.
+        if !self.is_managing() {
+            self.bell(ui, window, body);
+        }
         self.show_note(ui, body);
+    }
+
+    fn is_managing(&self) -> bool {
+        self.flows.iter().any(|(p, f)| *p == self.page && matches!(f.stage, Stage::Review(_)))
     }
 
     /// The open page's round button, if it has one. While it is `Detached` the app draws it, from its `face`.
@@ -333,14 +766,23 @@ impl Shell {
         if self.wipe.is_some() {
             return None;
         }
-        if page == Page::Browser { Some(&mut self.browser.button) } else { self.flow(page).map(|f| &mut f.button) }
+        if page == Page::Browser && !self.toured { Some(&mut self.browser.button) } else { self.flow(page).map(|f| &mut f.button) }
     }
 
     fn sidebar(&mut self, ui: &mut Ui, body: Rect) {
-        let rows = Page::SIDEBAR.map(|p| (p.theme(), p.label(), p == Page::Tools));
+        // The page in front shows its own progress.
+        let busy = |page: Page| {
+            let flow = self.flows.iter().find(|(p, _)| *p == page && page != self.page)?;
+            matches!(flow.1.stage, Stage::Scanning | Stage::Cleaning).then_some(flow.1.progress)
+        };
+        let rows = Page::SIDEBAR.map(|p| buton3d::pages::Entry { theme: p.theme(), name: p.label(), new: p == Page::Tools, busy: busy(p) });
         let shown = if matches!(self.page, Page::Mail | Page::Browser) { Page::Tools } else { self.page };
-        let picked = Page::SIDEBAR.iter().position(|p| *p == shown).unwrap_or(0);
-        if let Some(page) = buton3d::pages::sidebar(ui, body, &self.style, &rows, picked, 2).and_then(|i| Page::SIDEBAR.get(i)) {
+        // The settings belong to no row.
+        let picked = Page::SIDEBAR.iter().position(|p| *p == shown).unwrap_or(usize::MAX);
+        // Results need the room: only the icons stay.
+        let slim = self.flows.iter().any(|(p, f)| *p == self.page && f.slim());
+        let slim = ui.ctx().animate_bool_with_time(egui::Id::unique("slim-sidebar"), slim, 0.2);
+        if let Some(page) = buton3d::pages::sidebar(ui, body, &self.style, &rows, picked, 2, slim).and_then(|i| Page::SIDEBAR.get(i)) {
             self.open(*page);
         }
     }
@@ -348,9 +790,15 @@ impl Shell {
     fn show_page(&mut self, ui: &mut Ui, body: Rect) {
         match self.page {
             Page::Tools => {
-                let goal = self.tools.show(ui, body, &self.style).and_then(|i| self.goals.get(i).copied());
-                if let Some(goal) = goal {
-                    self.reach(ui, goal);
+                let picked = self.tools.show(ui, body, &self.style);
+                match picked {
+                    Some(Pick::Use(i)) => {
+                        if let Some((_, goal)) = self.goals.get(i).copied() {
+                            self.reach(ui, goal);
+                        }
+                    }
+                    Some(Pick::Star(i)) => self.star(i),
+                    None => {}
                 }
             }
             Page::Activity => {
@@ -363,37 +811,99 @@ impl Shell {
                     });
                 }
             }
-            Page::Browser => {
-                if self.browser.show(ui, body, &self.style).is_some() {
-                    self.open(Page::Tools);
-                }
-            }
+            Page::Browser if !self.toured => match self.browser.show(ui, body, &self.style) {
+                Some(true) => self.toured = true,
+                Some(false) => self.open(Page::Tools),
+                None => {}
+            },
+            Page::Settings => match self.settings.show(ui, body, &self.style) {
+                Some(Change::Back) => self.page = self.before,
+                Some(Change::Line(tab, line)) => self.change_setting(tab, line),
+                None => {}
+            },
             page => {
                 let Some((_, flow)) = self.flows.iter_mut().find(|(p, _)| *p == page) else { return };
                 let event = flow.show(ui, body, &self.style);
-                if page == Page::Mail && back(ui, body) {
+                let bare = flow.bare().to_vec();
+                let at_start = !matches!(flow.stage, Stage::Review(_));
+                if matches!(page, Page::Mail | Page::Browser) && at_start && back(ui, body) {
                     self.open(Page::Tools);
                 }
                 if let Some(event) = event {
                     self.react(page, event);
                 }
+                self.dress(page, &bare);
             }
+        }
+    }
+
+    /// Gives rows the icons of their files, a few with each frame.
+    fn dress(&mut self, page: Page, bare: &[usize]) {
+        let mut left = 6;
+        for tag in bare {
+            let Some(path) = self.path(page, *tag) else { continue };
+            let (picture, fresh) = self.icons.of(&self.ctx, &path);
+            if let (Some(picture), Some(flow)) = (picture, self.flow(page)) {
+                flow.dress(*tag, picture);
+            }
+            left -= usize::from(fresh);
+            if left == 0 {
+                break;
+            }
+        }
+        if !bare.is_empty() && left < 6 {
+            self.ctx.request_repaint();
         }
     }
 
     fn reach(&mut self, ui: &Ui, goal: Goal) {
         match goal {
             Goal::Open(page) => self.open(page),
-            Goal::Scan(page) => {
+            Goal::Scan(page, list) => {
                 self.open(page);
-                if self.flow(page).is_some_and(|f| !matches!(f.stage, Stage::Scanning | Stage::Cleaning)) {
-                    self.scan();
+                let Some(stage) = self.flow(page).map(|f| f.stage) else { return };
+                if stage == Stage::Cleaning {
+                    return;
+                }
+                self.wanted = Some((page, list)).filter(|(_, list)| !list.is_empty());
+                match stage {
+                    Stage::Scanning => {}
+                    // What was found a moment ago is still true.
+                    Stage::Results | Stage::Review(_) => self.show_wanted(page.part()),
+                    _ => {
+                        self.scan();
+                    }
                 }
             }
             Goal::Wipe => {
-                self.wipe = Some(ui.input(|i| i.viewport().fullscreen.unwrap_or(false)));
+                self.wipe = Some(Wipe { was_full: ui.input(|i| i.viewport().fullscreen.unwrap_or(false)), held: None });
                 ui.ctx().send_viewport_cmd(ViewportCommand::Fullscreen(true));
             }
+        }
+    }
+
+    /// Puts a tool among the favourites or takes it out.
+    fn star(&mut self, nth: usize) {
+        let (Some((name, _)), Some(tool)) = (self.goals.get(nth), self.tools.tools.get_mut(nth)) else { return };
+        let mut prefs = self.session.prefs().clone();
+        tool.starred = prefs.stars.insert((*name).to_owned());
+        if !tool.starred {
+            prefs.stars.remove(*name);
+        }
+        self.dispatch(Command::Prefer(prefs));
+    }
+
+    /// Opens the list a tool asked for, now that its page has results.
+    fn show_wanted(&mut self, part: Option<Part>) {
+        let Some((page, list)) = self.wanted.take_if(|(page, _)| page.part() == part) else { return };
+        // Somebody who went elsewhere meanwhile isn't pulled back.
+        if page != self.page {
+            return;
+        }
+        let Some(flow) = self.flow(page).filter(|f| matches!(f.stage, Stage::Results | Stage::Review(_) | Stage::Empty)) else { return };
+        match flow.section.groups.iter().position(|g| g.name == list && !g.items.is_empty()) {
+            Some(nth) => flow.stage = Stage::Review(nth),
+            None => self.say(fill("{}: nothing was found.", &[list])),
         }
     }
 
@@ -409,6 +919,7 @@ impl Shell {
                 self.waiting.retain(|j| !matches!(j, Job::Scan(p) if *p == part));
                 if matches!(self.running, Some(Running::Scan(p)) if p == part) {
                     self.dispatch(Command::Stop);
+                    self.pace = None;
                 }
                 self.leave_scan(part);
             }
@@ -436,16 +947,38 @@ impl Shell {
                     flow.stage = Stage::Results;
                 }
             }
+            Event::Hint => self.dispatch(Command::OpenDiskAccess),
             Event::Reveal(tag) => {
                 if let Some(path) = self.path(page, tag) {
                     self.dispatch(Command::Reveal(path));
                 }
             }
+            Event::Launch(tag) => {
+                if let Some(path) = self.path(page, tag) {
+                    self.dispatch(Command::Launch(path));
+                }
+            }
+            Event::Look(tag) => self.preview = self.path(page, tag),
+            Event::Info(tag) => {
+                if let Some(path) = self.path(page, tag) {
+                    self.dispatch(Command::Info(path));
+                }
+            }
+            Event::Inside(tag) => self.look_inside(page, tag),
+            Event::Side(group, nth) => self.favour(page, group, nth),
+            Event::Asked => self.gather_crowd(page),
+            Event::Quit(nth) => {
+                let apps = self.crowd.as_mut().map(|c| c.ask(nth, Instant::now())).unwrap_or_default();
+                self.dispatch(Command::Quit(apps));
+            }
+            Event::Ignore(tag) => self.ignore(page, tag),
+            Event::Choose(tag, nth) => self.choose_part(page, tag, nth),
             Event::ControlChanged => {
+                let before = self.session.look();
                 if let Some(Control::Options { rows, .. }) = self.flow(page).and_then(|f| f.section.control.as_ref()) {
-                    let on = |nth: usize| rows.get(nth).is_some_and(|r| r.2);
-                    let look = Look { deep: on(0), mail: on(1), disks: on(2) };
-                    return self.dispatch(Command::LookFor(look));
+                    let look = pages::look_of(rows, before);
+                    self.dispatch(Command::LookFor(look));
+                    return self.show_look();
                 }
                 let picked = self.flow(page).and_then(|f| f.section.control.as_ref()).map(|c| match c {
                     Control::Picker { picked, .. } | Control::Accounts { picked, .. } => *picked,
@@ -478,6 +1011,65 @@ impl Shell {
         self.start_waiting();
     }
 
+    /// The list a row is hidden from.
+    fn shelf(&self, page: Page, tag: usize) -> Option<Shelf> {
+        if page == Page::Performance {
+            return matches!(self.works.get(tag)?, Work::StopLogin(_) | Work::StopAgent(_)).then_some(Shelf::Startup);
+        }
+        let part = page.part()?;
+        // The report gets shorter with every cleanup, the tags stay.
+        let (count, given) = self.counts.get(&part).copied().unwrap_or_default();
+        if tag >= count && !(given..results::TASKS).contains(&tag) {
+            return (tag >= 2 * count && tag < results::TASKS).then_some(Shelf::Updates);
+        }
+        let path = self.path(page, tag)?;
+        self.session.report(part).items.iter().find(|i| i.path == path).map(|i| Shelf::Files(i.category))
+    }
+
+    fn ignore(&mut self, page: Page, tag: usize) {
+        let Some((shelf, path)) = self.shelf(page, tag).zip(self.path(page, tag)) else { return };
+        let mut lists = Vec::new();
+        let mut gone: Vec<(Page, HashSet<usize>)> = Vec::new();
+        for (p, flow) in &self.flows {
+            let same = |tag: usize| self.shelf(*p, tag) == Some(shelf) && self.path(*p, tag).as_ref() == Some(&path);
+            let mut tags = HashSet::new();
+            for (nth, group) in flow.section.groups.iter().enumerate() {
+                let found: Vec<usize> = group.items.iter().map(|i| i.tag).filter(|tag| same(*tag)).collect();
+                if !found.is_empty() {
+                    lists.push((*p, nth, group.items.clone()));
+                    tags.extend(found);
+                }
+            }
+            if !tags.is_empty() {
+                gone.push((*p, tags));
+            }
+        }
+        self.dispatch(Command::Ignore(shelf, path.clone()));
+        for (p, tags) in gone {
+            if let Some(flow) = self.flow(p) {
+                settle(flow, &tags, &HashMap::new(), false);
+            }
+        }
+        self.say(tr("It won't be listed again."));
+        self.hidden = Some(Hidden { shelf, path, lists });
+    }
+
+    /// Takes the last [`Self::ignore`] back.
+    fn put_back(&mut self) {
+        let Some(Hidden { shelf, path, lists }) = self.hidden.take() else { return };
+        self.note = None;
+        self.dispatch(Command::Unignore(shelf, path));
+        for (page, nth, items) in lists {
+            let Some(flow) = self.flow(page) else { continue };
+            if let Some(group) = flow.section.groups.get_mut(nth) {
+                group.items = items;
+                if flow.stage == Stage::Intro {
+                    flow.stage = Stage::Results;
+                }
+            }
+        }
+    }
+
     /// Turns the chosen rows into steps, in the order of the cards.
     fn ask_for_work(&mut self, page: Page) {
         let tags: Vec<usize> = self.flow(page).map(|f| f.targets().iter().map(|(_, i)| i.tag).collect()).unwrap_or_default();
@@ -491,14 +1083,17 @@ impl Shell {
             } else if let Some(path) = self.path(page, tag) {
                 leaving.push((tag, path.clone()));
                 match steps.last_mut() {
-                    Some(Step::Clean(paths)) => paths.push(path),
-                    _ => steps.push(Step::Clean(vec![path])),
+                    Some(Step::Clean(paths, _)) => paths.push(path),
+                    _ => steps.push(Step::Clean(vec![path], Vec::new())),
                 }
             }
         }
         if steps.is_empty() {
             // Nothing to do, but the page waits for an end.
-            steps.push(Step::Clean(Vec::new()));
+            steps.push(Step::Clean(Vec::new(), Vec::new()));
+        }
+        if page == Page::SmartCare {
+            steps = with_one_password(steps);
         }
         self.waiting.extend(steps.into_iter().map(|step| Job::Work(page, step)));
         if page == Page::DiskMap {
@@ -522,10 +1117,20 @@ impl Shell {
 
     // ---- Work ----
 
-    fn follow_work(&mut self) {
-        if self.session.poll() {
+    pub fn follow_work(&mut self) {
+        // Read before the news: then what was found up to this card is among them.
+        let turn = self.session.turn();
+        let news = self.session.poll();
+        let over = match self.running {
+            Some(Running::Scan(Part::Care)) => self.follow_care(turn, news),
+            _ => news,
+        };
+        if over {
             match self.running.take() {
-                Some(Running::Scan(part)) => self.finish_scan(part),
+                Some(Running::Scan(part)) => {
+                    self.finish_scan(part);
+                    self.show_wanted(Some(part));
+                }
                 Some(Running::Clean(page, rows)) => self.finish_clean(page, rows),
                 Some(Running::Tune(page, rows)) => self.finish_tune(page, rows),
                 None => {}
@@ -536,24 +1141,66 @@ impl Shell {
         }
         self.start_waiting();
         self.show_progress();
+        self.show_opened();
+        self.follow_crowd();
+    }
+
+    /// Shows Smart Care's scan card by card. True once nothing is left to show of it.
+    fn follow_care(&mut self, turn: usize, news: bool) -> bool {
+        let phase = self.session.phase();
+        let Some(pace) = self.pace.as_mut().filter(|_| phase != Phase::Idle) else {
+            self.pace = None;
+            return phase != Phase::Scanning;
+        };
+        let real = if phase == Phase::Ready { Care::ALL.len() } else { turn };
+        let leave = &self.session.prefs().leave;
+        pace.follow(real, HOLD, Instant::now(), |nth| Care::ALL.get(nth).is_some_and(|care| leave.contains(care)));
+        let shown = pace.turn;
+        if shown >= Care::ALL.len() {
+            return true;
+        }
+        let steps = self.session.steps();
+        let sight = if shown == real { self.session.sight() } else { String::new() };
+        let cards = news.then(|| care::summary(self.session.report(Part::Care), self.session.home(), cleancraft_engine::now() as i64, self.session.prefs()));
+        if let Some(flow) = self.flow(Page::SmartCare).filter(|f| f.stage == Stage::Scanning) {
+            if let Some(cards) = cards {
+                flow.change_groups(cards);
+            }
+            let part = if shown == real { steps.0 as f32 / steps.1.max(1) as f32 } else { 1.0 };
+            flow.progress = flow.progress.max(shares(shown, part));
+            flow.at_card(shown, sight);
+        }
+        // A hidden window isn't drawn, but the scan has to end there too.
+        self.ctx.request_repaint_after(HOLD);
+        false
     }
 
     fn start_waiting(&mut self) {
         if self.running.is_some() {
             return;
         }
+        if !self.waiting.is_empty() {
+            // Whatever comes changes the lists.
+            self.hidden = None;
+        }
         match self.waiting.pop_front() {
             Some(Job::Scan(part)) => {
                 self.dispatch(Command::Scan(part));
                 self.running = Some(Running::Scan(part));
+                self.pace = (part == Part::Care).then(|| Pace { turn: 0, since: Instant::now() });
             }
             Some(Job::Work(page, step)) => {
                 let running = match step {
-                    Step::Clean(paths) => {
+                    Step::Clean(paths, tasks) => {
                         let rows = paths.len();
                         if let Some(part) = page.part() {
                             self.dispatch(Command::Select(part, paths));
-                            self.dispatch(Command::Clean(part));
+                            let question = if tasks.is_empty() {
+                                tr("CleanCraft wants to move what you chose to the Trash.")
+                            } else {
+                                tr("CleanCraft wants to clean up and run the maintenance you chose.")
+                            };
+                            self.dispatch(Command::Clean(part, question.to_owned(), tasks));
                         }
                         Running::Clean(page, rows)
                     }
@@ -576,8 +1223,9 @@ impl Shell {
     fn show_progress(&mut self) {
         let (done, total) = self.session.steps();
         match self.running {
+            Some(Running::Scan(Part::Care)) => {}
             Some(Running::Scan(part)) => {
-                for (_, flow) in self.flows.iter_mut().filter(|(p, f)| p.part() == Some(part) && f.stage == Stage::Scanning) {
+                if let Some(flow) = self.showing(part).filter(|f| f.stage == Stage::Scanning) {
                     flow.progress = (done as f32 / total.max(1) as f32).min(1.0);
                 }
             }
@@ -598,16 +1246,17 @@ impl Shell {
         }
     }
 
-    /// Back to the start on every page that still shows this part's scan.
+    /// Back to the start if the page still shows this part's scan.
     fn leave_scan(&mut self, part: Part) {
-        for (_, flow) in self.flows.iter_mut().filter(|(p, f)| p.part() == Some(part) && f.stage == Stage::Scanning) {
+        if let Some(flow) = self.showing(part).filter(|f| f.stage == Stage::Scanning) {
             flow.restart();
         }
     }
 
     fn finish_scan(&mut self, part: Part) {
-        if self.session.phase() != Phase::Ready {
-            // Stopped. A new scan may already be waiting; then the pages keep showing one.
+        let shown = self.pace.take().is_some() || part != Part::Care;
+        if self.session.phase() != Phase::Ready || !shown {
+            // Stopped. A new scan may already be waiting; then the page keeps showing one.
             if !self.waiting.iter().any(|j| matches!(j, Job::Scan(p) if *p == part)) {
                 self.leave_scan(part);
             }
@@ -615,6 +1264,9 @@ impl Shell {
         }
         if part == Part::Startup {
             return self.show_startup();
+        }
+        if part == Part::Tabs {
+            return self.show_tabs();
         }
         if part == Part::Protection {
             return self.show_protection();
@@ -628,23 +1280,29 @@ impl Shell {
             if let Some(flow) = self.flow(Page::DiskMap) {
                 flow.map_done(root);
             }
-            return self.say_blocked(blocked);
+            return self.say_blocked(part, blocked);
         }
+        self.chime = true;
+        self.news = Some(tr("The scan is finished").to_owned());
         let (report, home, now) = (self.session.report(part), self.session.home(), cleancraft_engine::now() as i64);
         self.paths.insert(part, results::paths(report));
+        self.installs.insert(part, results::installs(report));
+        self.counts.insert(part, (report.items.len(), results::paths(report).len()));
+        self.folded.retain(|(p, _), _| *p != part);
         if part == Part::Clutter {
             self.pictures = Pictures::default();
         }
-        for (page, flow) in self.flows.iter_mut().filter(|(p, _)| p.part() == Some(part)) {
-            flow.scan_done(match page {
-                Page::SmartCare => results::summary(report, home, now),
-                Page::Applications => results::apps(report, home, now),
-                Page::Clutter => results::clutter(report, home, now, |p| self.pictures.show(&self.ctx, p)),
-                _ => results::groups(report, home),
-            });
-        }
+        let cards = match part {
+            Part::Care => care::summary(report, home, now, self.session.prefs()),
+            Part::Apps => results::apps(report, home, now),
+            Part::Clutter => results::clutter(report, home, now, |p| self.pictures.show(&self.ctx, p)),
+            _ => care::groups(report, home),
+        };
         let (blocked, offline) = (report.blocked.len(), report.offline);
-        self.say_blocked(blocked);
+        if let Some(flow) = self.showing(part) {
+            flow.scan_done(cards);
+        }
+        self.say_blocked(part, blocked);
         if offline {
             self.say(tr("Updates couldn't be checked. Is this Mac online?"));
         }
@@ -658,6 +1316,16 @@ impl Shell {
         self.paths.insert(Part::Startup, paths);
         if let Some(flow) = self.flow(Page::Performance) {
             flow.section.found = title;
+            flow.scan_done(cards);
+        }
+    }
+
+    fn show_tabs(&mut self) {
+        let found = self.session.tabs();
+        let (cards, title, note) = (results::tabs(found, cleancraft_engine::now() as i64), results::tabs_title(found), pages::no_tabs(&found.refused));
+        if let Some(flow) = self.flow(Page::Browser) {
+            flow.section.found = title;
+            flow.section.empty_note = note;
             flow.scan_done(cards);
         }
     }
@@ -676,7 +1344,7 @@ impl Shell {
             flow.scan_done(cards);
         }
         self.count_activity();
-        self.say_blocked(blocked);
+        self.say_blocked(Part::Protection, blocked);
         if !checked {
             self.say(empty_note);
         }
@@ -694,14 +1362,20 @@ impl Shell {
             flow.section.empty_note = empty_note.to_owned();
             flow.scan_done(cards);
         }
-        self.say_blocked(blocked);
+        self.say_blocked(Part::Cloud, blocked);
         if found && seen.unseen > 0 {
             self.say(fill("The cloud didn't list {} folders yet. Scan again to go on.", &[&seen.unseen.to_string()]));
         }
     }
 
-    fn say_blocked(&mut self, blocked: usize) {
-        if blocked > 0 {
+    /// Without Full Disk Access a page finds less than there is, so it says so itself, with a way to change it.
+    fn say_blocked(&mut self, part: Part, blocked: usize) {
+        let shut = blocked > 0 && !self.session.has_disk_access();
+        let text = || [fill("Without Full Disk Access, {} folders stayed unseen.", &[&blocked.to_string()]), tr("Give Access").to_owned()];
+        if let Some(flow) = self.showing(part) {
+            flow.section.hint = shut.then(text);
+        }
+        if blocked > 0 && (!shut || part == Part::Map) {
             self.say(fill("{} folders couldn't be opened. See the bell.", &[&blocked.to_string()]));
         }
     }
@@ -745,6 +1419,7 @@ impl Shell {
         let moved: HashSet<PathBuf> = last.map(|l| l.moved.iter().cloned().collect()).unwrap_or_default();
         let failed: HashMap<PathBuf, String> = last.into_iter().flat_map(|l| &l.failed).map(|(path, why)| (path.clone(), why.to_string())).collect();
         self.tally.bytes += last.map(|l| l.bytes).unwrap_or_default();
+        self.tally.erased += last.map(|l| l.erased).unwrap_or_default();
         self.tally.stayed += failed.len();
         self.spread(page, rows, |shell, p, tag| {
             let left = || shell.leaving.iter().find(|(t, _)| *t == tag).map(|(_, path)| path.clone());
@@ -774,8 +1449,8 @@ impl Shell {
         let tally = std::mem::take(&mut self.tally);
         let ready = self.session.phase() == Phase::Ready;
         let Some(flow) = self.flow(page) else { return };
-        if matches!(page, Page::SmartCare | Page::Protection) {
-            flow.section.done_note = pages::done_note(tally.bytes > 0).to_owned();
+        if matches!(page, Page::SmartCare | Page::Protection | Page::Cleanup) {
+            flow.section.done_note = pages::outcome(tally.bytes.saturating_sub(tally.erased), tally.erased);
         }
         if page == Page::Cloud {
             let [removed, left] = [0, 1].map(|n| flow.section.groups.get(n).is_some_and(|g| g.items.iter().any(|i| tally.gone.contains(&i.tag))));
@@ -784,10 +1459,16 @@ impl Shell {
         let why = tally.why.iter().map(|(tag, why)| (*tag, why.as_str())).collect();
         let finished = flow.stage == Stage::Cleaning && ready;
         let whole = settle(flow, &tally.gone, &why, finished);
+        self.chime |= whole;
+        if whole {
+            self.news = Some(tr("The work is done").to_owned());
+        }
         if tally.stayed > 0 {
             self.say(fill("{} items stayed where they were", &[&tally.stayed.to_string()]));
         } else if tally.undone > 0 {
             self.say(fill("{} tasks weren't done", &[&tally.undone.to_string()]));
+        } else if !whole && tally.erased > 0 {
+            self.say(fill("{} cleaned up", &[&size_text(tally.bytes)]));
         } else if !whole && tally.bytes > 0 && page != Page::Cloud {
             self.say(fill("{} moved to the Trash", &[&size_text(tally.bytes)]));
         }
@@ -810,9 +1491,8 @@ impl Shell {
     // ---- Around the pages ----
 
     fn tips(&self) -> Vec<(Theme, Icon, String, String, Tip)> {
-        let report = self.session.report(Part::Cleanup);
         let map = self.session.map().into_iter().flat_map(|m| &m.blocked);
-        let blocked: HashSet<_> = [Part::Cleanup, Part::Clutter, Part::Apps, Part::Protection, Part::Cloud]
+        let blocked: HashSet<_> = [Part::Care, Part::Cleanup, Part::Clutter, Part::Apps, Part::Protection, Part::Cloud]
             .iter()
             .flat_map(|p| &self.session.report(*p).blocked)
             .chain(map)
@@ -826,12 +1506,13 @@ impl Shell {
             let note = tr("Turn on CleanCraft under App Management.").to_owned();
             tips.push((Theme::BLUE, Icon::Lock, tr("Allow removing apps").to_owned(), note, Tip::AppManagement));
         }
-        let trash = report.total(Category::Trash);
+        // Whichever scan saw the Trash.
+        let trash = [Part::Care, Part::Cleanup].map(|p| self.session.report(p).total(Category::Trash)).into_iter().max().unwrap_or_default();
         if trash > 0 {
             let note = fill("{} is waiting in the Trash.", &[&size_text(trash)]);
             tips.push((Theme::GREEN, Icon::Crate, tr("Empty the Trash").to_owned(), note, Tip::OpenTrash));
         }
-        if self.session.phase() == Phase::Idle {
+        if ![Part::Care, Part::Cleanup].iter().any(|p| self.paths.contains_key(p)) {
             tips.push((Theme::GREEN, Icon::Search, tr("Scan your Mac").to_owned(), tr("See which files you don't need.").to_owned(), Tip::Cleanup));
         }
         if tips.is_empty() {
@@ -844,6 +1525,9 @@ impl Shell {
         let place = Rect::from_min_size(body.right_top() + vec2(-48.0, 12.0), vec2(32.0, 32.0));
         if at(ui, "bell", place, GlassButton::new(Icon::Bell, tr("Suggestions"))) {
             self.tips = !self.tips;
+        }
+        if at(ui, "settings", place.translate(vec2(-40.0, 0.0)), GlassButton::new(Icon::Nut, tr("Settings"))) {
+            self.toggle_settings();
         }
         if !self.tips {
             return;
@@ -864,10 +1548,31 @@ impl Shell {
 
     fn show_note(&mut self, ui: &Ui, body: Rect) {
         let now = ui.input(|i| i.time);
+        let managing = self.is_managing();
         let Some((text, until)) = &mut self.note else { return };
         let until = *until.get_or_insert(now + 6.0);
         if now < until {
-            ui.painter().text(body.right_bottom() - vec2(28.0, 11.0), Align2::RIGHT_CENTER, text, theme::font("medium", 13.0), Color32::WHITE);
+            let mut end = body.right_bottom() - vec2(28.0, 11.0);
+            if managing {
+                // Beside the sum at the bottom, where the manager has nothing.
+                let wide = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), theme::font("medium", 13.0), Color32::WHITE).size().x;
+                let back = if self.hidden.is_some() { wide(tr("Put Back")) + 12.0 } else { 0.0 };
+                end = body.left_bottom() + vec2(112.0 + wide(text) + back, -43.0);
+            }
+            // The manager is white.
+            let (ink, soft) = if managing { (Color32::from_gray(60), Color32::from_gray(150)) } else { (Color32::WHITE, Color32::from_white_alpha(140)) };
+            let mut back = false;
+            if self.hidden.is_some() {
+                let rect = ui.painter().text(end, Align2::RIGHT_CENTER, tr("Put Back"), theme::font("semibold", 13.0), ink);
+                ui.painter().hline(rect.x_range(), rect.bottom(), (1.0, soft));
+                let button = ui.interact(rect.expand(5.0), egui::Id::unique("put-back"), Sense::click());
+                back = button.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+                end.x = rect.left() - 12.0;
+            }
+            ui.painter().text(end, Align2::RIGHT_CENTER, text, theme::font("medium", 13.0), ink);
+            if back {
+                return self.put_back();
+            }
             ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(until - now));
         } else {
             self.note = None;
@@ -879,14 +1584,63 @@ impl Shell {
         let (paint, middle) = (ui.painter(), window.center());
         paint.rect_filled(window, 0.0, Color32::BLACK);
         paint.text(middle, Align2::CENTER_CENTER, tr("You can wipe your screen"), theme::font("light", 32.0), Color32::from_white_alpha(120));
-        let hint = tr("Click or press Esc to leave");
+        let hint = tr("Hold Esc for a second to leave, or the mouse button for three");
         paint.text(middle + vec2(0.0, 40.0), Align2::CENTER_CENTER, hint, theme::font("regular", 15.0), Color32::from_white_alpha(80));
-        let clicked = ui.interact(window, egui::Id::unique("wipe"), Sense::click()).clicked();
-        if clicked || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-            let was_full = self.wipe.take().unwrap_or(false);
-            ui.ctx().send_viewport_cmd(ViewportCommand::Fullscreen(was_full));
+        // One touch of the cloth must not end it.
+        let (now, esc, mouse) = ui.input(|i| (i.time, i.key_down(egui::Key::Escape), i.pointer.primary_down()));
+        let Some(wipe) = &mut self.wipe else { return };
+        if !esc && !mouse {
+            wipe.held = None;
+            return;
+        }
+        let share = (now - *wipe.held.get_or_insert(now)) / if esc { 1.0 } else { 3.0 };
+        let bar = Rect::from_center_size(middle + vec2(0.0, 74.0), vec2(160.0, 4.0));
+        paint.rect_filled(bar, 2.0, Color32::from_white_alpha(30));
+        paint.rect_filled(bar.with_max_x(bar.left() + bar.width() * share.min(1.0) as f32), 2.0, Color32::from_white_alpha(150));
+        ui.ctx().request_repaint();
+        if share >= 1.0 {
+            ui.ctx().send_viewport_cmd(ViewportCommand::Fullscreen(wipe.was_full));
+            self.wipe = None;
+            self.say(tr("Your screen is shining!"));
         }
     }
+
+    /// Whether the screen is black for wiping: then no key may do anything outside CleanCraft either.
+    pub fn is_wiping(&self) -> bool {
+        self.wipe.is_some()
+    }
+}
+
+/// The black screen while somebody wipes it.
+struct Wipe {
+    /// The window filled the screen before.
+    was_full: bool,
+    /// Since when the key that ends it is held, in egui's seconds.
+    held: Option<f64>,
+}
+
+/// Files first and then everything else, so that macOS asks for the password once: the tasks that need it run with the
+/// files that do.
+fn with_one_password(steps: Vec<Step>) -> Vec<Step> {
+    let (mut paths, mut works) = (Vec::new(), Vec::new());
+    for step in steps {
+        match step {
+            Step::Clean(more, _) => paths.extend(more),
+            Step::Tune(more) => works.extend(more),
+        }
+    }
+    let needy = |w: &Work| if let Work::Run(task) = w { Some(*task).filter(|t| t.needs_password()) } else { None };
+    let tasks = if paths.is_empty() { Vec::new() } else { works.iter().filter_map(needy).collect() };
+    let files = (!paths.is_empty() || works.is_empty()).then_some(Step::Clean(paths, tasks));
+    files.into_iter().chain((!works.is_empty()).then_some(Step::Tune(works))).collect()
+}
+
+/// How far Smart Care's scan is when its card `turn` is `part` done. Some cards take longer than others.
+fn shares(turn: usize, part: f32) -> f32 {
+    const TIMES: [f32; Care::ALL.len()] = [5.0, 3.0, 1.0, 2.0, 1.0];
+    let past: f32 = TIMES.iter().take(turn).sum();
+    let now = TIMES.get(turn).copied().unwrap_or_default();
+    (past + now * part.min(1.0)) / TIMES.iter().sum::<f32>()
 }
 
 /// Progress for a page that gives each of its groups an equal share of the ring, though they hold

@@ -6,7 +6,9 @@ CleanCraft follows the conventions of the Craft apps (see CrawlCraft's `AGENTS.m
   `crates/ui-egui` (panels) → `apps/cleancraft` and `apps/cleancraft-cli`. `crates/buton3d` draws the design and knows
   nothing about cleaning; only `ui-egui` uses it.
 - Panels change state only through `Session::dispatch`.
-- Only `crates/engine/src/remove.rs` may remove anything, and only to the Trash. Never test removal on a real home folder.
+- Only `crates/engine/src/remove.rs` may remove files, and only to the Trash. Deleted for good are only what already lies
+  in the Trash, simulator systems, purgeable space and local copies of cloud files; the question before has to say so.
+  Never test removal on a real home folder.
 - Interface text goes through `tr()` with English as the key; Turkish is in `crates/ui-egui/assets/i18n/tr.tsv`.
 - Fonts and window sizes come from `crates/ui-egui/src/theme.rs`, colours from `buton3d::Theme`. The design has one look, no light mode.
 - A module that doesn't work yet is marked "soon" and offers nothing to press.

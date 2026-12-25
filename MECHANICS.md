@@ -25,6 +25,25 @@ Changes made while moving the design into the app:
 - The backdrop moves at 30 frames a second while the window is in front and stops when it is not.
 - A row can show a small picture in place of its icon, and rows that belong together stay together. My Clutter needs
   both: nobody can choose between two photos by their names.
+- Smart Care's cards, the results of the other pages and the manager follow CleanMyMac's order and measures. On results
+  the sidebar shrinks to its icons. Large and small cards say what was found; one with nothing selected only offers
+  "Review". The manager is a white sheet beside the icons, with areas, kinds and rows. It is the only light place.
+  The icons of the kinds are drawn by `buton3d::object` in the page's own colours. Rows show the icon of the app a cache
+  or log belongs to, and its name instead of `com.maker.app`. macOS draws those icons (`crates/engine/src/icons.rs`), a
+  few with each frame.
+- Every page has its own scan. Smart Care's fills no other page, as in CleanMyMac. What both show follows the same rules,
+  so the amounts agree: the Cleanup page writes all it found in large letters and the selected part below, Smart Care's
+  card the other way round.
+- Smart Care scans one card after the other, as CleanMyMac does. The card at work grows, shows its object, what is looked
+  at, and its title; the finished ones say what they found, the others wait. Each part has the whole Mac to itself, so
+  this takes no longer than all at once. Quick parts stay large for 0.7 seconds. The same happens while it works.
+- When apps are open whose files are about to go, the question before a cleanup lists them, with "Quit" for each and for
+  all, as in CleanMyMac. CleanCraft only asks them to quit and never forces one: there may be unsaved work.
+- A folder in the manager opens in place, so a part of it can be picked. Closing it puts it back as one row, unless a part
+  is gone already.
+- "Select" offers the oldest, newest, smallest and largest of each set of copies or similar pictures: that one stays, the
+  rest is picked. "Get Info" opens Finder's window.
+- Without Full Disk Access the results say themselves that folders stayed unseen, with a button to System Settings.
 
 ## Modules
 
@@ -32,13 +51,13 @@ Changes made while moving the design into the app:
 |---|---|---|---|---|
 | 1 | Cleanup | caches, logs, developer and AI leftovers, installer images, mail attachments, old device backups, damaged settings, orphaned launch agents | Full Disk Access for some folders | working |
 | 2 | Disk map | folder sizes as a tree, removing what was picked in it | the module 1 walker | working; system folders are only shown |
-| 3 | Apps | uninstall with leftovers, updates | App Management; code signatures, Spotlight | working; updates are found, not installed |
+| 3 | Apps | uninstall with leftovers, updates | App Management; code signatures, Spotlight | working |
 | 4 | My files | large and old files, duplicates, similar pictures, old downloads | `sips`, Spotlight | working; pictures inside the Photos library are not looked at |
 | 5 | Startup | login and background items, maintenance tasks | an administrator's password for some tasks | working; items that apps start from inside themselves are only listed |
 | 6 | Safety | malware scan, browser traces, app permissions, recent items, protections that are off | Full Disk Access for some lists | working; there is no live watching, macOS does that itself |
 | 7 | Cloud drives | large files in cloud drives, copies that also take room on the Mac | the cloud's app, or iCloud | working; clouds without an app on this Mac are not reached |
-| 8 | Menu bar | processor, memory, disk, battery, network | IOKit | planned |
-| 9 | Smart Care | runs the others in one go | modules 1 and 3 to 6 | runs Cleanup, clears extra copies in Downloads and old settings of removed apps, and offers the weekly maintenance |
+| 8 | Menu bar | processor, memory, disk and what it says about its own health, battery, network, connected devices and disks, a test of the connection's speed | IOKit, `system_profiler`, `networkQuality` | working; the speed test runs only when somebody asks for it |
+| 9 | Smart Care | runs the others in one go | modules 1 and 3 to 6 | runs Cleanup, clears extra copies in Downloads and old settings of removed apps, and offers app updates and the weekly maintenance |
 | 10 | Mail and browser tools | newsletters, old mail, open tabs | mail accounts, browser access | page only |
 
 Left out: a chat assistant, accounts and licence keys.
@@ -52,27 +71,30 @@ CleanCraft does:
 
 | Kind | CleanMyMac | CleanCraft |
 |---|---|---|
-| App caches | `Library/Caches`, sandboxed apps, the per-person cache in `/var/folders`; all selected | the same places; Apple's caches and those of running apps are not selected |
+| App caches | `Library/Caches`, sandboxed apps, the per-person cache in `/var/folders`; all selected | the same places, selected too; not those of Apple that hold more than copies (iCloud, HomeKit, cards, sign-ins). While an app runs, what it has open and the folder itself stay |
 | Electron apps | the `Cache` folder of each installed one | all caches of any Chromium data folder in Application Support |
 | Logs | files with one link only | the same places in the home folder |
 | Settings files | selected when macOS can't read them | shown, "Check first"; our reader and `plutil` must both fail |
 | iPhone backups | selects all but the newest of each device, and folders without a device name | shows only those with a newer, finished one, "Check first" |
-| Xcode | selects DerivedData except the two shared caches, and simulators without a system | the same DerivedData; the simulators are "Check first" |
-| AI tools | caches, logs and old versions; left out of Smart Care | the same, but `~/.gemini/tmp` and Claude's statistics are not touched: they hold chats and history |
+| Xcode | selects DerivedData except the two shared caches, and simulators without a system | the same DerivedData; the simulators are "Check first". The systems they run are listed, never selected, and deleted for good with `simctl runtime delete` as in CleanMyMac; while a simulator is open they are locked |
+| Developer tools | Homebrew, npm, pip, Go and others | the same selected ones; Bun, Cargo's sources, Gradle's old versions, VS Code's downloads, the extensions it wrote off itself (`.obsolete`) and old Homebrew versions are listed too, never selected |
+| Homes of deleted users | disk images in `/Users/Deleted Users`, never selected | the same |
+| AI tools | caches, logs and old versions; left out of Smart Care | the same, listed everywhere and selected nowhere, but `~/.gemini/tmp` and Claude's statistics are not touched: they hold chats and history |
 | Local models | never selected | never selected |
 | Mail attachments | selected when never changed after they were saved | the same |
 | Installers | `.dmg` and packages in Downloads and on the Desktop | the same, never selected; mounted images count as in use |
 | Copies in Downloads | see [Extra copies](#extra-copies) | only whole things lying directly in Downloads |
+| Trash | selects all of it, on this Mac, on connected disks and in cloud folders, and deletes it for good | the same for this Mac and connected disks; the question before says how much is gone for good. What is in use stays |
 | Removal | deletes at once | moves to the Trash |
 
 Not taken over:
 
-- System caches and logs, document versions, other people's leftover home folders and login items need administrator
-  rights. CleanCraft has no privileged helper.
-- Language files and the unused half of universal apps are parts of the apps themselves. Removing them breaks the
-  app's signature.
-- Smart Care's maintenance (flush the DNS cache, free purgeable space) belongs to the Startup module.
-- Trash on other disks: looking there can hang on a network disk that is gone.
+- Document versions and other people's leftover home folders need administrator rights, and CleanCraft has no privileged
+  helper. System caches and logs are selected as in CleanMyMac, so macOS asks for the password before they
+  go. It asks once for a whole run: the tasks that need it join the files that do.
+- The Trash of a cloud: emptying it takes the files from all devices, and frees next to nothing on this Mac.
+- The Trash of network disks. The list of disks comes from what macOS already knows (`getfsstat`), so one that is gone
+  can't hold up a scan.
 - Media that WeChat, QQ, Youku and Telegram keep: it could not be checked on a real installation.
 
 ## Extra copies
@@ -110,6 +132,7 @@ nothing was run), and what CleanCraft does:
 | Copies | from 100 KB; selects all but one, wherever they are | from 100 KB, byte by byte; selects only copies lying loose in Downloads |
 | Similar pictures | a private picture hash of macOS, at most 15 bits apart; selects all but the best | its own comparison, see below; selects nothing |
 | Best picture | sharpness, dynamic range and size, weighed within the group | most points, then an iPhone's original before a converted one, then the longest file |
+| Builds in projects | – | what `npm`, `cargo`, Gradle and others built and can build again (`crates/core/src/projects.rs`). The project's own file must lie beside it, git must keep nothing in it, and an open project is locked; never selected. The idea is from [Mole](https://github.com/tw93/mole), the rules are our own |
 | Downloads | the download lists of Safari, Chrome and Slack; those of Slack are selected after 30 days | what lies in Downloads and shows no sign of use for 30 days; selects nothing. Browser histories are not read |
 
 Decisions behind this:
@@ -185,11 +208,16 @@ The rules are in `crates/core/src/apps.rs`, the scan in `crates/engine/src/apps.
   goes first; if it can't, its files stay too. What an earlier app left is moved piece by piece.
 - **What stays.** Files in `/Library` that belong to an app need an administrator, so they are only listed. Apps that an
   administrator installed can't be picked; Finder asks for the password. Of Apple's own apps only the app itself goes.
+- **Homebrew.** It notes each app it installed in `Caskroom`. As long as the note is there, the next upgrade brings a
+  removed app back. So the note goes with the app, and the note of an app that is gone is listed as left behind. It
+  stays when only the app's files go, when the cask has another app, and when one of its commands is linked in `bin`.
 - **App Management.** macOS asks once whether CleanCraft may remove other apps. If it was refused, the bell leads to
   the setting.
-- **Going online.** Only a scan of this page does, never Smart Care or the command line without `--updates`. Each app's
-  own update address is asked with `curl`, over https and without cookies. Apple is asked about all apps from the App
-  Store in one question, which holds their bundle ids and the country of the App Store.
+- **Going online.** A scan of this page does, and one of Smart Care, unless it leaves the apps out in the settings. The
+  command line only does with `--updates`. In Smart Care the card with updates isn't ticked: new versions can be large,
+  and their apps may be open. Each app's own update address is asked with `curl`, over https and without cookies. Apple
+  is asked about all apps from the App Store in one question, which holds their bundle ids and the country of the App
+  Store.
 - **Which version counts.** The newest one that runs on this macOS and is not a beta.
 
 Not taken over: matching by words of a name (`Notes` would find the notes of every app), the downloaded list, resetting
@@ -202,14 +230,16 @@ at login in `crates/engine/src/lists.rs`. What is said about CleanMyMac is concl
 
 | | CleanMyMac | CleanCraft |
 |---|---|---|
-| Web addresses (DNS) | empties the cache, also in Smart Care | the same, suggested after seven days; in Smart Care only when its card is ticked |
+| Web addresses (DNS) | empties the cache, also in Smart Care | the same: selected in Smart Care every time, on the Performance page after a day |
 | Mail | packs the index of Mail | the same with macOS's `sqlite3`, only from 20 MB on and while Mail is closed |
 | Search index, home folder's rights | part of the weekly set | there, but never ticked: they are for when something is wrong. A new index takes hours, and macOS forgets when apps were last opened |
 | Memory | only on Intel Macs | left out: macOS fills free memory on purpose |
 | Periodic scripts | only before macOS 14 | left out: macOS no longer has them |
-| Time Machine snapshots, purgeable space | removes both | left out: neither can be put back from the Trash, and macOS clears both when it needs the room |
+| Purgeable space | asks macOS to give it up, also in Smart Care | the same, through the same documented function (`CSDiskSpaceStartRecovery`), but in the mode that leaves out whatever macOS would have to ask about. macOS picks what goes, and nothing of it passes through the Trash; the question before says so |
+| Time Machine snapshots | thins them | left out: they are backups and can't be put back |
 | Login items | takes them off the list | the same |
 | Background items | removes the file, with a helper that runs as administrator for those of the whole Mac | moves the file to the Trash if it is in the home folder; the others are listed, with a button to System Settings |
+| Open disk images | – | lists installers that are still open and ejects them, never by force; the file stays. An idea from Mole |
 | Selected | none of the login and background items | the same |
 
 - **The password.** CleanCraft installs no helper. When a task needs an administrator, one script runs all of them and
@@ -234,7 +264,7 @@ What it knows is in `crates/core/src/protection.rs`. The work is in `crates/engi
 | Browser data | deletes entries from the browsers' databases | moves whole files to the Trash, only while the browser is closed |
 | Saved passwords, autofill | can be deleted | never touched, and neither are bookmarks and cards |
 | App permissions | reads macOS's list, resets with `tccutil` | the same |
-| Recent items | empties the lists | the same |
+| Recent items | empties the lists | the same, and the history of downloads that macOS keeps in `QuarantineEventsV2` and shows nowhere |
 | Wi-Fi networks | lists them, removing needs System Settings | left out |
 | Protections of macOS that are off | – | firewall, FileVault, Gatekeeper, System Integrity Protection, security updates |
 
@@ -292,20 +322,23 @@ about that only names and texts are known:
 `crates/engine/src/machine.rs` asks before every scan, and again right before a cleanup:
 
 - `lsof`: which files are open and which programs run. An item is in use when anything inside it is open. If the list
-  can't be read, everything counts as in use.
+  can't be read, everything counts as in use. What only Spotlight reads isn't: it looks into every new file for a moment. A cache or log that is only read may still go, unless it is a program: who
+  reads a file keeps it, even when it is moved. What an app may write to stays.
 - `hdiutil info`: which disk images are mounted.
 - The names, bundle ids and makers of open apps. Chrome's cache is in a folder called `Google`.
 - The `SingletonLock` a Chromium app leaves in its data folder while it runs.
-- `simctl`: which simulators have lost their system.
+- `simctl`: which simulators have lost their system, and which systems there are.
 
 ## Removing things
 
 1. A scan changes nothing. Removing is a separate step that asks first.
-2. Items go to the Trash, never straight to deletion. Only the local copy of a file that a [cloud](#cloud) surely has is
-   dropped without it.
+2. Items go to the Trash. Deleted for good are only what already lies in the Trash, the systems of Xcode's simulators,
+   which macOS keeps where nothing can be moved, and the local copy of a file that a [cloud](#cloud) surely has. The
+   question before says how much that is. In the command line, `clean` leaves the Trash alone without `--empty-trash`.
+   What lies in the Trash isn't counted again as cleaned space: that was done when it was moved there.
 3. An item must lie inside its rule's folder, reached without a symlink.
 4. Right before the move its device and inode must still match the scan.
-5. Threats are stopped, not spared, when they run. Apart from them, files in use, Apple's own caches and anything a person may want are never selected by themselves. On the Disk Map
+5. Threats are stopped, not spared, when they run. Apart from them, files in use and anything a person may want are never selected by themselves. Caches and logs of running apps are, but what an app may write to stays. On the Disk Map
    nothing is.
 6. Something that was opened after the scan stays where it is.
 7. Of equal things one always stays, and so does the picture that similar ones were compared with.

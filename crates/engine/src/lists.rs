@@ -1,5 +1,6 @@
 //! Lists that macOS keeps for a person: the apps to open at login, as System Settings shows them under "Open at
-//! Login", and the recent items of the Apple menu.
+//! Login", the recent items of the Apple menu, and the history of downloads.
+use crate::machine::ask;
 use cleancraft_core::protection::Recent;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -65,34 +66,71 @@ pub(crate) fn remove_login(app: &Path) -> bool {
     !logins().iter().any(|p| p == app)
 }
 
-fn recent(kind: Recent) -> *const c_void {
+/// `None` for the downloads, which are in a file.
+fn recent(kind: Recent) -> Option<*const c_void> {
     // SAFETY: constants of macOS.
     unsafe {
         match kind {
-            Recent::Documents => RECENT_DOCUMENTS,
-            Recent::Apps => RECENT_APPS,
-            Recent::Servers => RECENT_SERVERS,
+            Recent::Documents => Some(RECENT_DOCUMENTS),
+            Recent::Apps => Some(RECENT_APPS),
+            Recent::Servers => Some(RECENT_SERVERS),
+            Recent::Downloads => None,
         }
     }
 }
 
-/// How many recent items there are. macOS can take a few seconds to say.
-pub(crate) fn count(kind: Recent) -> usize {
-    read(recent(kind)).map_or(0, |(_, items)| items.len())
+/// Where macOS notes every download. No app shows this list, and it stays when the file is long gone.
+const DOWNLOADS: &str = "Library/Preferences/com.apple.LaunchServices.QuarantineEventsV2";
+
+fn downloads(home: &Path, options: &[&str], sql: &str) -> Option<String> {
+    let list = home.join(DOWNLOADS);
+    // The tool would make a new file.
+    let list = list.to_str().filter(|_| list.is_file())?;
+    ask("/usr/bin/sqlite3", &[options, &[list, sql]].concat()).filter(|a| a.0).map(|a| a.1)
+}
+
+/// How many entries a list has, `None` when nobody can say. macOS can take a few seconds.
+pub(crate) fn count(kind: Recent, home: &Path) -> Option<usize> {
+    match recent(kind) {
+        Some(list) => read(list).map(|(_, items)| items.len()),
+        None => downloads(home, &["-readonly"], "SELECT count(*) FROM LSQuarantineEvent")?.trim().parse().ok(),
+    }
 }
 
 /// The same as "Clear Menu" at the end of the list. Looks again whether it is empty.
-pub(crate) fn clear(kind: Recent) -> bool {
-    if let Some((list, _)) = read(recent(kind)) {
+pub(crate) fn clear(kind: Recent, home: &Path) -> bool {
+    match recent(kind).map(read) {
         // SAFETY: the list came from macOS just now and is still held.
-        unsafe { LSSharedFileListRemoveAllItems(&raw const *list) };
+        Some(Some((list, _))) => drop(unsafe { LSSharedFileListRemoveAllItems(&raw const *list) }),
+        Some(None) => {}
+        // The question before looks whether it worked.
+        None => drop(downloads(home, &["-bail"], "PRAGMA busy_timeout=2000; DELETE FROM LSQuarantineEvent; VACUUM;")),
     }
-    count(kind) == 0
+    count(kind, home) == Some(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_history_of_downloads_is_emptied() {
+        let home = tempfile::tempdir().unwrap();
+        let state = || (count(Recent::Downloads, home.path()), home.path().join(DOWNLOADS).exists());
+        assert_eq!(state(), (None, false));
+        assert!(!clear(Recent::Downloads, home.path()) && !state().1, "no list is made");
+        let file = home.path().join(DOWNLOADS);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let make = "CREATE TABLE LSQuarantineEvent(address); INSERT INTO LSQuarantineEvent VALUES ('https://example.com/secret'), (NULL);";
+        assert!(ask("/usr/bin/sqlite3", &[file.to_str().unwrap(), make]).unwrap().0);
+        assert_eq!(state().0, Some(2));
+        assert!(clear(Recent::Downloads, home.path()));
+        assert_eq!(state().0, Some(0));
+        let left = std::fs::read(&file).unwrap();
+        assert!(!left.windows(6).any(|w| w == b"secret"), "nothing can be read back");
+        std::fs::write(&file, "not a list").unwrap();
+        assert!(!clear(Recent::Downloads, home.path()));
+    }
 
     /// Only looks: the list belongs to whoever runs the tests.
     #[test]

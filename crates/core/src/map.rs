@@ -1,5 +1,5 @@
 //! What may be picked on the Disk Map. The map shows everything, but only a person's own things can go:
-//! what macOS, an app's catalogue or a password needs has to stay, however big it is.
+//! what macOS or an app's catalogue needs has to stay, however big it is.
 use crate::clutter::APP_FOLDERS;
 use crate::is_apple;
 
@@ -87,6 +87,52 @@ fn may_leave_library(path: &[&str]) -> bool {
         ["Application Support", name, ..] => !is_apple(name) && !is_system_support(name),
         ["Caches" | "Logs", name, ..] => !is_apple(name),
         ["Developer", _, _, ..] | ["Android" | "pnpm", _, ..] => true,
+        // iCloud Drive keeps the Desktop and Documents in these two when it syncs them.
+        ["Mobile Documents", ICLOUD, "Desktop" | "Documents"] => false,
+        ["Mobile Documents", ICLOUD, _, ..] | ["CloudStorage", _, _, ..] => true,
+        _ => false,
+    }
+}
+
+/// iCloud Drive's folder in `Library/Mobile Documents`.
+const ICLOUD: &str = "com~apple~CloudDocs";
+
+/// Whether what lies at `path`, the names below the home folder, is in a cloud too: gone here means gone there.
+pub fn is_in_cloud(path: &[&str]) -> bool {
+    matches!(path, ["Library", "CloudStorage" | "Mobile Documents", _, ..])
+}
+
+/// macOS's own things in the folders for everyone that don't have Apple's name on them.
+const SYSTEM_SHARED: &[&str] = &[
+    "App Store",
+    "BTServer",
+    "ColorSync",
+    "CrashReporter",
+    "Desktop Pictures",
+    "DiagnosticReports",
+    "GPU Bundles",
+    "LKDC-setup.log",
+    "MCXTools.log",
+    "ProApps",
+    "SC Info",
+    "Script Editor",
+    "WindowServer",
+    "Xsan",
+    "iLifeMediaBrowser",
+    "livefsd",
+];
+
+/// The same as [`may_go`] for what is there for everyone, with the names below the top of the main disk. macOS may
+/// ask for the password.
+pub fn may_go_for_all(path: &[&str]) -> bool {
+    match path {
+        ["Applications", name] => !has(&["Utilities"], name),
+        ["Applications", _, _, ..] => true,
+        ["Library", "Application Support" | "Caches" | "Logs", name, ..] => {
+            let apple = is_apple(name) || name.get(..5).is_some_and(|n| n.eq_ignore_ascii_case("apple"));
+            !apple && !is_system_support(name) && !has(SYSTEM_SHARED, name)
+        }
+        ["Users", "Shared", name, ..] => !name.starts_with('.') && !has(SYSTEM_SHARED, name),
         _ => false,
     }
 }
@@ -121,9 +167,44 @@ mod tests {
             "Library/Application Support/MobileSync/Backup/0001",
             "Library/Developer/Xcode/DerivedData",
             "Library/Android/sdk",
+            "Library/Mobile Documents/com~apple~CloudDocs/a",
+            "Library/Mobile Documents/com~apple~CloudDocs/Desktop/a",
+            "Library/CloudStorage/Drive/a",
         ] {
             assert!(go(path), "{path}");
         }
+    }
+
+    #[test]
+    fn of_what_is_for_everyone_only_what_apps_brought_may_go() {
+        let go = |path: &str| may_go_for_all(&path.split('/').collect::<Vec<_>>());
+        for path in [
+            "Applications/Paint.app",
+            "Applications/Utilities/Tool.app",
+            "Library/Caches/com.example.a",
+            "Library/Application Support/Adobe/x",
+            "Users/Shared/game",
+        ] {
+            assert!(go(path), "{path}");
+        }
+        for path in [
+            "Applications",
+            "Applications/Utilities",
+            "Library",
+            "Library/Extensions/a.kext",
+            "Library/Application Support/Apple/x",
+            "Library/Application Support/com.apple.TCC",
+            "Library/Caches/com.apple.iconservices.store",
+            "Library/Logs/DiagnosticReports",
+            "Users/Shared",
+            "Users/other/file",
+            "System/Applications/Mail.app",
+            "usr/local/bin/tool",
+            "private/var/db",
+        ] {
+            assert!(!go(path), "{path}");
+        }
+        assert!(is_in_cloud(&["Library", "CloudStorage", "Drive", "a"]) && !is_in_cloud(&["Library", "Caches", "a"]));
     }
 
     #[test]
@@ -137,8 +218,10 @@ mod tests {
             "Library/Mail/V10",
             "Library/Messages/chat.db",
             "Library/Containers/com.example.app/Data",
-            "Library/Mobile Documents/com~apple~CloudDocs/a",
-            "Library/CloudStorage/Drive/a",
+            "Library/Mobile Documents/com~apple~CloudDocs",
+            "Library/Mobile Documents/com~apple~CloudDocs/Documents",
+            "Library/Mobile Documents/iCloud~com~example/a",
+            "Library/CloudStorage/Drive",
             "Library/Application Support",
             "Library/Application Support/AddressBook/a",
             "Library/Application Support/com.apple.TCC",

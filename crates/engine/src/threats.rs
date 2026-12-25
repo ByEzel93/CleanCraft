@@ -1,5 +1,6 @@
 //! Looks for known malware: whatever can run is compared with the rules macOS itself uses (XProtect). They come
-//! with macOS and are kept up to date by it, so nothing is downloaded. Archives and disk images aren't opened.
+//! with macOS and are kept up to date by it, so nothing is downloaded. What is in archives and disk images
+//! is looked at too.
 use crate::apps::{self, Parts, Piece, can_move};
 use crate::cleanup::{Item, usage};
 use crate::machine::{Machine, Places, ask, opened};
@@ -8,9 +9,11 @@ use crate::protection::About;
 use crate::remove::FileId;
 use crate::startup::{Recipe, all_recipes, user};
 use crate::walk::{Kind, Walker, is_local_disk, list_dir};
-use boreal::scanner::ScanParams;
+use crate::wrapped::{in_archive, in_image};
+use boreal::scanner::{ScanParams, ScanResult};
 use boreal::{Compiler, MetadataValue, Scanner};
-use cleancraft_core::protection::{LARGEST, SMALLEST, can_run, is_program, is_script, is_sealed, threat_name};
+use cleancraft_core::apps::Holds;
+use cleancraft_core::protection::{Depth, LARGEST, LARGEST_ARCHIVE, SMALLEST, Wrapped, can_run, is_program, is_script, is_sealed, threat_name};
 use cleancraft_core::{Category, Safety};
 use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -24,12 +27,15 @@ use std::time::Duration;
 /// How thoroughly to look.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
-    /// Every folder instead of the ones malware likes.
-    pub deep: bool,
+    pub depth: Depth,
     /// What came with mails.
     pub mail: bool,
     /// Disks that are connected, but none on the network.
     pub disks: bool,
+    /// What is packed in archives.
+    pub archives: bool,
+    /// What is in disk images.
+    pub images: bool,
 }
 
 pub struct Rules {
@@ -57,14 +63,21 @@ impl Rules {
 
     /// The name of the threat a file is, or `None` for a harmless one. An error when it couldn't be looked at.
     fn name(&self, file: &Path) -> Result<Option<String>, ()> {
-        let found = self.scanner.scan_file(file).map_err(drop)?;
-        let Some(rule) = found.rules.first() else { return Ok(None) };
+        self.scanner.scan_file(file).map(|found| self.said(&found)).map_err(drop)
+    }
+
+    fn name_of(&self, bytes: &[u8]) -> Option<String> {
+        self.scanner.scan_mem(bytes).ok().and_then(|found| self.said(&found))
+    }
+
+    fn said(&self, found: &ScanResult) -> Option<String> {
+        let rule = found.rules.first()?;
         let described = rule.metadatas.iter().find(|m| self.scanner.get_string_symbol(m.name) == "description");
         let text = described.and_then(|m| match m.value {
             MetadataValue::Bytes(b) => std::str::from_utf8(self.scanner.get_bytes_symbol(b)).ok(),
             _ => None,
         });
-        Ok(Some(threat_name(rule.name, text)))
+        Some(threat_name(rule.name, text))
     }
 }
 
@@ -129,14 +142,29 @@ fn runs(file: &Path, marked: bool) -> bool {
     read.is_ok_and(|n| beginning.get(..n).is_some_and(can_run))
 }
 
+/// Whether it holds other files, as its name says.
+fn wrapped(file: &Path) -> Option<Wrapped> {
+    file.extension().and_then(|e| e.to_str()).and_then(Wrapped::of)
+}
+
 struct Search<'a> {
     home: &'a Path,
+    look: Look,
     progress: &'a Progress,
     /// Folders of the person that macOS kept shut.
     blocked: Mutex<Vec<PathBuf>>,
 }
 
 impl Search<'_> {
+    /// Whether a file holds others that are to be looked at.
+    fn opens(&self, file: &Path, len: u64) -> bool {
+        match wrapped(file) {
+            Some(Wrapped::Archive) => self.look.archives && len <= LARGEST_ARCHIVE,
+            Some(Wrapped::Image) => self.look.images,
+            None => false,
+        }
+    }
+
     /// Everything that can run in a folder and in the folders in it, down to `deeper` below it.
     fn files(&self, folder: &Path, deeper: usize) -> Vec<PathBuf> {
         if self.progress.is_stopped() || folder.to_str().is_some_and(is_sealed) {
@@ -144,7 +172,7 @@ impl Search<'_> {
         }
         let (mut files, mut folders) = (Vec::new(), Vec::new());
         let listed = list_dir(folder, |e| match e.kind {
-            Kind::File if (SMALLEST..=LARGEST).contains(&e.len) => files.push((folder.join(e.name), e.runs)),
+            Kind::File if e.len >= SMALLEST => files.push((folder.join(e.name), e.runs, e.len)),
             // What is in the Trash is on its way out.
             Kind::Dir if !e.is_mount && e.name != ".Trash" => folders.push(folder.join(e.name)),
             _ => {}
@@ -152,7 +180,8 @@ impl Search<'_> {
         if listed.is_err_and(|e| e.kind() == ErrorKind::PermissionDenied) && folder.starts_with(self.home) {
             self.blocked.lock().unwrap_or_else(PoisonError::into_inner).push(folder.to_path_buf());
         }
-        let mut files: Vec<PathBuf> = files.into_iter().filter(|(f, marked)| runs(f, *marked)).map(|f| f.0).collect();
+        let mut files: Vec<PathBuf> =
+            files.into_iter().filter(|(f, marked, len)| self.opens(f, *len) || (*len <= LARGEST && runs(f, *marked))).map(|f| f.0).collect();
         if deeper > 0 {
             files.par_extend(folders.into_par_iter().flat_map_iter(|f| self.files(&f, deeper - 1)));
         }
@@ -181,18 +210,19 @@ const LIKELY: &[&str] = &[
 fn folders(places: &Places, look: Look) -> Vec<(PathBuf, usize)> {
     let home = &places.home;
     let mut all: Vec<PathBuf> = Vec::new();
-    if look.deep {
+    if look.depth == Depth::Deep {
         all.push(home.clone());
         all.extend(places.app_folders());
         if places.is_real() {
             all.extend(["/Library", "/Users/Shared", "/usr/local", "/opt", "/private/tmp"].map(PathBuf::from));
         }
     } else {
-        all.extend(["Downloads", "Desktop"].iter().chain(LIKELY).map(|f| home.join(f)));
+        let incoming = look.depth == Depth::Balanced;
+        all.extend(["Downloads", "Desktop"].iter().filter(|_| incoming).chain(LIKELY).map(|f| home.join(f)));
         all.extend(apps::app_paths(places).into_iter().map(|(app, _)| app.join("Contents/MacOS")));
         if places.is_real() {
             all.extend(LIKELY.iter().map(|f| Path::new("/").join(f)));
-            all.extend(["/Users/Shared", "/private/tmp"].map(PathBuf::from));
+            all.extend(["/Users/Shared", "/private/tmp"].into_iter().filter(|_| incoming).map(PathBuf::from));
         }
     }
     if look.mail {
@@ -206,7 +236,7 @@ fn folders(places: &Places, look: Look) -> Vec<(PathBuf, usize)> {
     all.sort();
     all.dedup_by(|inner, outer| inner.starts_with(outer));
     // What works in the temporary folder puts itself at the top. Below are other people's builds and unpacked files.
-    let deeper = |f: &PathBuf| if f == Path::new("/private/tmp") && !look.deep { 1 } else { usize::MAX };
+    let deeper = |f: &PathBuf| if f == Path::new("/private/tmp") && look.depth != Depth::Deep { 1 } else { usize::MAX };
     all.into_iter().map(|f| (deeper(&f), f)).map(|(deeper, f)| (f, deeper)).collect()
 }
 
@@ -226,9 +256,30 @@ fn recipes(places: &Places) -> [Vec<(PathBuf, Recipe)>; 2] {
     [all_recipes(&places.home.join("Library/LaunchAgents")), everyone.iter().flat_map(|f| all_recipes(Path::new(f))).collect()]
 }
 
+/// Where files come in from outside, or start by themselves.
+pub(crate) fn arrivals(places: &Places) -> Vec<PathBuf> {
+    let own = ["Downloads", "Desktop", "Library/LaunchAgents"].map(|f| places.home.join(f));
+    let shared = ["/Library/LaunchAgents", "/Library/LaunchDaemons", "/Users/Shared"].map(PathBuf::from);
+    own.into_iter().chain(places.app_folders()).chain(shared.into_iter().filter(|_| places.is_real())).collect()
+}
+
+/// What can run of these files, and in these folders. Archives count; images stay shut, since nobody asked.
+pub(crate) fn inside(paths: &[PathBuf], places: &Places, progress: &Progress) -> Vec<PathBuf> {
+    let look = Look { archives: true, ..Look::default() };
+    let search = Search { home: &places.home, look, progress, blocked: Mutex::default() };
+    let files = |path: &PathBuf| match path.symlink_metadata() {
+        Ok(m) if m.is_dir() => search.files(path, usize::MAX),
+        Ok(m) if m.is_file() && m.len() >= SMALLEST && search.opens(path, m.len()) => vec![path.clone()],
+        // Whether it is marked as runnable is up to the first bytes.
+        Ok(m) if m.is_file() && (SMALLEST..=LARGEST).contains(&m.len()) && runs(path, m.mode() & 0o111 != 0) => vec![path.clone()],
+        _ => Vec::new(),
+    };
+    paths.iter().flat_map(files).collect()
+}
+
 /// Every file to compare, and the folders that stayed shut.
 pub(crate) fn gather(places: &Places, look: Look, progress: &Progress) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let search = Search { home: &places.home, progress, blocked: Mutex::default() };
+    let search = Search { home: &places.home, look, progress, blocked: Mutex::default() };
     let mut files: BTreeSet<PathBuf> = folders(places, look).into_par_iter().flat_map_iter(|(f, deeper)| search.files(&f, deeper)).collect();
     // Whatever runs now or by itself, wherever it lies.
     let [own, everyones] = recipes(places);
@@ -239,22 +290,50 @@ pub(crate) fn gather(places: &Places, look: Look, progress: &Progress) -> (Vec<P
     (files.into_iter().collect(), search.blocked.into_inner().unwrap_or_else(PoisonError::into_inner))
 }
 
+/// Its length and when its content last changed.
+fn length(file: &Path) -> Option<(u64, i64, i64)> {
+    file.metadata().ok().map(|m| (m.len(), m.mtime(), m.mtime_nsec()))
+}
+
 /// Compares the files with the rules: the ones that are malware, and what it is called.
 pub(crate) fn compare(files: &[PathBuf], rules: &Rules, home: &Path, progress: &Progress, done: impl Fn() + Sync) -> Vec<(PathBuf, String)> {
     let mut known = Known::load(home, rules.edition);
+    let name = |file: &PathBuf| match wrapped(file) {
+        Some(Wrapped::Archive) => in_archive(file, progress, |bytes| rules.name_of(bytes)),
+        Some(Wrapped::Image) => in_image(file, progress, |place| {
+            let search = Search { home, look: Look::default(), progress, blocked: Mutex::default() };
+            // An image is packed: it is listed and read much faster by one thread in order than by many here and there.
+            // The comparing goes on side by side.
+            let alone = rayon::ThreadPoolBuilder::new().num_threads(1).build().ok()?;
+            let mut inside = alone.install(|| search.files(place, usize::MAX));
+            inside.sort_unstable();
+            let read = inside.into_iter().take_while(|_| !progress.is_stopped()).filter_map(|f| std::fs::read(f).ok());
+            read.par_bridge().find_map_any(|bytes| rules.name_of(&bytes))
+        }),
+        None => rules.name(file),
+    };
     let look = |file: &PathBuf| {
+        if let Some(name) = file.file_name() {
+            progress.look_at(&name.to_string_lossy());
+        }
+        let before = length(file);
         let mark = Known::mark(file).filter(|_| !progress.is_stopped());
         let new = mark.filter(|m| !known.marks.contains(m));
-        let name = new.map(|_| rules.name(file));
+        let name = new.map(|_| name(file));
         done();
         match name? {
+            // macOS notes at an image that it was opened, so that has a new mark by now.
+            Ok(None) if wrapped(file) == Some(Wrapped::Image) => Some(Seen::Harmless(Known::mark(file).filter(|_| length(file) == before)?)),
             Ok(None) => new.map(Seen::Harmless),
             Ok(Some(name)) => Some(Seen::Threat(file.clone(), name)),
             Err(()) => None,
         }
     };
     let (mut harmless, mut threats) = (Vec::new(), Vec::new());
-    for seen in files.par_iter().filter_map(look).collect::<Vec<_>>() {
+    let (images, files): (Vec<&PathBuf>, Vec<&PathBuf>) = files.iter().partition(|f| wrapped(f) == Some(Wrapped::Image));
+    let mut all: Vec<Seen> = files.into_par_iter().filter_map(look).collect();
+    all.extend(a_few_at_once(images, look));
+    for seen in all {
         match seen {
             Seen::Harmless(mark) => harmless.push(mark),
             Seen::Threat(file, name) => threats.push((file, name)),
@@ -262,6 +341,21 @@ pub(crate) fn compare(files: &[PathBuf], rules: &Rules, home: &Path, progress: &
     }
     known.add(harmless);
     threats
+}
+
+/// Opening an image is mostly waiting for macOS, so a few are open at the same time. The waiting is done by threads of
+/// their own: the ones that compare must not wait for each other.
+fn a_few_at_once<T: Send, R: Send>(things: Vec<T>, work: impl Fn(T) -> Option<R> + Sync) -> Vec<R> {
+    const AT_ONCE: usize = 3;
+    if rayon::current_num_threads() < AT_ONCE {
+        return things.into_iter().filter_map(work).collect();
+    }
+    let queue = Mutex::new(things.into_iter());
+    let next = || queue.lock().unwrap_or_else(PoisonError::into_inner).next();
+    std::thread::scope(|s| {
+        let workers = [(); AT_ONCE].map(|()| s.spawn(|| std::iter::from_fn(next).filter_map(&work).collect::<Vec<_>>()));
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
+    })
 }
 
 enum Seen {
@@ -277,7 +371,7 @@ fn whole(file: &Path) -> &Path {
 
 fn piece(path: &Path, walker: &Walker) -> Option<(Piece, crate::Usage)> {
     let usage = usage(path, &path.symlink_metadata().ok()?, walker);
-    let piece = Piece { path: path.to_path_buf(), root: path.parent()?.to_path_buf(), id: FileId::of(path).ok()?, bytes: usage.bytes };
+    let piece = Piece { path: path.to_path_buf(), root: path.parent()?.to_path_buf(), id: FileId::of(path).ok()?, bytes: usage.bytes, holds: Holds::Data };
     Some((piece, usage))
 }
 
@@ -310,7 +404,7 @@ pub(crate) fn items(hits: Vec<(PathBuf, String)>, places: &Places, machine: &Mac
             picture: None,
             parts: Some(Box::new(Parts {
                 with: with.into_iter().map(|w| w.0).collect(),
-                stays: everyones.iter().filter(starts).map(|(file, _)| file.clone()).collect(),
+                shared: everyones.iter().filter(starts).filter_map(|(file, _)| Some(piece(file, walker)?.0)).collect(),
                 guarded: !can_move(path),
                 about: Some(about),
                 ..Parts::default()
@@ -371,7 +465,41 @@ pub(crate) mod tests {
         }
     }
 
-    const BAD: &str = "#!/bin/sh\necho made-up threat for a test\n";
+    pub(crate) const BAD: &str = "#!/bin/sh\necho made-up threat for a test\n";
+
+    #[test]
+    fn finds_threats_that_are_packed() {
+        let home = Home::new();
+        let run = |program: &str, args: &[&str]| {
+            let done = std::process::Command::new(program).args(args).current_dir(home.0.home.join("Downloads")).output().unwrap();
+            assert!(done.status.success(), "{args:?}");
+        };
+        home.put("Downloads/in/fine.sh", "#!/bin/sh\necho hello there\n");
+        run("/usr/bin/zip", &["-qr", "fine.zip", "in"]);
+        home.put("Downloads/in/bad.sh", BAD);
+        run("/usr/bin/zip", &["-qr", "bad.zip", "in"]);
+        run("/usr/bin/hdiutil", &["create", "-quiet", "-fs", "HFS+", "-volname", "Bad", "-srcfolder", "in", "bad.dmg"]);
+        fs::remove_dir_all(home.0.home.join("Downloads/in")).unwrap();
+
+        let names = |look: Look| home.threats(look).iter().map(|i| i.label.clone()).collect::<Vec<_>>();
+        assert!(names(Look::default()).is_empty());
+        assert_eq!(names(Look { archives: true, ..Look::default() }), ["bad.zip"]);
+        assert_eq!(names(Look { images: true, ..Look::default() }), ["bad.dmg"]);
+        // A quick search doesn't look at downloads, and what was harmless isn't opened again.
+        assert!(names(Look { archives: true, images: true, depth: Depth::Quick, ..Look::default() }).is_empty());
+        let known = fs::read_to_string(home.0.home.join("Library/Application Support/CleanCraft/harmless.txt")).unwrap();
+        assert_eq!(known.lines().count(), 2, "the edition of the rules and one harmless archive");
+        // The same for an image, although macOS leaves a note at it.
+        run("/usr/bin/hdiutil", &["create", "-quiet", "-size", "1m", "-fs", "HFS+", "-volname", "Fine", "fine.dmg"]);
+        let looks = |images| {
+            names(Look { images, ..Look::default() });
+            Known::load(&home.0.home, Rules::from_text(MADE_UP).unwrap().edition).marks
+        };
+        let (first, image) = (looks(true), home.0.home.join("Downloads/fine.dmg"));
+        assert!(first.contains(&Known::mark(&image).unwrap()));
+        let new = inside(&[home.0.home.join("Downloads/bad.zip"), home.0.home.join("Downloads/bad.dmg")], &home.0, &Progress::default());
+        assert_eq!(new, [home.0.home.join("Downloads/bad.zip")], "images aren't opened behind anybody's back");
+    }
 
     #[test]
     fn finds_threats_and_what_starts_them() {
@@ -405,7 +533,7 @@ pub(crate) mod tests {
         // Nothing of a made-up home is known to macOS, so there is nothing to stop.
         assert_eq!(parts.about, Some(About::Threat { name: "TEST.HARMLESS".into(), agents: Vec::new() }));
         assert_eq!(names(&home.threats(Look { mail: true, ..Look::default() })), ["Bad.app", "run", "invoice.command"]);
-        assert_eq!(names(&home.threats(Look { deep: true, ..Look::default() })), ["Bad.app", "tool", "run", "invoice.command"]);
+        assert_eq!(names(&home.threats(Look { depth: Depth::Deep, ..Look::default() })), ["Bad.app", "tool", "run", "invoice.command"]);
     }
 
     #[test]
@@ -466,7 +594,7 @@ pub(crate) mod tests {
         let found = home.threats(Look::default());
         fs::rename(&bad, home.0.home.join("Downloads/other")).unwrap();
         fs::write(&bad, "something else").unwrap();
-        let Outcome { moved, failed } = clean(found, &Machine::default(), &Progress::default());
+        let Outcome { moved, failed, .. } = clean(found, &Machine::default(), "", &Progress::default());
         assert!(moved.is_empty() && failed.len() == 1 && bad.exists());
     }
 

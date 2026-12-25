@@ -1,6 +1,6 @@
 //! Büyük 3D görseller: kalın cam bir gövde ve üstünde kabarık bir simge.
 
-use crate::canvas::{cover, polygon, rounded_box, smooth, Canvas, Image};
+use crate::canvas::{cover, polygon, rounded_box, segment, smooth, Canvas, Image};
 use crate::icon;
 use crate::theme::{dim, mix, Rgb, Theme, WHITE};
 use crate::Icon;
@@ -89,7 +89,7 @@ impl Theme {
 }
 
 /// Rengi canlandırır: griden uzaklaştırıp parlaklığını ölçekler.
-fn vibrant(c: Rgb, k: f32) -> Rgb {
+pub(crate) fn vibrant(c: Rgb, k: f32) -> Rgb {
     let l = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
     // Zaten canlı olan renge dokunmaz, yalnızca gri kalanı açar.
     let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
@@ -266,6 +266,86 @@ pub fn badge(theme: &Theme, icon: Icon, size: f32, scale: f32) -> Image {
     icon::draw(&mut c, icon, 0.0, size * 0.075, i, dim(theme.pair[1], 0.4), dim(theme.pair[1], 0.4), false, 0.3);
     icon::draw(&mut c, icon, 0.0, size * 0.045, i, ink, mix(theme.accent, WHITE, 0.45), false, 1.0);
     c.finish()
+}
+
+/// Renkli nesne: simgenin kendisi kabarık durur, ince çizgili olanlar bir kutunun içine çizilir. `emblem` sağ altta,
+/// daha açık renktedir. Beyaz sayfada da koyu kartta da okunur. Resmin kenarı `size + 6` punto.
+pub fn object(theme: &Theme, icon: Icon, emblem: Option<Icon>, size: f32, scale: f32) -> Image {
+    let mut c = Canvas::new(size + 6.0, size + 6.0, scale);
+    let vivid = vibrant(theme.tint, 1.25);
+    let light = mix(theme.accent, WHITE, 0.72);
+    let (side, shift) = if emblem.is_some() { (size * 0.89, -size * 0.055) } else { (size, 0.0) };
+    solid(&mut c, icon, [shift, shift], side, [mix(vivid, theme.accent, 0.4), dim(vivid, 0.62)], light);
+    if let Some(small) = emblem {
+        let skin = [mix(theme.accent, WHITE, 0.55), mix(theme.accent, theme.glow[2], 0.55)];
+        solid(&mut c, small, [size * 0.22, size * 0.22], size * 0.56, skin, dim(vivid, 0.55));
+    }
+    c.finish()
+}
+
+/// Nesnenin gövdesi: simgenin kendisi, bir daire ya da bir kutu.
+fn solid(c: &mut Canvas, icon: Icon, [cx, cy]: [f32; 2], size: f32, [top, bottom]: [Rgb; 2], ink: Rgb) {
+    let own = !matches!(
+        icon,
+        Icon::Person
+            | Icon::Code
+            | Icon::Wrench
+            | Icon::Power
+            | Icon::Spark
+            | Icon::Bug
+            | Icon::Up
+            | Icon::Down
+            | Icon::Check
+            | Icon::Search
+            | Icon::Ring
+            | Icon::Restart
+            | Icon::Rocket
+            | Icon::Lock
+            | Icon::Bolt
+            | Icon::Plus
+    );
+    let body = |x: f32, y: f32| match icon {
+        Icon::Person => x.hypot(y) - 9.4,
+        // Küçükken de okunsun diye dişleri tombuldur.
+        Icon::Gear => (0..8).fold(x.hypot(y) - 7.0, |d, i| {
+            let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            d.min(segment(x, y, [5.0 * c, 5.0 * s], [7.9 * c, 7.9 * s]) - 1.75)
+        }),
+        _ if own => icon::body(icon, x, y - 1.6),
+        _ => rounded_box(x, y, 9.2, 9.2, 4.4),
+    };
+    let mark = |x: f32, y: f32| match icon {
+        // Omuzlar dairenin altından taşar.
+        Icon::Person => (icon::body(icon, x / 1.05, (y - 1.4) / 1.05) * 1.05).max(x.hypot(y) - 9.4),
+        Icon::Gear => (x.hypot(y) - 3.3).abs() - 0.95,
+        Icon::Clock => {
+            let hands = segment(x, y, [0.0, 0.8], [-3.0, -2.2]).min(segment(x, y, [0.0, 0.8], [4.4, -3.6])) - 0.75;
+            hands.min(icon::extra(icon, x, y - 1.6))
+        }
+        _ if own => icon::cut(icon, x, y - 1.6).min(icon::extra(icon, x, y - 1.6)),
+        _ => icon::sdf(icon, x / 0.6, y / 0.6) * 0.6,
+    };
+    let k = size / 19.6;
+    let s = c.scale * k;
+    c.paint(|px, py| {
+        let d = body((px - cx) / k, (py - cy) / k - 0.9);
+        ([0.02, 0.03, 0.05], 0.3 * (1.0 - smooth(-1.4, 1.3, d)))
+    });
+    c.paint(|px, py| {
+        let (x, y) = ((px - cx) / k, (py - cy) / k);
+        let d = body(x, y);
+        let a = cover(d, s);
+        if a <= 0.0 {
+            return (top, 0.0);
+        }
+        let t = smooth(-9.0, 9.0, y + 0.25 * x);
+        let mut col = mix(top, bottom, t);
+        // Işık üst kenarda parlar; saatin çerçevesi baştan sona açıktır.
+        let rim = if icon == Icon::Clock { 0.55 * cover((d + 0.6).abs() - 0.6, s) } else { 0.42 * cover((d + 0.3).abs() - 0.3, s) };
+        col = mix(col, WHITE, rim * (1.0 - 0.7 * t));
+        let m = cover(mark(x, y).max(d + 0.25), s);
+        (mix(col, mix(ink, col, 0.12 * t), m), a)
+    });
 }
 
 /// Disk haritasındaki saydam küre.

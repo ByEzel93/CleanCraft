@@ -1,13 +1,15 @@
 //! Bir bölümün baştan sona akışı.
 
-use super::data::{amount, order, size_text, Control, Group, Item, Section, Sort};
-use super::kit::{dialog, faint, mixed, panel, Kind, Pen, Style, Words, WHITE};
+use super::ask::{dialog, Answer, Opener};
+use super::data::{amount, Control, Group, Item, Section};
+use super::kit::{faint, mixed, panel, Kind, Pen, Style, Words, WHITE};
+use super::manager::Manager;
 use super::map::{Act, MapView};
 use super::slot::Slot;
 use super::{PAGE, SIDEBAR};
 use crate::widgets::info;
 use crate::{Icon, Theme};
-use egui::{pos2, vec2, Align2, Color32, Rect, ScrollArea, Sense, Ui, UiBuilder};
+use egui::{pos2, vec2, Align2, Color32, Rect, Sense, Ui, UiBuilder};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,34 +37,39 @@ pub enum Event {
     AddAccount,
     /// Girişe dönüldü.
     Restarted,
+    /// Sonuçların neden eksik olduğunu söyleyen satırın düğmesi.
+    Hint,
     /// Satır klasöründe gösterilsin; sayı, satırın [`Item::tag`] değeri.
     Reveal(usize),
     /// Satır kendi uygulamasında açılsın.
     Launch(usize),
     /// Satıra göz atılsın.
     Look(usize),
+    /// Klasör satırının içi açılsın ya da kapansın.
+    Inside(usize),
+    /// Satırın dosya bilgileri gösterilsin.
+    Info(usize),
+    /// Grubun seçim seçeneklerinden biri: grubun ve seçeneğin sırası ([`Group::sides`]).
+    Side(usize, usize),
+    /// Temizlik sorusu açıldı. Önce kapanması iyi olan uygulamalar [`Flow::apps`] ile verilir.
+    Asked,
+    /// Sorudaki uygulamalardan bu sıradaki kapansın; `None` hepsi.
+    Quit(Option<usize>),
     /// Satır bundan sonra görünmesin.
     Ignore(usize),
+    /// Satırın sağ tık seçeneklerinden biri: satırın numarası ve seçeneğin sırası.
+    Choose(usize, usize),
     /// Açılacak satırlar seçildi; [`Flow::take_openings`] numaralarını verir. Temizlik başlarken de bakılmalı.
     Open,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Ask {
+pub(super) enum Ask {
     StopScan,
     StopClean,
     Reset,
     Clean,
 }
-
-#[derive(Clone, Copy, PartialEq)]
-enum Menu {
-    Sort,
-    Filter,
-}
-
-/// Dizili listenin neye göre dizildiği: grup, sıra, ters mi, süzgeç, aranan, satır sayısı ve toplam boyut.
-type Shown = (usize, Sort, bool, Option<usize>, String, usize, u64);
 
 /// Bölüm sayfalarını yöneten durum.
 pub struct Flow {
@@ -70,27 +77,29 @@ pub struct Flow {
     pub stage: Stage,
     /// Tarama ya da temizlik ilerlemesi, 0..1.
     pub progress: f32,
+    /// Özet sayfası taranırken sıradaki kart.
+    pub turn: usize,
+    /// O sırada bakılan şeyin adı.
+    pub sight: String,
     /// Alttaki yuvarlak düğmenin yeri.
     pub button: Slot,
     only: Option<usize>,
-    query: String,
-    sort: Sort,
-    turned: bool,
-    /// Uygulanan süzgeç: `None` hepsi, `Some(n)` grubun `n`. süzgeci, sondan sonrası "seçilenler".
-    filter: Option<usize>,
-    menu: Option<Menu>,
-    /// Görünen satırlar ve neye göre dizildikleri; her karede baştan dizilmez.
-    shown: Option<(Shown, Vec<usize>)>,
-    ask: Option<Ask>,
+    pub(super) manager: Manager,
+    pub(super) ask: Option<Ask>,
+    /// Temizlik sorusunun altında duran açık uygulamalar.
+    pub apps: Vec<Opener>,
     open: bool,
-    log: bool,
-    cleaned: Vec<(Icon, String, u64, usize)>,
+    pub(super) log: bool,
+    pub(super) cleaned: Vec<(Icon, String, u64, usize)>,
     map: MapView,
 }
 
-const LEFT: f32 = 284.0;
-const WIDE: f32 = 884.0;
-const GAP: f32 = 12.0;
+/// Kartların durduğu yer: menü simgelere daralınca yanında kalan alan.
+pub(super) const LEFT: f32 = 110.0;
+pub(super) const WIDE: f32 = 1060.0;
+pub(super) const GAP: f32 = 16.0;
+/// Özet kartının köşe yarıçapı.
+pub(super) const CORNER: f32 = 22.0;
 
 impl Flow {
     pub fn new(section: Section) -> Self {
@@ -98,15 +107,13 @@ impl Flow {
             section,
             stage: Stage::Intro,
             progress: 0.0,
+            turn: 0,
+            sight: String::new(),
             button: Slot::default(),
             only: None,
-            query: String::new(),
-            sort: Sort::default(),
-            turned: false,
-            filter: None,
-            menu: None,
-            shown: None,
+            manager: Manager::default(),
             ask: None,
+            apps: Vec::new(),
             open: false,
             log: false,
             cleaned: Vec::new(),
@@ -117,6 +124,8 @@ impl Flow {
     pub fn start_scan(&mut self) {
         self.stage = Stage::Scanning;
         self.progress = 0.0;
+        self.turn = 0;
+        self.sight.clear();
         if self.section.map.take().is_some() {
             self.section.groups.clear();
         }
@@ -124,6 +133,18 @@ impl Flow {
             // Kartlar adlarıyla görünür, sonuçları tarama bitince gelir.
             self.section.groups.iter_mut().for_each(|g| g.items.clear());
         }
+    }
+
+    /// Aynı sayfada kalarak satırları yeniler; sıralama ve süzgeç baştan hesaplanır.
+    pub fn change_groups(&mut self, groups: Vec<Group>) {
+        self.section.groups = groups;
+        self.manager.shown = None;
+    }
+
+    /// Özet sayfası taranırken: sıradaki kart ve bakılan şeyin adı.
+    pub fn at_card(&mut self, turn: usize, sight: String) {
+        self.turn = turn;
+        self.sight = sight;
     }
 
     /// Tarama bitti; bulunanları sayfaya verir.
@@ -152,15 +173,23 @@ impl Flow {
 
     fn show_results(&mut self) {
         self.progress = 1.0;
-        self.shown = None;
-        self.filter = None;
+        self.manager.forget();
         self.only = None;
-        self.query.clear();
         let any = match &self.section.map {
             Some(m) => !m.children.is_empty(),
             None => self.section.groups.iter().any(|g| !g.items.is_empty()),
         };
         self.stage = if any { Stage::Results } else { Stage::Empty };
+    }
+
+    /// Sol menü yalnızca simgelerden mi oluşsun? Kartlar, yönetici ve temizlik yanındaki yeri kullanır.
+    pub fn slim(&self) -> bool {
+        match self.stage {
+            Stage::Review(_) => true,
+            Stage::Intro | Stage::Empty => false,
+            Stage::Scanning => self.section.summary,
+            Stage::Results | Stage::Cleaning | Stage::Done => self.section.map.is_none(),
+        }
     }
 
     /// Şu an temizlenecek satırlar: (grup sırası, satır).
@@ -208,12 +237,12 @@ impl Flow {
         self.stage = Stage::Intro;
         self.progress = 0.0;
         self.only = None;
-        self.query.clear();
+        self.manager.forget();
         self.cleaned.clear();
         self.map = MapView::default();
     }
 
-    fn clean(&mut self, only: Option<usize>) -> Option<Event> {
+    pub(super) fn clean(&mut self, only: Option<usize>) -> Option<Event> {
         self.only = only;
         if self.targets().is_empty() {
             let any = |(i, g): (usize, &Group)| g.opens && if only == Some(i) { g.ready() } else { only.is_none() && g.picked().count() > 0 };
@@ -221,7 +250,8 @@ impl Flow {
         }
         if self.section.confirm.is_some() {
             self.ask = Some(Ask::Clean);
-            return None;
+            self.apps.clear();
+            return Some(Event::Asked);
         }
         Some(self.begin_clean())
     }
@@ -242,7 +272,16 @@ impl Flow {
             Ask::Clean => {
                 let targets = self.targets();
                 let sum = amount(targets.iter().map(|t| t.1.bytes).sum(), targets.len(), &self.section.unit);
-                let text = self.section.confirm.clone().unwrap_or_default();
+                let mut text = self.section.confirm.clone().unwrap_or_default();
+                if !self.section.warning.is_empty() && targets.iter().any(|t| t.1.warns) {
+                    text[1].clone_from(&self.section.warning);
+                }
+                let gone: Vec<u64> = targets.iter().filter(|t| t.1.forever).map(|t| t.1.bytes).collect();
+                if let Some([title, all, some]) = self.section.forever.as_ref().filter(|_| !gone.is_empty()) {
+                    let part = amount(gone.iter().sum(), gone.len(), &self.section.unit);
+                    let note = if gone.len() == targets.len() { all.clone() } else { some.replace("{}", &part) };
+                    text = [title.clone(), note];
+                }
                 (text.map(|t| t.replace("{}", &sum)), self.section.verb.clone(), w.cancel)
             }
         }
@@ -252,6 +291,7 @@ impl Flow {
     pub fn show(&mut self, ui: &mut Ui, area: Rect, st: &Style) -> Option<Event> {
         let theme = self.section.theme;
         let mut event = None;
+        self.manager.bare.clear();
         self.button.veiled = self.ask.is_some() || (self.open && matches!(self.section.control, Some(Control::Options { .. })));
         if self.button.begin(area, self.ask.is_some() || self.open) {
             // Listenin dışına basmak listeyi kapatır.
@@ -291,9 +331,13 @@ impl Flow {
         });
         if let Some(ask) = self.ask {
             let (text, yes, no) = self.question(ask, &st.words);
-            if let Some(ok) = dialog(ui, area, st, &theme, [&text[0], &text[1]], [no, &yes]) {
+            let apps: &[Opener] = if ask == Ask::Clean { &self.apps } else { &[] };
+            let answer = dialog(ui, area, st, &theme, [&text[0], &text[1]], [no, &yes], apps);
+            if let Some(Answer::Quit(nth)) = answer {
+                event = Some(Event::Quit(nth));
+            } else if let Some(answer) = answer {
                 self.ask = None;
-                if ok {
+                if answer == Answer::Yes {
                     event = Some(match ask {
                         Ask::StopScan => Event::ScanStopped,
                         Ask::StopClean => Event::CleanStopped,
@@ -324,22 +368,34 @@ impl Flow {
         event
     }
 
+    /// Temizlik sorusu açık mı?
+    pub fn asks(&self) -> bool {
+        self.ask == Some(Ask::Clean)
+    }
+
     /// Alttaki büyük yuvarlak düğme.
-    fn round(&mut self, p: &mut Pen, label: &str, progress: Option<f32>, on: bool) -> bool {
+    pub(super) fn round(&mut self, p: &mut Pen, label: &str, progress: Option<f32>, on: bool) -> bool {
         let st = p.st;
         self.button.draw(p, PAGE[0] / 2.0, label, progress, on, st)
     }
 
-    fn over_button(&mut self, p: &mut Pen, ask: bool) -> Option<Event> {
-        if p.button("bastan", 272.0, 20.0, p.st.words.start_over, Some(Icon::Back), Kind::Glass, true) {
-            if ask {
-                self.ask = Some(Ask::Reset);
-            } else {
-                self.restart();
-                return Some(Event::Restarted);
-            }
+    /// Sol üstteki "Baştan Başla".
+    pub(super) fn over_button(&mut self, p: &mut Pen, x: f32) -> Option<Event> {
+        if p.plain("bastan", x, 25.0, p.st.words.start_over, Icon::Restart) {
+            self.ask = Some(Ask::Reset);
         }
         None
+    }
+
+    /// Sonuçların neden eksik olduğu ve gideren düğme; ortası `y`dedir.
+    pub(super) fn hint(&self, p: &mut Pen, y: f32) -> Option<Event> {
+        let [text, verb] = self.section.hint.as_ref()?;
+        let (font, bw) = (p.st.r(15.0), p.button_width(verb, None));
+        let wide = p.width(text, font.clone());
+        let x = LEFT + (WIDE - 26.0 - wide - 12.0 - bw) / 2.0;
+        p.icon(x + 8.0, y, 17.0, Icon::Lock, None);
+        p.text(x + 26.0, y, Align2::LEFT_CENTER, text, font, faint(215));
+        p.button("ipucu", x + 26.0 + wide + 12.0, y - 15.0, verb, None, Kind::Glass, true).then_some(Event::Hint)
     }
 
     // ---- Giriş ----
@@ -507,152 +563,43 @@ impl Flow {
         None
     }
 
-    // ---- Özet kartları (Akıllı Bakım) ----
-
-    fn cards(&mut self, p: &mut Pen) -> Option<Event> {
-        let (stage, w) = (self.stage, p.st.words.clone());
-        let cx = (SIDEBAR + PAGE[0]) / 2.0;
-        let title = match stage {
-            Stage::Scanning => &self.section.scan_title,
-            Stage::Results => &self.section.found,
-            Stage::Cleaning => &self.section.clean_title,
-            _ => &self.section.done_title,
-        };
-        p.text(cx, 84.0, Align2::CENTER_CENTER, title, p.st.l(28.0), WHITE);
-        let n = self.section.groups.len();
-        let mut open = None;
-        let used: Vec<usize> = match stage {
-            Stage::Cleaning => (0..n).filter(|i| self.section.groups[*i].on && self.section.groups[*i].picked().count() > 0).collect(),
-            _ => (0..n).filter(|i| !self.section.groups[*i].soon).collect(),
-        };
-        for (i, r) in tiles(n, 124.0, 452.0).into_iter().enumerate() {
-            let g = &mut self.section.groups[i];
-            let theme = g.theme.unwrap_or(p.theme);
-            let (x, y) = (r.left(), r.top());
-            let at = used.iter().position(|u| *u == i);
-            let part = at.map(|k| self.progress * used.len() as f32 - k as f32);
-            let area = p.rect(x, y, r.width(), r.height());
-            let live = matches!(part, Some(v) if (0.0..1.0).contains(&v)) && matches!(stage, Stage::Scanning | Stage::Cleaning);
-            let c = |k: f32, a: f32| mixed(&theme, k, a);
-            panel(p.ui, area, 28.0, c(1.2, 0.62), c(0.6, 0.52), if live { 130 } else { 60 });
-            p.badge(x + 44.0, y + 46.0, 46.0, &theme, g.icon);
-            p.line(x + 80.0, y + 46.0, r.width() - 130.0, &g.name, p.st.b(16.0), WHITE);
-            let picked = g.picked().count();
-            let value = amount(g.picked_bytes(), picked, g.unit_or(&self.section.unit));
-            let (big, small, side) = match stage {
-                _ if g.soon => (w.soon.into(), g.note.clone(), Some(0.0)),
-                Stage::Scanning => match part.unwrap_or(0.0) {
-                    v if v >= 1.0 && g.items.is_empty() => (w.finished.into(), String::new(), Some(1.0)),
-                    v if v >= 1.0 => (value, String::new(), Some(1.0)),
-                    v if v > 0.0 => (w.scanning.into(), String::new(), None),
-                    _ => (w.waiting.into(), String::new(), Some(0.0)),
-                },
-                Stage::Cleaning => match part {
-                    None => (w.skipped.into(), String::new(), Some(0.0)),
-                    Some(v) if v >= 1.0 => (value, w.finished.into(), Some(1.0)),
-                    Some(v) if v > 0.0 => (value, w.running.into(), Some(v)),
-                    Some(_) => (value, w.waiting.into(), Some(0.0)),
-                },
-                Stage::Done => match self.cleaned.iter().find(|c| c.1 == g.name) {
-                    Some(c) => (amount(c.2, c.3, g.unit_or(&self.section.unit)), w.finished.into(), Some(1.0)),
-                    None => (w.skipped.into(), String::new(), Some(0.0)),
-                },
-                _ if g.items.is_empty() => (w.finished.into(), g.note.clone(), Some(1.0)),
-                _ => (value, g.note.clone(), Some(0.0)),
-            };
-            let word = !big.starts_with(|c: char| c.is_ascii_digit());
-            let ink = if word { faint(150) } else { WHITE };
-            p.line(x + 26.0, y + 106.0, r.width() - 50.0, &big, p.st.l(if word { 24.0 } else { 34.0 }), ink);
-            p.wrapped(x + 26.0, y + 132.0, r.width() - 52.0, 2, 20.0, &small, p.st.r(14.0), faint(170));
-            let (rx, ry) = (r.right() - 34.0, y + 46.0);
-            match (stage, side) {
-                _ if g.soon => {}
-                (Stage::Results, _) => {
-                    let any = picked > 0;
-                    if p.check(("kart", i), rx, ry, (g.on && any) as u8 as f32, &g.name, any) {
-                        g.on = !g.on;
-                    }
-                    if !g.items.is_empty() {
-                        let bw = p.button_width(w.review, None);
-                        if p.button(("incele", i), r.right() - 22.0 - bw, r.bottom() - 48.0, w.review, None, Kind::Glass, true) {
-                            open = Some(i);
-                        }
-                    }
-                }
-                (_, Some(v)) if v >= 1.0 => tick(p, rx, ry),
-                (_, v) => p.ring(rx, ry, v),
-            }
-        }
-        if let Some(i) = open {
-            self.query.clear();
-            self.stage = Stage::Review(i);
-            return None;
-        }
-        match stage {
-            Stage::Scanning => {
-                p.ui.ctx().request_repaint();
-                if self.round(p, w.stop, Some(self.progress), true) {
-                    self.ask = Some(Ask::StopScan);
-                }
-            }
-            Stage::Results => {
-                let any = !self.targets().is_empty();
-                if self.round(p, w.run, None, any) {
-                    return self.clean(None);
-                }
-                return self.over_button(p, true);
-            }
-            Stage::Cleaning => {
-                if self.round(p, w.stop, Some(self.progress), true) {
-                    self.ask = Some(Ask::StopClean);
-                }
-            }
-            _ => {
-                if self.round(p, w.done, None, true) {
-                    self.restart();
-                    return Some(Event::Restarted);
-                }
-                let bw = p.button_width(w.show_log, None);
-                if p.button("kayit", 1168.0 - bw, 84.0 - 15.0, w.show_log, None, Kind::Glass, true) {
-                    self.log = true;
-                }
-            }
-        }
-        None
-    }
-
     // ---- Sonuçlar ----
 
     fn results(&mut self, p: &mut Pen) -> Option<Event> {
-        let cx = (SIDEBAR + PAGE[0]) / 2.0;
-        let bytes: u64 = self.section.groups.iter().map(Group::bytes).sum();
-        let count: usize = self.section.groups.iter().map(|g| g.items.len()).sum();
-        let title = self.section.found.replace("{}", &amount(bytes, count, &self.section.unit));
-        p.text(cx, 106.0, Align2::CENTER_CENTER, &title, p.st.l(30.0), WHITE);
-        let bw = p.button_width(&self.section.review_all, None);
-        let mut open = p.button("hepsi", cx - bw / 2.0, 142.0, &self.section.review_all, None, Kind::Glass, true).then_some(0);
+        let cx = LEFT + WIDE / 2.0;
+        let (mut bytes, mut count, mut picked, mut picked_bytes) = (0, 0, 0, 0);
+        for g in &self.section.groups {
+            (bytes, count) = (bytes + g.bytes(), count + g.items.len());
+            (picked, picked_bytes) = (picked + g.picked().count(), picked_bytes + g.picked_bytes());
+        }
+        let unit = &self.section.unit;
+        p.text(cx, 25.0, Align2::CENTER_CENTER, &self.section.title, p.st.m(14.5), faint(170));
+        // Bulunanın hepsi büyük yazar. Seçili gelen bundan azsa altında ayrıca söylenir.
+        let part = picked > 0 && picked < count && !self.section.ready.is_empty();
+        let y = if part { 108.0 } else { 122.0 };
+        p.text(cx, y, Align2::CENTER_CENTER, &self.section.found.replace("{}", &amount(bytes, count, unit)), p.st.b(24.0), WHITE);
+        if part {
+            let text = self.section.ready.replace("{}", &amount(picked_bytes, picked, unit));
+            p.text(cx, y + 32.0, Align2::CENTER_CENTER, &text, p.st.r(16.0), faint(180));
+        }
+        let mut open = p.large("hepsi", cx, 184.0, &self.section.review_all).then_some(0);
+        if let Some(event) = self.hint(p, 236.0) {
+            return Some(event);
+        }
         let mut direct = None;
         let shown: Vec<usize> = (0..self.section.groups.len()).filter(|i| !self.section.groups[*i].items.is_empty()).collect();
-        for (r, i) in tiles(shown.len(), 200.0, 476.0).into_iter().zip(shown) {
+        for (r, i) in bento(shown.len()).into_iter().zip(shown) {
             let g = &self.section.groups[i];
-            let theme = g.theme.unwrap_or(p.theme);
-            let (x, y) = (r.left(), r.top());
-            let area = p.rect(x, y, r.width(), r.height());
-            p.panel(area, 28.0, 34, 18, 66);
-            p.badge(x + 46.0, y + 48.0, 48.0, &theme, g.icon);
-            let total = amount(g.bytes(), g.items.len(), g.unit_or(&self.section.unit));
-            p.line(x + 84.0, y + 37.0, r.width() - 106.0, &g.name, p.st.b(17.0), WHITE);
-            p.line(x + 84.0, y + 60.0, r.width() - 106.0, &total, p.st.r(15.0), faint(200));
-            p.wrapped(x + 24.0, y + 90.0, r.width() - 48.0, 3, 20.0, &g.note, p.st.r(14.0), faint(170));
-            let by = r.bottom() - 48.0;
-            let mut bx = r.right() - 22.0;
-            let ready = g.ready();
-            if !g.verb.is_empty() {
+            result_art(p, r, g, unit, &mut self.manager.bare);
+            let by = r.bottom() - 50.0;
+            let mut bx = r.right() - 20.0;
+            // Seçili bir şey yoksa önce bakılsın: yalnızca "İncele" kalır.
+            if !g.verb.is_empty() && g.ready() {
                 bx -= p.button_width(&g.verb, None);
-                if p.button(("dogrudan", i), bx, by, &g.verb, None, Kind::White, ready) {
+                if p.button(("dogrudan", i), bx, by, &g.verb, None, Kind::White, true) {
                     direct = Some(i);
                 }
-                bx -= 10.0;
+                bx -= 8.0;
             }
             bx -= p.button_width(p.st.words.review, None);
             if p.button(("ac", i), bx, by, p.st.words.review, None, Kind::Glass, true) {
@@ -663,10 +610,9 @@ impl Flow {
             return self.clean(Some(i));
         }
         if let Some(i) = open {
-            self.query.clear();
             self.stage = Stage::Review(i);
         }
-        self.over_button(p, true)
+        self.over_button(p, LEFT)
     }
 
     fn results_map(&mut self, p: &mut Pen) -> Option<Event> {
@@ -678,22 +624,22 @@ impl Flow {
                 root.marked(&mut Vec::new(), &mut |way| {
                     let [.., parent, n] = way else { return };
                     let mut item = Item::new(&*n.name, &*parent.name, n.size());
+                    item.warns = n.warns;
                     item.tag = n.tag;
                     item.tip = way.iter().map(|n| n.name.as_str()).collect::<Vec<_>>().join(" › ");
                     items.push(item);
                 });
                 items.sort_by_key(|i| std::cmp::Reverse(i.bytes));
                 self.section.groups = vec![Group::new(Icon::Folder, p.st.words.selected, "", "", items)];
-                self.query.clear();
                 self.stage = Stage::Review(0);
             }
             None => {}
         }
-        self.over_button(p, true)
+        self.over_button(p, 272.0)
     }
 
     /// İncelemede bırakılanlar haritada da bırakılır.
-    fn back_to_map(&mut self) {
+    pub(super) fn back_to_map(&mut self) {
         if let Some(root) = &mut self.section.map {
             root.unmark(&self.section.groups.iter().flat_map(|g| &g.items).filter(|i| !i.picked).map(|i| i.tag).collect());
             self.section.groups.clear();
@@ -701,267 +647,11 @@ impl Flow {
         }
     }
 
-    // ---- İnceleme ----
-
-    fn review(&mut self, p: &mut Pen, open: usize, area: Rect) -> Option<Event> {
-        let w = p.st.words.clone();
-        let open = open.min(self.section.groups.len().saturating_sub(1));
-        if self.section.groups.is_empty() {
-            self.stage = Stage::Results;
-            return None;
-        }
-        let r = p.rect(LEFT - 16.0, 64.0, WIDE + 32.0, 636.0);
-        panel(p.ui, r, 20.0, mixed(&p.theme, 0.55, 0.50), mixed(&p.theme, 0.25, 0.62), 60);
-        let back = p.button("geri", 272.0, 20.0, w.back, Some(Icon::Back), Kind::Glass, true);
-        p.text(LEFT + 6.0, 98.0, Align2::LEFT_CENTER, &self.section.title, p.st.l(26.0), WHITE);
-        p.search(938.0, 79.0, 230.0, &mut self.query);
-        let line = |p: &Pen, x: f32, y: f32, w: f32, h: f32| {
-            p.ui.painter().rect_filled(p.rect(x, y, w, h), 0.0, faint(26));
-        };
-        line(p, LEFT - 16.0, 130.0, WIDE + 32.0, 1.0);
-        line(p, 556.0, 131.0, 1.0, 505.0);
-        line(p, LEFT - 16.0, 636.0, WIDE + 32.0, 1.0);
-
-        // Sol sütun: gruplar.
-        let mut go = open;
-        let list = p.rect(LEFT - 10.0, 140.0, 276.0, 488.0);
-        let (o, st, theme) = (p.o, p.st, p.theme);
-        let section = &mut self.section;
-        p.ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("gruplar"), |ui| {
-            ScrollArea::vertical().id_salt("gruplar").auto_shrink(false).show(ui, |ui| {
-                for (i, g) in section.groups.iter_mut().enumerate() {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(262.0, 52.0), Sense::click());
-                    ui.add_space(-1.0);
-                    info(&resp, true, &g.name);
-                    let mut p = Pen::new(ui, o, st, theme);
-                    let (x, y) = (rect.left() - o.x, rect.top() - o.y);
-                    if i == open {
-                        p.panel(rect, 12.0, 44, 30, 60);
-                    } else if resp.hovered() {
-                        p.panel(rect, 12.0, 20, 14, 0);
-                    }
-                    let n = g.picked().count();
-                    let free = g.free();
-                    let state = if n == 0 {
-                        0.0
-                    } else if n == free {
-                        1.0
-                    } else {
-                        0.5
-                    };
-                    if p.check(("grup", i), x + 20.0, y + 26.0, state, &g.name, free > 0) {
-                        g.items.iter_mut().for_each(|it| it.picked = n < free && !it.locked);
-                    }
-                    p.badge(x + 52.0, y + 26.0, 28.0, &g.theme.unwrap_or(theme), g.icon);
-                    p.line(x + 76.0, y + 17.0, 178.0, &g.name, st.m(14.0), WHITE);
-                    let total = amount(g.bytes(), g.items.len(), g.unit_or(&section.unit));
-                    p.line(x + 76.0, y + 36.0, 178.0, &total, st.r(12.5), faint(160));
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        go = i;
-                    }
-                }
-            });
-        });
-
-        // Sağ sütun: satırlar.
-        let g = &mut section.groups[open];
-        p.line(576.0, 157.0, 560.0, &g.name, p.st.b(17.0), WHITE);
-        let mut y = 176.0;
-        if !g.note.is_empty() {
-            y += p.wrapped(576.0, 172.0, 580.0, 2, 19.0, &g.note, p.st.r(13.5), faint(165)) + 4.0;
-        }
-        let tools = y;
-        y += 40.0;
-        // Süzgeç, "seçilenler"den sonra bitmeyen gruba geçince düşer.
-        self.filter = self.filter.filter(|f| *f <= g.filters.len());
-        let q = self.query.trim().to_lowercase();
-        let key: Shown = (open, self.sort, self.turned, self.filter, q.clone(), g.items.len(), g.bytes());
-        if self.shown.as_ref().is_none_or(|s| s.0 != key) {
-            let filter = self.filter;
-            let last = g.filters.len();
-            let fits = |it: &Item| match filter {
-                None => true,
-                Some(f) if f == last => it.picked,
-                Some(f) => it.fits >> f & 1 == 1,
-            };
-            let found = order(&g.items, self.sort, self.turned, |it| fits(it) && (q.is_empty() || it.name.to_lowercase().contains(&q)));
-            self.shown = Some((key, found));
-        }
-        let order: &[usize] = self.shown.as_ref().map_or(&[], |s| &s.1);
-        let mut x = 576.0;
-        // Düğmeler yalnızca görünen satırlara dokunur.
-        for (i, label) in [w.smart, w.all, w.none].into_iter().enumerate() {
-            if p.button(("sec", i), x, tools, label, None, Kind::Glass, g.free() > 0) {
-                for k in order {
-                    let it = &mut g.items[*k];
-                    it.picked = !it.locked && (i == 1 || (i == 0 && it.smart));
-                }
-            }
-            x += p.button_width(label, None) + 8.0;
-        }
-        let sort = match self.sort {
-            Sort::Size => w.by_size,
-            Sort::Name => w.by_name,
-            Sort::Date => w.by_date,
-        };
-        let sort = format!("{sort} {}", if self.turned { "↑" } else { "↓" });
-        let right = 1160.0 - p.button_width(&sort, None);
-        if p.button("sirala", right, tools, &sort, None, Kind::Glass, true) {
-            self.menu = Some(Menu::Sort);
-        }
-        let picked_filter = match self.filter {
-            None => w.everything,
-            Some(f) => g.filters.get(f).map_or(w.selected, |f| f[1].as_str()),
-        };
-        let filter_x = right - 8.0 - p.button_width(picked_filter, None);
-        if g.items.len() > 1 && p.button("suz", filter_x, tools, picked_filter, None, Kind::Glass, true) {
-            self.menu = Some(Menu::Filter);
-        }
-        if order.is_empty() {
-            let text = if q.is_empty() && self.filter.is_none() { &section.empty_title } else { w.nothing };
-            p.text(866.0, 400.0, Align2::CENTER_CENTER, text, p.st.r(15.0), faint(150));
-        }
-        let list = p.rect(566.0, y, 612.0, 628.0 - y);
-        let icon = g.icon;
-        let mut asked = None;
-        // Açık listenin altındaki satırlara basılmaz.
-        let busy = self.menu.is_some() || self.ask.is_some();
-        p.ui.scope_builder(UiBuilder::new().max_rect(list).id_salt("satirlar"), |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ScrollArea::vertical().id_salt(("satirlar", open)).auto_shrink(false).show_rows(ui, 44.0, order.len(), |ui, range| {
-                for k in range {
-                    let i = order[k];
-                    let it = &mut g.items[i];
-                    let (rect, resp) = ui.allocate_exact_size(vec2(598.0, 44.0), Sense::click());
-                    let mut p = Pen::new(ui, o, st, theme);
-                    let (x, y) = (rect.left() - o.x, rect.top() - o.y);
-                    if resp.hovered() {
-                        p.panel(rect, 10.0, 22, 16, 0);
-                    }
-                    let hit = p.check(("satir", open, i), x + 20.0, y + 22.0, it.picked as u8 as f32, &it.name, !it.locked);
-                    if (hit || resp.clicked()) && !it.locked {
-                        it.picked = !it.picked;
-                    }
-                    let left = match it.picture {
-                        Some(picture) => {
-                            p.photo(x + 51.0, y + 22.0, 32.0, picture);
-                            76.0
-                        }
-                        None => {
-                            p.icon(x + 50.0, y + 22.0, 22.0, icon, None);
-                            70.0
-                        }
-                    };
-                    let side = if it.bytes > 0 { 90.0 } else { 0.0 };
-                    let dw = p.width(&it.detail, st.r(13.0)).min(210.0);
-                    p.line(x + left, y + 22.0, 598.0 - left - side - dw - 26.0, &it.name, st.r(14.5), WHITE);
-                    p.line(x + 590.0 - side - dw, y + 22.0, dw + 2.0, &it.detail, st.r(13.0), faint(150));
-                    if it.bytes > 0 {
-                        p.text(x + 590.0, y + 22.0, Align2::RIGHT_CENTER, &size_text(it.bytes), st.m(14.0), WHITE);
-                    }
-                    p.ui.painter().rect_filled(p.rect(x + 10.0, y + 43.0, 578.0, 1.0), 0.0, faint(12));
-                    // Finder'daki gibi: üstündeyken boşluk tuşu göz atar.
-                    if resp.hovered() && !it.no_file && !busy && !p.ui.ctx().wants_keyboard_input() && p.ui.input(|i| i.key_pressed(egui::Key::Space)) {
-                        asked = Some(Event::Look(it.tag));
-                    }
-                    resp.context_menu(|ui| {
-                        let mut line = |ui: &mut Ui, on: bool, text: &str, event: Option<Event>| {
-                            if on && ui.button(text).clicked() {
-                                asked = event.or(asked);
-                                ui.close();
-                                return true;
-                            }
-                            false
-                        };
-                        let file = !it.no_file && !it.tip.is_empty();
-                        line(ui, file, st.words.reveal, Some(Event::Reveal(it.tag)));
-                        line(ui, file, st.words.open, Some(Event::Launch(it.tag)));
-                        line(ui, file, st.words.look, Some(Event::Look(it.tag)));
-                        if line(ui, !it.locked, if it.picked { st.words.unpick } else { st.words.pick }, None) {
-                            it.picked = !it.picked;
-                        }
-                        line(ui, it.ignorable, st.words.ignore, Some(Event::Ignore(it.tag)));
-                    });
-                    if !it.tip.is_empty() {
-                        resp.on_hover_text(&it.tip);
-                    }
-                }
-            });
-        });
-        let closed = match self.menu {
-            None => false,
-            Some(Menu::Sort) => {
-                let kinds = [(Sort::Size, w.by_size), (Sort::Name, w.by_name), (Sort::Date, w.by_date)];
-                let dated = g.items.iter().any(|it| it.date.is_some());
-                let rows: Vec<_> = kinds.iter().take(if dated { 3 } else { 2 }).map(|(s, name)| ("", *name, *s == self.sort)).collect();
-                let hit = p.menu(area, "sira-listesi", 1160.0 - 190.0, tools + 36.0, 190.0, &rows);
-                if let Some((s, _)) = hit.flatten().and_then(|i| kinds.get(i)) {
-                    // Aynısına yeniden basmak sırayı ters çevirir.
-                    self.turned = *s == self.sort && !self.turned;
-                    self.sort = *s;
-                }
-                hit.is_some()
-            }
-            Some(Menu::Filter) => {
-                let mut rows = vec![("", w.everything, self.filter.is_none()), ("", w.selected, self.filter == Some(g.filters.len()))];
-                let mut title = "";
-                for (i, [head, name]) in g.filters.iter().enumerate() {
-                    rows.push((if head == title { "" } else { head }, name, self.filter == Some(i)));
-                    title = head;
-                }
-                let hit = p.menu(area, "suzgec-listesi", 1160.0 - 260.0, tools + 36.0, 230.0, &rows);
-                if let Some(i) = hit.flatten() {
-                    self.shown = None;
-                    self.filter = match i {
-                        0 => None,
-                        1 => Some(g.filters.len()),
-                        i => Some(i - 2),
-                    };
-                }
-                hit.is_some()
-            }
-        };
-        let menu = self.menu.is_some();
-        if closed {
-            self.menu = None;
-        }
-
-        // Alt şerit.
-        let n: usize = section.groups.iter().map(|g| g.picked().count()).sum();
-        let bytes: u64 = section.groups.iter().map(Group::picked_bytes).sum();
-        let mut text = format!("{}: ", w.selected);
-        if bytes > 0 {
-            text += &format!("{}  ·  ", size_text(bytes));
-        }
-        text += &format!("{n} {}", section.unit);
-        p.text(LEFT + 6.0, 668.0, Align2::LEFT_CENTER, &text, p.st.m(15.0), WHITE);
-        let summary = section.summary;
-        let label = if summary { w.done.to_owned() } else { section.verb.clone() };
-        let bw = p.button_width(&label, None);
-        let act = p.button("ana", 1168.0 - bw, 653.0, &label, None, Kind::Accent, summary || n > 0);
-        if go != open {
-            self.stage = Stage::Review(go);
-            self.filter = None;
-        }
-        let esc = self.ask.is_none() && !menu && p.ui.input(|i| i.key_pressed(egui::Key::Escape));
-        if asked.is_some() {
-            return asked;
-        }
-        if act && !summary {
-            return self.clean(None);
-        }
-        if back || act || esc {
-            self.query.clear();
-            (self.filter, self.menu) = (None, None);
-            self.back_to_map();
-            self.stage = Stage::Results;
-        }
-        None
-    }
-
     // ---- Temizlik ----
 
     fn cleaning(&mut self, p: &mut Pen) -> Option<Event> {
+        let shift = self.shift();
+        p.o.x -= shift;
         p.hero(490.0, 350.0, 378.0, true);
         let mut sums: Vec<(usize, u64, usize)> = Vec::new();
         for (g, it) in self.targets() {
@@ -990,16 +680,28 @@ impl Flow {
                 p.ring(1128.0, y, Some(v.max(0.0)));
             }
         }
+        p.o.x += shift;
         if self.round(p, p.st.words.stop, Some(self.progress), true) {
             self.ask = Some(Ask::StopClean);
         }
         None
     }
 
+    /// Menü daralınca açılan yerin ortası için temizlik sayfalarının sola kayması.
+    fn shift(&self) -> f32 {
+        if self.slim() {
+            60.0
+        } else {
+            0.0
+        }
+    }
+
     // ---- Bitiş ----
 
     fn done(&mut self, p: &mut Pen) -> Option<Event> {
         let w = p.st.words.clone();
+        let shift = self.shift();
+        p.o.x -= shift;
         p.hero(490.0, 350.0, 378.0, false);
         // Görselin köşesindeki onay rozeti.
         let green = Theme::GREEN;
@@ -1037,6 +739,7 @@ impl Flow {
                 tick(p, x + 374.0, y);
             }
         }
+        p.o.x += shift;
         if rest {
             self.only = None;
             // Haritada kalanlar yerlerinde durur; kaldırılamayanlar önce nedeniyle görünür.
@@ -1069,7 +772,7 @@ impl Flow {
 
 impl Group {
     /// Grubun kendi birimi yoksa bölümünki.
-    fn unit_or<'a>(&'a self, fallback: &'a str) -> &'a str {
+    pub(super) fn unit_or<'a>(&'a self, fallback: &'a str) -> &'a str {
         if self.unit.is_empty() {
             fallback
         } else {
@@ -1078,34 +781,115 @@ impl Group {
     }
 }
 
-/// `n` kartı iki satıra kadar dizer.
-fn tiles(n: usize, top: f32, height: f32) -> Vec<Rect> {
-    let rows: &[usize] = match n {
-        0 => &[],
-        1 => &[1],
-        2 => &[2],
-        3 => &[3],
-        4 => &[2, 2],
-        5 => &[3, 2],
-        _ => &[3, 3],
-    };
-    let count = rows.len().max(1) as f32;
-    // Tek satırlık sonuçta kartlar bütün yüksekliğe uzamasın.
-    let h = ((height - GAP * (count - 1.0)) / count).min(250.0);
-    let y0 = top + (height - h * count - GAP * (count - 1.0)) / if count > 1.0 { 2.0 } else { 3.0 };
-    let mut out = Vec::new();
-    for (j, cols) in rows.iter().enumerate() {
-        let w = ((WIDE - GAP * (*cols as f32 - 1.0)) / *cols as f32).min(520.0);
-        let used = w * *cols as f32 + GAP * (*cols as f32 - 1.0);
-        for i in 0..*cols {
-            let min = pos2(LEFT + (WIDE - used) / 2.0 + i as f32 * (w + GAP), y0 + j as f32 * (h + GAP));
-            out.push(Rect::from_min_size(min, vec2(w, h)));
+/// Sonuç kartlarının yerleri: ilki uzundur, dört kartta ikincisi geniştir. Altıdan sonrası küçük kartlara bölünür.
+fn bento(n: usize) -> Vec<Rect> {
+    const TOP: f32 = 281.0;
+    const TALL: f32 = 408.0;
+    let third = (WIDE - 2.0 * GAP) / 3.0;
+    let (two, half) = (third * 2.0 + GAP, (TALL - GAP) / 2.0);
+    let (x1, x2, low) = (LEFT + third + GAP, LEFT + 2.0 * (third + GAP), TOP + half + GAP);
+    let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, y), vec2(w, h));
+    let first = at(LEFT, TOP, third, TALL);
+    match n {
+        0 => vec![],
+        1 => vec![at(LEFT + (WIDE - two) / 2.0, TOP, two, TALL)],
+        2 => vec![first, at(x1, TOP, two, TALL)],
+        3 => vec![first, at(x1, TOP, two, half), at(x1, low, two, half)],
+        4 => vec![first, at(x1, TOP, two, half), at(x1, low, third, half), at(x2, low, third, half)],
+        5 => vec![first, at(x1, TOP, third, half), at(x2, TOP, third, half), at(x1, low, third, half), at(x2, low, third, half)],
+        _ => {
+            let cols = n.div_ceil(2);
+            let w = (WIDE - GAP * (cols as f32 - 1.0)) / cols as f32;
+            (0..n).map(|i| at(LEFT + (i % cols) as f32 * (w + GAP), if i < cols { TOP } else { low }, w, half)).collect()
         }
     }
-    out.truncate(n);
-    out
 }
 
+/// Karttaki tek simge.
+enum Mark {
+    Own(egui::load::SizedTexture),
+    Drawn(Icon, Option<Icon>),
+}
+
+impl Mark {
+    fn draw(&self, p: &Pen, x: f32, y: f32, size: f32, theme: &Theme) {
+        match self {
+            // macOS'un simgelerinin çevresinde boşluk vardır.
+            Self::Own(image) => p.image(x, y, size * 1.2, *image),
+            Self::Drawn(icon, emblem) => p.object(x, y, size, theme, *icon, *emblem),
+        }
+    }
+}
+
+/// Kartın en çok üç simgesi, en çok yer kaplayan önde: satırların kendi simgeleri ya da türlerininki. Simgesi daha
+/// gelmemiş satırların numaraları `bare` içine eklenir.
+fn marks(g: &Group, bare: &mut Vec<usize>) -> Vec<Mark> {
+    if g.faces {
+        let mut items: Vec<&Item> = g.items.iter().filter(|i| !i.no_file).collect();
+        items.sort_by_key(|i| std::cmp::Reverse(i.bytes));
+        items.truncate(3);
+        bare.extend(items.iter().filter(|i| i.image.is_none()).map(|i| i.tag));
+        let own: Vec<Mark> = items.iter().filter_map(|i| i.image).map(Mark::Own).collect();
+        if !own.is_empty() {
+            return own;
+        }
+    }
+    let kinds: Vec<_> = g.shelves.iter().flat_map(|s| &s.families).collect();
+    let mut sums = vec![(0u64, 0usize); kinds.len()];
+    for item in &g.items {
+        if let Some(sum) = sums.get_mut(item.family) {
+            *sum = (sum.0 + item.bytes, sum.1 + 1);
+        }
+    }
+    let mut full: Vec<usize> = (0..kinds.len()).filter(|k| sums[*k].1 > 0).collect();
+    full.sort_by_key(|k| std::cmp::Reverse(sums[*k]));
+    full.truncate(3);
+    if full.is_empty() {
+        return vec![Mark::Drawn(g.icon, None)];
+    }
+    full.into_iter().map(|k| Mark::Drawn(kinds[k].icon, kinds[k].emblem)).collect()
+}
+
+/// Sonuç kartının zemini, yazısı ve simgeleri. Uzun kartta simgeler ortada, öbürlerinde sağ üsttedir.
+fn result_art(p: &mut Pen, r: Rect, g: &Group, unit: &str, bare: &mut Vec<usize>) {
+    let theme = g.theme.unwrap_or(p.theme);
+    let (x, y, w) = (r.left(), r.top(), r.width());
+    p.panel(p.rect(x, y, w, r.height()), 17.0, 46, 38, 52);
+    let (tall, wide) = (r.height() > 300.0, w > 600.0);
+    let marks = marks(g, bare);
+    let side = match () {
+        () if tall => 0.0,
+        () if wide => 60.0 * marks.len() as f32,
+        () => 62.0,
+    };
+    let room = w - 44.0 - side;
+    let title = g.title(unit);
+    // Dar kartta yazı biraz küçülür, bir satır daha alır.
+    let (rows, pitch, font) = if w < 300.0 { (3, 27.0, 17.5) } else { (2, 32.0, 20.0) };
+    let mut ty = y + 15.0 + p.wrapped(x + 22.0, y + 15.0, room, rows, pitch, &title, p.st.b(font), WHITE);
+    if tall || wide {
+        ty += 5.0;
+        p.wrapped(x + 22.0, ty, room, if tall { 4 } else { 2 }, 20.0, &g.note, p.st.r(16.0), faint(176));
+    }
+    let full = p.ui.opacity();
+    if tall {
+        // En büyüğü ortada, öbür ikisi yanlarında.
+        let (cx, cy) = (r.center().x, y + 236.0);
+        let places = if marks.len() == 2 { [(-40.0, 88.0), (62.0, 50.0), (0.0, 0.0)] } else { [(0.0, 92.0), (-108.0, 48.0), (108.0, 48.0)] };
+        for (mark, (dx, size)) in marks.iter().zip(places) {
+            mark.draw(p, cx + dx, cy, size, &theme);
+        }
+    } else {
+        for (k, mark) in marks.iter().take(if wide { 3 } else { 1 }).enumerate() {
+            // Sola doğru solar.
+            p.ui.set_opacity(full * [1.0, 0.85, 0.4][k]);
+            mark.draw(p, r.right() - 42.0 - 60.0 * k as f32, y + 42.0, 46.0, &theme);
+        }
+        p.ui.set_opacity(full);
+    }
+}
+
+/// `n` kartı iki satıra kadar dizer.
 fn tick(p: &Pen, x: f32, y: f32) {
     let m = p.o + vec2(x, y);
     let g = p.ui.painter();
@@ -1122,6 +906,7 @@ fn chevron(p: &Pen, x: f32, y: f32) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::data::{order, Sort};
     use super::*;
 
     fn flow() -> Flow {
@@ -1162,7 +947,7 @@ mod tests {
         assert_eq!((f.take_openings(), f.take_openings()), (vec![7], vec![]));
         // İkisi birden: önce sorulur, temizliğe yalnızca silinecekler girer.
         f.section.groups[1].items[0].picked = true;
-        assert_eq!(f.clean(None), None);
+        assert_eq!(f.clean(None), Some(Event::Asked));
         assert!(f.ask.is_some());
         assert_eq!(f.targets().iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0]);
         assert_eq!(f.take_openings(), [7]);
@@ -1178,9 +963,17 @@ mod tests {
         let mut f = flow();
         f.section.confirm = Some(["{} silinsin mi?".into(), String::new()]);
         f.stage = Stage::Results;
-        assert_eq!(f.clean(None), None);
+        assert_eq!(f.clean(None), Some(Event::Asked));
         assert_eq!(f.stage, Stage::Results);
         assert_eq!(f.question(Ask::Clean, &Words::default()).0[0], "15 B silinsin mi?");
+        // Kalıcı silinecek varsa soru değişir ve ne kadarının geri gelmeyeceğini söyler.
+        f.section.forever = Some(["{} temizlensin mi?", "Hepsi kalıcı.", "{} kalıcı."].map(Into::into));
+        assert_eq!(f.question(Ask::Clean, &Words::default()).0[0], "15 B silinsin mi?");
+        f.section.groups[0].items[0].forever = true;
+        assert_eq!(f.question(Ask::Clean, &Words::default()).0, ["15 B temizlensin mi?", "10 B kalıcı."]);
+        f.section.groups[1].items[0].picked = false;
+        assert_eq!(f.question(Ask::Clean, &Words::default()).0, ["10 B temizlensin mi?", "Hepsi kalıcı."]);
+        f.section.groups[1].items[0].picked = true;
         assert_eq!(f.begin_clean(), Event::CleanStarted);
         assert_eq!(f.stage, Stage::Cleaning);
     }
@@ -1222,14 +1015,32 @@ mod tests {
     }
 
     #[test]
-    fn tiles_stay_inside_and_apart() {
-        for n in 0..=6 {
-            let t = tiles(n, 200.0, 476.0);
+    fn result_cards_stay_inside_and_apart() {
+        for n in 0..=8 {
+            let t = bento(n);
             assert_eq!(t.len(), n);
             for (i, a) in t.iter().enumerate() {
-                assert!(a.left() >= LEFT - 0.1 && a.right() <= LEFT + WIDE + 0.1 && a.bottom() <= 676.1);
+                assert!(a.left() >= LEFT - 0.1 && a.right() <= LEFT + WIDE + 0.1 && a.bottom() <= 689.1);
                 assert!(t[..i].iter().all(|b| !a.shrink(1.0).intersects(*b)));
             }
         }
+    }
+
+    #[test]
+    fn a_result_card_shows_its_largest_kinds() {
+        let family = |icon| super::super::data::Family::new(icon, "", "");
+        let mut g = Group::new(Icon::Trash, "A", "", "", vec![Item::new("a", "", 1), Item::new("b", "", 9), Item::new("c", "", 5)]);
+        let icons =
+            |g: &Group, bare: &mut Vec<usize>| marks(g, bare).iter().map(|m| if let Mark::Drawn(i, _) = m { *i } else { Icon::Info }).collect::<Vec<_>>();
+        assert_eq!(icons(&g, &mut Vec::new()), [Icon::Trash]);
+        g.shelves = vec![super::super::data::Shelf::new("", "", [Icon::Clock, Icon::Paper, Icon::Code, Icon::Phone].map(family).into())];
+        for (n, item) in g.items.iter_mut().enumerate() {
+            (item.family, item.tag) = (n, n + 1);
+        }
+        assert_eq!(icons(&g, &mut Vec::new()), [Icon::Paper, Icon::Code, Icon::Clock]);
+        // Satırların kendi simgeleri istenir; gelene kadar türlerininki durur.
+        let mut bare = Vec::new();
+        g.faces = true;
+        assert_eq!((icons(&g, &mut bare).len(), bare), (3, vec![2, 3, 1]));
     }
 }

@@ -48,10 +48,18 @@ pub enum Icon {
     Back,
     More,
     Info,
+    Paper,
+    Globe,
+    Gear,
+    Person,
+    Phone,
+    /// Bir kıvrımla ikiye ayrılmış daire.
+    Halves,
+    Restart,
 }
 
 /// Simge 24 birimlik bir karede çizilir; gövde yukarıda, alt kenarda kalınlık payı var.
-fn body(icon: Icon, x: f32, y: f32) -> f32 {
+pub(crate) fn body(icon: Icon, x: f32, y: f32) -> f32 {
     match icon {
         Icon::Star => {
             let mut v = [[0.0f32; 2]; 10];
@@ -159,7 +167,7 @@ fn body(icon: Icon, x: f32, y: f32) -> f32 {
             grip.min(rounded_box(x, y + 1.6, 7.0, 1.8, 1.0)).min(rounded_box(x, y + 6.8, 6.2, 3.0, 0.6))
         }
         Icon::Browser => rounded_box(x, y + 1.6, 9.0, 7.4, 2.2),
-        Icon::Clock => x.hypot(y + 1.6) - 8.4,
+        Icon::Clock | Icon::Halves => x.hypot(y + 1.6) - 8.4,
         Icon::Chart => rounded_box(x, y + 1.6, 8.4, 8.2, 3.2),
         Icon::Layers => {
             let sheet = |dy: f32| polygon(x, y - dy, &[[0.0, -3.6], [7.6, 0.0], [0.0, 3.6], [-7.6, 0.0]]) - 0.7;
@@ -186,7 +194,24 @@ fn body(icon: Icon, x: f32, y: f32) -> f32 {
         Icon::Close => segment(x, y, [-5.0, -6.6], [5.0, 3.4]).min(segment(x, y, [5.0, -6.6], [-5.0, 3.4])) - 1.4,
         Icon::Back => segment(x, y, [2.8, -8.0], [-3.6, -1.6]).min(segment(x, y, [-3.6, -1.6], [2.8, 4.8])) - 1.4,
         Icon::More => (x.hypot(y + 1.6) - 1.6).min((x.abs() - 6.0).hypot(y + 1.6) - 1.6),
-        Icon::Info => x.hypot(y + 1.6) - 8.4,
+        Icon::Info | Icon::Globe => x.hypot(y + 1.6) - 8.4,
+        // Sağ üst köşesi kıvrık kâğıt.
+        Icon::Paper => polygon(x, y, &[[-5.6, -9.2], [2.0, -9.2], [5.6, -5.6], [5.6, 6.0], [-5.6, 6.0]]) - 1.2,
+        Icon::Gear => {
+            let mut d = x.hypot(y + 1.6) - 6.0;
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_4;
+                d = d.min(segment(x, y, [0.0, -1.6], [7.8 * a.cos(), 7.8 * a.sin() - 1.6]) - 1.5);
+            }
+            d
+        }
+        Icon::Person => (x.hypot(y + 5.6) - 3.7).min(rounded_box(x, y - 5.0, 6.8, 5.4, 5.2).max(y - 5.6)),
+        Icon::Phone => rounded_box(x, y + 1.6, 5.2, 9.0, 1.8),
+        Icon::Restart => {
+            let ring = (x.hypot(y + 1.6) - 6.6).abs() - 0.95;
+            let head = segment(x, y, [-8.6, -7.6], [-7.0, -3.2]).min(segment(x, y, [-7.0, -3.2], [-2.6, -4.6])) - 0.95;
+            ring.max(2.2 - segment(x, y, [-6.8, 0.4], [-13.0, 0.8])).min(head)
+        }
     }
 }
 
@@ -202,7 +227,7 @@ fn hexagon(x: f32, y: f32) -> f32 {
 }
 
 /// Gövdeye oyulan ayrıntı.
-fn cut(icon: Icon, x: f32, y: f32) -> f32 {
+pub(crate) fn cut(icon: Icon, x: f32, y: f32) -> f32 {
     match icon {
         Icon::Drop => (x - 2.4).hypot(y - 2.0) - 1.5,
         Icon::Shield => segment(x, y, [-3.2, -1.8], [-0.8, 0.8]).min(segment(x, y, [-0.8, 0.8], [3.6, -4.0])) - 0.9,
@@ -233,7 +258,40 @@ fn cut(icon: Icon, x: f32, y: f32) -> f32 {
             (0..3).fold(f32::MAX, |d, i| d.min(segment(x, y, v[i], v[i + 1]))) - 0.95
         }
         Icon::Chip => rounded_box(x, y + 1.6, 2.6, 2.6, 0.6),
+        Icon::Paper => (0..3).fold(f32::MAX, |d, i| {
+            let (end, y0) = ([1.0, 3.4, 3.4][i], [-5.0, -1.4, 2.2][i]);
+            d.min(segment(x, y, [-3.4, y0], [end, y0]) - 0.7)
+        }),
+        Icon::Globe => {
+            let y = y + 1.6;
+            let belt = y.abs().min(((x * 2.1).hypot(y) - 8.4).abs() * 0.5);
+            belt.min(x.abs()) - 0.6
+        }
+        Icon::Gear => x.hypot(y + 1.6) - 2.8,
+        Icon::Halves => half(x, y),
+        Icon::Phone => rounded_box(x, y + 2.0, 3.6, 6.2, 0.4).min(x.hypot(y - 5.6) - 0.8),
         Icon::Info => (x.hypot(y + 5.8) - 1.2).min(segment(x, y, [0.0, -2.4], [0.0, 2.4]) - 1.0),
+        _ => f32::MAX,
+    }
+}
+
+/// Dairenin sağ üstteki yarısı; sınırı bir kıvrımdır.
+fn half(x: f32, y: f32) -> f32 {
+    let (s, c) = (0.42f32, 0.908f32);
+    let y = y + 1.6;
+    let (u, v) = (x * c + y * s, y * c - x * s);
+    let ball = |at: f32| u.hypot(v - at) - 4.2;
+    (-u).min(ball(-4.2)).max(-ball(4.2)).max(x.hypot(y) - 8.4)
+}
+
+/// Büyük çizilirken eklenen açık ayrıntı: saatin çizgileri, kâğıdın kıvrık köşesi.
+pub(crate) fn extra(icon: Icon, x: f32, y: f32) -> f32 {
+    match icon {
+        Icon::Clock => (0..12).fold(f32::MAX, |d, i| {
+            let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_6).sin_cos();
+            d.min(segment(x, y, [6.2 * s, -1.6 - 6.2 * c], [6.7 * s, -1.6 - 6.7 * c]) - 0.32)
+        }),
+        Icon::Paper => polygon(x, y, &[[1.8, -10.2], [6.6, -5.4], [1.8, -5.4]]) - 0.2,
         _ => f32::MAX,
     }
 }
