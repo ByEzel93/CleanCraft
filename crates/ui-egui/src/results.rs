@@ -246,6 +246,7 @@ pub(crate) fn row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> It
         _ if item.is_simulator_system() => tr("Deleted for good; Xcode can load it again"),
         _ if !item.removable() && parts.is_some_and(|p| p.guarded) => tr("Remove in Finder"),
         _ if item.category.is_app() => "",
+        _ if item.is_cask() => tr("Homebrew still counts it as installed"),
         _ if item.category == Category::AppLeftovers => match parts.map(|p| p.holds) {
             Some(Holds::Cache) => tr("Caches"),
             Some(Holds::Settings) => tr("Settings"),

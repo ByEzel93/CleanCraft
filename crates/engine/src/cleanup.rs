@@ -104,6 +104,10 @@ impl Item {
         let own = if parts.take == Take::OnlyFiles { 0 } else { self.usage.bytes.saturating_sub(all) };
         own + parts.with.iter().filter(|p| parts.takes(p)).map(|p| p.bytes).sum::<u64>()
     }
+    /// The note of Homebrew about an app that is gone.
+    pub fn is_cask(&self) -> bool {
+        self.category == Category::AppLeftovers && crate::casks::is_room(&self.root)
+    }
     /// What goes with it when somebody gives the password.
     pub fn shared(&self) -> &[Piece] {
         self.parts.as_ref().map_or(&[], |p| &p.shared)
