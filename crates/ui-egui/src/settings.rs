@@ -8,7 +8,7 @@ use buton3d::{Icon, Outline, Theme};
 use cleancraft_core::Category;
 use cleancraft_core::alerts::{FULL_TRASH_CHOICES, LOW_DISK_CHOICES, Topic};
 use cleancraft_core::protection::Depth;
-use cleancraft_engine::{Care, Command, Language, Motion, Prefs, Remind, Session, Shelf};
+use cleancraft_engine::{Care, Command, Language, Motion, Prefs, Remind, Session, Shelf, Tweak, Tweaks};
 use std::path::PathBuf;
 
 /// What a control does. A page knows its controls by their place among these.
@@ -22,6 +22,8 @@ pub enum Deed {
     Skip(Vec<Category>),
     Leave(Care),
     AtLogin,
+    /// Changes a setting of macOS itself.
+    Tweak(fn(bool) -> Tweak),
     Do(Vec<Command>),
     /// Asks for a file that this list never shows.
     Add(Shelf),
@@ -53,6 +55,10 @@ impl Deed {
             (Self::Skip(all), Change::On(_, on)) => all.iter().for_each(|c| put(&mut new.skip, *c, !on)),
             (Self::Leave(care), Change::On(_, on)) => put(&mut new.leave, *care, !on),
             (Self::AtLogin, Change::On(_, on)) => return Outcome { commands: vec![Command::StartAtLogin(on)], ask_for: None },
+            (Self::Tweak(tweak), Change::On(_, on)) => {
+                let question = tr("CleanCraft wants to change how sudo asks for your password.").to_owned();
+                return Outcome { commands: vec![Command::Tweak(tweak(on), question)], ask_for: None };
+            }
             (Self::Do(commands), Change::Pressed(_)) => return Outcome { commands: commands.clone(), ask_for: None },
             (Self::Add(shelf), Change::Pressed(_)) => return Outcome { commands: Vec::new(), ask_for: Some(*shelf) },
             _ => return Outcome::default(),
@@ -104,7 +110,7 @@ fn choose<T: Copy>(value: &mut T, all: &[T], nth: usize) {
     }
 }
 
-fn general(book: &mut Book, prefs: &Prefs, access: bool) -> Body {
+fn general(book: &mut Book, prefs: &Prefs, access: bool, tweaks: Tweaks) -> Body {
     let open = book.note(Deed::Do(vec![Command::OpenDiskAccess]));
     let state = |good, text: &str, button: &str| Line::State { key: open, good, text: text.to_owned(), button: button.to_owned() };
     let access = if access {
@@ -122,16 +128,42 @@ fn general(book: &mut Book, prefs: &Prefs, access: bool) -> Body {
         book.pick(tr("Reduce motion:"), &[tr("System"), tr("On"), tr("Off")], place(&MOTION, &prefs.motion), |p, n| choose(&mut p.motion, &MOTION, n)),
         book.pick(tr("Language:"), &[tr("System"), "English", "Türkçe"], place(&LANGUAGE, &prefs.language), |p, n| choose(&mut p.language, &LANGUAGE, n)),
     ];
-    Body::Plain(vec![part(tr("General"), "", all), part(tr("Full Disk Access"), "", access)])
+    let touch = tweaks.touch.map(|on| {
+        Line::check(book.note(Deed::Tweak(Tweak::Touch)), tr("Use Touch ID for sudo in the terminal"), on)
+            .tip(tr("The password still works. macOS asks for it once to change this."))
+    });
+    let tidy = tweaks.tidy.map(|on| {
+        Line::check(book.note(Deed::Tweak(Tweak::Tidy)), tr("Leave no .DS_Store files on network and USB disks"), on)
+            .tip(tr("Finder keeps the look of a folder in them. It counts after you log in again."))
+    });
+    let mut parts = vec![part(tr("General"), "", all), part(tr("Full Disk Access"), "", access)];
+    let own: Vec<Line> = touch.into_iter().chain(tidy).collect();
+    if !own.is_empty() {
+        parts.push(part("macOS", "", own));
+    }
+    Body::Plain(parts)
 }
 
 /// The kinds of files Cleanup looks for. Those that belong together share a branch.
 fn branches() -> [(Theme, Icon, &'static str, &'static [Category]); 5] {
     use Category::{
-        AiModels, AiTools, AppCaches, AppExtras, BrokenAgents, BrokenPreferences, DeletedUsers, DevTools, DiskImages, Logs, MailDownloads, OldBackups,
-        SystemCaches, SystemLogs, Trash, Xcode,
+        AiModels, AiTools, AppCaches, AppExtras, BrokenAgents, BrokenPreferences, DeletedUsers, DevTools, DiskImages, HalfDownloads, Logs, MailDownloads,
+        OldBackups, OldVersions, SystemCaches, SystemLogs, Trash, Xcode,
     };
-    const JUNK: &[Category] = &[AppCaches, SystemCaches, Logs, SystemLogs, BrokenPreferences, BrokenAgents, OldBackups, DeletedUsers, AppExtras, DiskImages];
+    const JUNK: &[Category] = &[
+        AppCaches,
+        SystemCaches,
+        Logs,
+        SystemLogs,
+        BrokenPreferences,
+        BrokenAgents,
+        OldBackups,
+        DeletedUsers,
+        AppExtras,
+        OldVersions,
+        HalfDownloads,
+        DiskImages,
+    ];
     [
         (Theme::GREEN, Icon::Drop, tr("System Junk"), JUNK),
         (Theme::INDIGO, Icon::Code, tr("Developer Junk"), &[Xcode, DevTools]),
@@ -221,6 +253,8 @@ fn notifications(book: &mut Book, prefs: &Prefs) -> Body {
             .tip(tr("When you put an app into the Trash yourself, its files stay behind.")),
         book.tell(tr("Warn me when memory runs short"), prefs, Topic::ShortMemory),
         book.tell(tr("Tell me when one app takes too much memory"), prefs, Topic::GreedyApp).tip(tr("That is more than a third of all memory.")),
+        book.tell(tr("Tell me when an app keeps the processor busy in the background"), prefs, Topic::BusyApp)
+            .tip(tr("That is a whole processor core or more, for ten minutes.")),
     ];
     Body::Plain(vec![part(tr("General"), "", general), part(tr("Disk Space"), "", disk), part(tr("Applications"), "", apps)])
 }
@@ -364,7 +398,7 @@ pub fn tabs(session: &Session, access: bool) -> (Vec<Tab>, Vec<Deed>) {
     let (prefs, mut book) = (session.prefs(), Book::default());
     let tab = |icon, name: &str, body| Tab { icon, name: name.to_owned(), body };
     let tabs = vec![
-        tab(Outline::Gear, tr("General"), general(&mut book, prefs, access)),
+        tab(Outline::Gear, tr("General"), general(&mut book, prefs, access, session.tweaks())),
         tab(Outline::Screen, tr("Scanning"), scanning(&mut book, prefs)),
         tab(Outline::Bell, tr("Notifications"), notifications(&mut book, prefs)),
         tab(Outline::Window, tr("Menu"), menu(&mut book, prefs, session.starts_at_login())),

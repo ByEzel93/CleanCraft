@@ -135,9 +135,18 @@ pub(crate) fn is_plugged() -> bool {
 }
 
 /// The app that takes the most memory, and all memory there is.
-pub(crate) fn largest() -> Option<(Eater, u64)> {
-    let all = eaters(&ask("/bin/ps", &["-Axo", "pcpu=,rss=,comm="])?.1);
-    all.into_iter().max_by_key(|e| e.memory).zip(number("hw.memsize"))
+pub(crate) fn largest(all: &[Eater]) -> Option<(&Eater, u64)> {
+    all.iter().max_by_key(|e| e.memory).zip(number("hw.memsize"))
+}
+
+/// Everything that runs, by app.
+pub(crate) fn eaters_now() -> Vec<Eater> {
+    eaters(&ask("/bin/ps", &["-Axo", "pcpu=,rss=,comm="]).unwrap_or_default().1)
+}
+
+/// 0 when macOS doesn't say.
+pub(crate) fn whole_memory() -> u64 {
+    number("hw.memsize").unwrap_or_default()
 }
 
 /// Reads everything at once. That takes a tenth of a second, or longer on a busy Mac: not for the thread that draws.

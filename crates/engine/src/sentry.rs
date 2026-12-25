@@ -1,6 +1,7 @@
 //! Looks after the Mac while CleanCraft waits in the menu bar: once a minute, and only at what changed. New files in
 //! the places where malware arrives are compared with the rules of macOS, and nothing else is opened.
 use crate::apps::has_app;
+use crate::busy::restless;
 use crate::history;
 use crate::machine::{Places, opened};
 use crate::net::{self, Drive};
@@ -8,7 +9,7 @@ use crate::prefs::Prefs;
 use crate::progress::Progress;
 use crate::startup::memory_is_short;
 use crate::threats::{self, Rules};
-use crate::vitals::{disk, disk_is_well, is_plugged, largest};
+use crate::vitals::{disk, disk_is_well, eaters_now, is_plugged, largest};
 use crate::walk::Walker;
 use cleancraft_core::Category;
 use cleancraft_core::alerts::{LOW_BATTERY, Topic, is_due, is_greedy, is_nearly_full};
@@ -47,6 +48,8 @@ pub enum Alert {
     FullDrive(String, u64),
     /// An app and the bytes of memory it takes.
     GreedyApp(String, u64),
+    /// An app that isn't in front, and its percent of one core.
+    BusyApp(String, u32),
     /// The name of a threat and the new file it was found in.
     Threat(String, PathBuf),
 }
@@ -66,6 +69,7 @@ impl Alert {
             Self::NewDrive(_) => Some(Topic::NewDrive),
             Self::FullDrive(..) => Some(Topic::FullDrive),
             Self::GreedyApp(..) => Some(Topic::GreedyApp),
+            Self::BusyApp(..) => Some(Topic::BusyApp),
             Self::Threat(..) => None,
         }
     }
@@ -74,7 +78,9 @@ impl Alert {
     fn key(&self) -> Option<String> {
         let topic = self.topic()?.key();
         Some(match self {
-            Self::DeviceBattery(name, _) | Self::FullDrive(name, _) | Self::GreedyApp(name, _) => format!("{topic} {}", name.replace(['\t', '\n', '\r'], " ")),
+            Self::DeviceBattery(name, _) | Self::FullDrive(name, _) | Self::GreedyApp(name, _) | Self::BusyApp(name, _) => {
+                format!("{topic} {}", name.replace(['\t', '\n', '\r'], " "))
+            }
             _ => topic.to_owned(),
         })
     }
@@ -86,6 +92,8 @@ struct Sentry {
     said: HashMap<String, u64>,
     /// Files that were compared and found harmless, or already reported.
     checked: HashSet<(PathBuf, i64, i64)>,
+    /// The app that worked too hard at the last look.
+    restless: Option<String>,
     /// What was in the Trash at the last look, and which disks were connected.
     trash: Option<HashSet<PathBuf>>,
     drives: Option<Vec<String>>,
@@ -103,7 +111,7 @@ impl Sentry {
         let mut said: HashMap<String, u64> =
             text.lines().filter_map(|l| l.split_once('\t')).filter_map(|(k, t)| Some((k.to_owned(), t.parse().ok()?))).collect();
         said.entry("start".to_owned()).or_insert(now);
-        let sentry = Self { places, said, checked: HashSet::new(), trash: None, drives: None, short: false, beat: 0 };
+        let sentry = Self { places, said, checked: HashSet::new(), trash: None, drives: None, restless: None, short: false, beat: 0 };
         sentry.keep();
         sentry
     }
@@ -122,11 +130,12 @@ impl Sentry {
             self.measure(prefs, now, &mut alerts);
         }
         if self.places.is_real() {
-            if self.beat % TEN == 1
-                && wanted(Topic::GreedyApp)
-                && let Some((app, _)) = largest().filter(|(app, all)| is_greedy(app.memory, *all))
-            {
-                alerts.push(Alert::GreedyApp(app.name, app.memory));
+            if self.beat % TEN == 1 && (wanted(Topic::GreedyApp) || wanted(Topic::BusyApp)) {
+                let all = eaters_now();
+                if let Some((app, _)) = largest(&all).filter(|(app, all)| is_greedy(app.memory, *all)) {
+                    alerts.push(Alert::GreedyApp(app.name.clone(), app.memory));
+                }
+                self.watch_the_restless(restless(&all), &mut alerts);
             }
             self.watch_the_drives(net::drives(), &mut alerts);
         }
@@ -179,6 +188,12 @@ impl Sentry {
             let low = net::devices().into_iter().filter_map(|d| Some((d.name, d.battery.filter(|b| *b <= LOW_BATTERY)?)));
             alerts.extend(low.map(|(name, charge)| Alert::DeviceBattery(name, charge)));
         }
+    }
+
+    /// Hard work for a while is what a computer is for. An app that still does it ten minutes later is another matter.
+    fn watch_the_restless(&mut self, now: Option<(String, u32)>, alerts: &mut Vec<Alert>) {
+        let before = std::mem::replace(&mut self.restless, now.as_ref().map(|n| n.0.clone()));
+        alerts.extend(now.filter(|(name, _)| before.as_ref() == Some(name)).map(|(name, load)| Alert::BusyApp(name, load)));
     }
 
     fn watch_the_drives(&mut self, now: Vec<Drive>, alerts: &mut Vec<Alert>) {
@@ -345,6 +360,21 @@ mod tests {
         app("Applications", "updated");
         assert_eq!(calm(sentry.look(&prefs, || None, now)), [Alert::AppInTrash("sketch".into())]);
         assert_eq!(calm(sentry.look(&prefs, || None, now)), []);
+    }
+
+    #[test]
+    fn an_app_is_restless_when_it_doesnt_stop() {
+        let home = tempfile::tempdir().unwrap();
+        let mut sentry = sentry(&home, 1000);
+        let mut look = |app: Option<&str>| {
+            let mut alerts = Vec::new();
+            sentry.watch_the_restless(app.map(|a| (a.to_owned(), 180)), &mut alerts);
+            alerts
+        };
+        assert_eq!(look(Some("Editor")), []);
+        assert_eq!(look(Some("Player")), [], "another one");
+        assert_eq!(look(Some("Player")), [Alert::BusyApp("Player".into(), 180)]);
+        assert_eq!((look(None), look(Some("Player"))), (vec![], vec![]), "it rested");
     }
 
     #[test]

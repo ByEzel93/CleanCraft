@@ -1,6 +1,7 @@
 //! The Performance page: maintenance tasks, and what starts by itself.
 use crate::apps::{self, Brief, Piece};
 use crate::browsers;
+use crate::busy::{self, Busy};
 use crate::images::{self, Image};
 use crate::lists;
 use crate::machine::{Machine, Places, ask, ask_as_administrator, ask_long, opened};
@@ -72,13 +73,14 @@ pub struct Service {
     pub running: Option<u64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Startup {
     pub chores: Vec<Chore>,
     pub logins: Vec<Login>,
     pub agents: Vec<Agent>,
     pub services: Vec<Service>,
     pub images: Vec<Image>,
+    pub busy: Vec<Busy>,
 }
 
 /// One thing to do that isn't moving a file to the Trash, on the Performance and Protection pages.
@@ -104,6 +106,8 @@ pub enum Work {
     CloseTab(TabKey),
     /// Closes the disk image that is open at this place. Its file stays.
     Eject(PathBuf),
+    /// Asks the app with this process to quit.
+    Quit(i32),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -126,6 +130,8 @@ pub enum WorkError {
     TabChanged,
     /// macOS didn't take the rights back.
     StillAllowed,
+    /// An app didn't quit. It may be asking about something that isn't saved.
+    StaysOpen,
     File(RemoveError),
 }
 
@@ -143,6 +149,7 @@ impl fmt::Display for WorkError {
             Self::NotTrusted => f.write_str("the new version couldn't be verified"),
             Self::TabChanged => f.write_str("changed or closed by now"),
             Self::StillAllowed => f.write_str("only in System Settings"),
+            Self::StaysOpen => f.write_str("it is still open, maybe with a question for you"),
             Self::File(e) => e.fmt(f),
         }
     }
@@ -358,7 +365,14 @@ pub fn scan(places: &Places, machine: &Machine, progress: &Progress, now: i64) -
     let mut logins: Vec<Login> = paths.into_iter().filter_map(|path| Some(Login { name: path.file_stem()?.to_string_lossy().into_owned(), path })).collect();
     logins.sort_by_key(|l| l.name.to_lowercase());
     let images = images::scan(places, machine);
-    let found = Startup { chores: chores(places, machine, now), logins, agents: agents(&places.home, &apps, &loaded, &memory), services, images };
+    let found = Startup {
+        chores: chores(places, machine, now),
+        logins,
+        agents: agents(&places.home, &apps, &loaded, &memory),
+        services,
+        images,
+        busy: busy::scan(places),
+    };
     progress.step();
     found
 }
@@ -372,7 +386,7 @@ fn command(task: Task, user: u32) -> Option<String> {
         Task::ReindexSpotlight => Some("/usr/bin/mdutil -E /".into()),
         Task::RepairHome => Some(format!("/usr/sbin/diskutil resetUserPermissions / {user}")),
         Task::FreeMemory => Some("/usr/sbin/purge".into()),
-        Task::SpeedUpMail | Task::FreePurgeable => None,
+        Task::SpeedUpMail | Task::FreePurgeable | Task::RefreshPreviews | Task::TidyOpenWith => None,
     }
 }
 
@@ -412,6 +426,19 @@ fn pack_index(home: &Path, machine: &Machine, progress: &Progress) -> Result<(),
     }
     let path = index.to_str().ok_or(WorkError::Unfinished)?;
     let answer = ask_long("/usr/bin/sqlite3", &["-bail", path, "PRAGMA busy_timeout=2000; VACUUM;"], Duration::from_secs(10 * 60), progress);
+    if answer.is_some_and(|a| a.0) { Ok(()) } else { Err(WorkError::Unfinished) }
+}
+
+/// The pictures come back one by one as Finder needs them.
+fn refresh_previews(progress: &Progress) -> Result<(), WorkError> {
+    let run = |args: &[&str]| ask_long("/usr/bin/qlmanage", args, Duration::from_secs(60), progress).is_some_and(|a| a.0);
+    if run(&["-r", "cache"]) && run(&["-r"]) { Ok(()) } else { Err(WorkError::Unfinished) }
+}
+
+/// Apps that are gone leave the list, and what is installed is read in again.
+fn tidy_open_with(progress: &Progress) -> Result<(), WorkError> {
+    const TOOL: &str = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+    let answer = ask_long(TOOL, &["-gc", "-r", "-f", "-apps", "user,local,system"], Duration::from_secs(5 * 60), progress);
     if answer.is_some_and(|a| a.0) { Ok(()) } else { Err(WorkError::Unfinished) }
 }
 
@@ -517,7 +544,9 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
                 0 => Err(WorkError::NothingFreed),
                 _ => Ok(()),
             },
-            Work::Run(Task::FreePurgeable) => Err(WorkError::OtherHome),
+            Work::Run(Task::FreePurgeable | Task::RefreshPreviews | Task::TidyOpenWith) if !places.is_real() => Err(WorkError::OtherHome),
+            Work::Run(Task::RefreshPreviews) => refresh_previews(progress),
+            Work::Run(Task::TidyOpenWith) => tidy_open_with(progress),
             Work::Run(_) => pack_index(&places.home, machine, progress),
             Work::StopLogin(_) | Work::Revoke(..) if !places.is_real() => Err(WorkError::OtherHome),
             Work::StopService(_) | Work::Update(_) | Work::CloseTab(_) | Work::ForgetNetwork(_) | Work::Forget(..) => Err(WorkError::Unfinished),
@@ -528,6 +557,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
             Work::StopLogin(path) if lists::remove_login(path) => Ok(()),
             Work::StopLogin(_) => Err(WorkError::File(RemoveError::NotAllowed)),
             Work::Revoke(client, rights) => rights::revoke(client, rights, places).then_some(()).ok_or(WorkError::StillAllowed),
+            Work::Quit(process) => busy::quit(*process, &found.busy, progress).then_some(()).ok_or(WorkError::StaysOpen),
             Work::Eject(volume) => images::eject(volume, &found.images, progress).then_some(()).ok_or(WorkError::ImageInUse),
             Work::StopAgent(path) => match found.agents.iter().find(|a| a.path == *path) {
                 Some(agent) => stop_agent(agent, &places.home, places.is_real()),
