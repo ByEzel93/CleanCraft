@@ -1,0 +1,319 @@
+//! What the Cleanup module looks for. Written for CleanCraft from the documented or
+//! default cache locations of macOS and common developer tools. Which kinds of junk there
+//! are, and what may be selected without asking, was compared with CleanMyMac (MECHANICS.md).
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Category {
+    /// Known malware. It goes first.
+    Threats,
+    /// What browsers remember about their person.
+    BrowserData,
+    /// Large files that are only in a cloud drive.
+    CloudFiles,
+    /// Files that a cloud drive has and that take room on this Mac too. Only this copy goes.
+    LocalCopies,
+    AppCaches,
+    Logs,
+    BrokenAgents,
+    BrokenPreferences,
+    OldBackups,
+    Xcode,
+    DevTools,
+    AiTools,
+    AiModels,
+    MailDownloads,
+    /// Apps nobody opened for half a year.
+    UnusedApps,
+    /// All other apps.
+    Apps,
+    /// What apps that are gone left in the home folder.
+    AppLeftovers,
+    DiskImages,
+    Trash,
+    // The rest are a person's own files. They are found by looking and comparing, not by a rule.
+    /// Picked by hand on the Disk Map.
+    DiskMap,
+    LargeFiles,
+    OldDownloads,
+    /// After the ones above: by then it is settled whether the picture that stays did stay.
+    SimilarPhotos,
+    /// Cleaned last, so that one of each is sure to stay.
+    Duplicates,
+}
+
+impl Category {
+    pub const ALL: [Self; 24] = [
+        Self::Threats,
+        Self::BrowserData,
+        Self::CloudFiles,
+        Self::LocalCopies,
+        Self::AppCaches,
+        Self::Logs,
+        Self::BrokenAgents,
+        Self::BrokenPreferences,
+        Self::OldBackups,
+        Self::Xcode,
+        Self::DevTools,
+        Self::AiTools,
+        Self::AiModels,
+        Self::MailDownloads,
+        Self::UnusedApps,
+        Self::Apps,
+        Self::AppLeftovers,
+        Self::DiskImages,
+        Self::Trash,
+        Self::DiskMap,
+        Self::LargeFiles,
+        Self::OldDownloads,
+        Self::SimilarPhotos,
+        Self::Duplicates,
+    ];
+
+    /// An installed app, which goes together with its files.
+    pub fn is_app(self) -> bool {
+        matches!(self, Self::UnusedApps | Self::Apps)
+    }
+
+    /// English, which is also the translation key.
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Threats => "Malware",
+            Self::BrowserData => "Browser data",
+            Self::CloudFiles => "Large files in the cloud",
+            Self::LocalCopies => "Local copies of cloud files",
+            Self::AppCaches => "App caches",
+            Self::Logs => "Logs",
+            Self::Xcode => "Xcode leftovers",
+            Self::DevTools => "Developer tools",
+            Self::AiTools => "AI tool leftovers",
+            Self::AiModels => "Local AI models",
+            Self::MailDownloads => "Attachments opened in Mail",
+            Self::DiskImages => "Installer images",
+            Self::BrokenAgents => "Orphaned launch agents",
+            Self::BrokenPreferences => "Damaged settings files",
+            Self::OldBackups => "Old iPhone and iPad backups",
+            Self::Trash => "Trash",
+            Self::UnusedApps => "Unused apps",
+            Self::Apps => "Apps",
+            Self::AppLeftovers => "Left by removed apps",
+            Self::LargeFiles => "Large files",
+            Self::OldDownloads => "Old downloads",
+            Self::DiskMap => "Picked on the Disk Map",
+            Self::SimilarPhotos => "Similar pictures",
+            Self::Duplicates => "Extra copies",
+        }
+    }
+
+    /// The name written to the history file. Never change one: old files would lose their entries.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Threats => "threats",
+            Self::BrowserData => "browser-data",
+            Self::CloudFiles => "cloud-files",
+            Self::LocalCopies => "local-copies",
+            Self::AppCaches => "app-caches",
+            Self::Logs => "logs",
+            Self::Xcode => "xcode",
+            Self::DevTools => "dev-tools",
+            Self::AiTools => "ai-tools",
+            Self::AiModels => "ai-models",
+            Self::MailDownloads => "mail-downloads",
+            Self::DiskImages => "disk-images",
+            Self::BrokenAgents => "broken-agents",
+            Self::BrokenPreferences => "broken-preferences",
+            Self::OldBackups => "old-backups",
+            Self::Trash => "trash",
+            Self::UnusedApps => "unused-apps",
+            Self::Apps => "apps",
+            Self::AppLeftovers => "app-leftovers",
+            Self::LargeFiles => "large-files",
+            Self::OldDownloads => "old-downloads",
+            Self::DiskMap => "disk-map",
+            Self::SimilarPhotos => "similar-photos",
+            Self::Duplicates => "duplicates",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Safety {
+    /// Rebuilt automatically by its owner; selected by default.
+    Safe,
+    /// May hold something the person wants; never selected by default.
+    Review,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Pick {
+    /// Every direct child of the folder is one item.
+    Children,
+    /// Direct child files with one of these extensions.
+    Files(&'static [&'static str]),
+    /// Direct children with exactly these names.
+    Named(&'static [&'static str]),
+    /// The caches of an app built on Chromium. Nothing when the folder isn't one's data folder.
+    Chromium,
+    /// Copies Mail made of attachments. One that was never changed is `Safe`: the mail has the original.
+    Attachments,
+    /// LaunchAgent plists whose program no longer exists.
+    DeadAgents,
+    /// Property lists that macOS itself can't read.
+    BrokenPreferences,
+    /// Versions older than the one this home-relative link starts.
+    OldVersions(&'static str),
+    /// Backups of a device that has a newer, finished one.
+    OldBackups,
+    /// Simulators whose system is no longer installed.
+    DeadSimulators,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Base {
+    Home,
+    /// The person's own cache folder outside the home folder, `getconf DARWIN_USER_CACHE_DIR`.
+    UserCache,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Rule {
+    pub category: Category,
+    pub base: Base,
+    /// Relative to the base. A part may hold one `*`, which stands for any folder name.
+    pub folder: &'static str,
+    pub pick: Pick,
+    pub safety: Safety,
+    /// The bundle id or program that works with these files. While it runs they are in use.
+    pub owner: Option<&'static str>,
+    /// Whose files these are, for folders whose items have names like `blobs`.
+    pub app: Option<&'static str>,
+}
+
+const fn rule(category: Category, folder: &'static str, pick: Pick, safety: Safety) -> Rule {
+    Rule { category, base: Base::Home, folder, pick, safety, owner: None, app: None }
+}
+
+impl Rule {
+    const fn of(self, owner: &'static str) -> Self {
+        Self { owner: Some(owner), ..self }
+    }
+    const fn named(self, app: &'static str) -> Self {
+        Self { app: Some(app), ..self }
+    }
+    const fn in_user_cache(self) -> Self {
+        Self { base: Base::UserCache, ..self }
+    }
+}
+
+/// Folders Chromium fills again by itself.
+pub const CHROMIUM_CACHES: &[&str] = &[
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "DawnCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GraphiteDawnCache",
+    "GrShaderCache",
+    "ShaderCache",
+    "component_crx_cache",
+    "extensions_crx_cache",
+];
+
+/// Apple's services that keep caches under a name without `com.apple.`.
+const APPLE: &[&str] =
+    &["AMSDataMigratorTool", "Animoji", "CloudKit", "FamilyCircle", "GameKit", "GeoServices", "PassKit", "askpermissiond", "familycircled", "ssu"];
+
+/// Whether a cache belongs to macOS. Those can hold sync state, so a person decides about them.
+pub fn is_apple(name: &str) -> bool {
+    name.starts_with("com.apple.") || APPLE.contains(&name)
+}
+
+use Category::{AiModels, AiTools, AppCaches, BrokenAgents, DevTools, DiskImages, Logs, MailDownloads, Trash, Xcode};
+use Pick::{Attachments, Children, Chromium, DeadAgents, DeadSimulators, Files, Named, OldVersions};
+use Safety::{Review, Safe};
+
+const XCODE: &str = "com.apple.dt.Xcode";
+const INSTALLERS: Pick = Files(&["dmg", "iso", "xip", "pkg", "mpkg"]);
+
+/// Order matters: the first rule to reach a path owns it, so specific rules come first.
+pub const RULES: &[Rule] = &[
+    // Shared by all projects and slow to build again.
+    rule(Xcode, "Library/Developer/Xcode/DerivedData", Named(&["ModuleCache.noindex", "SymbolCache.noindex"]), Review).of(XCODE),
+    rule(Xcode, "Library/Developer/Xcode/DerivedData", Children, Safe).of(XCODE),
+    rule(Xcode, "Library/Developer/CoreSimulator/Caches", Children, Review).of("com.apple.iphonesimulator"),
+    rule(Xcode, "Library/Developer/CoreSimulator/Devices", DeadSimulators, Review).of("com.apple.iphonesimulator"),
+    rule(Xcode, "Library/Developer/Xcode/* DeviceSupport", Children, Review).of(XCODE),
+    rule(Xcode, "Library/Developer/Xcode/* Device Logs", Children, Review).of(XCODE),
+    rule(Xcode, "Library/Developer/Xcode/DocumentationCache", Children, Review).of(XCODE),
+    rule(Xcode, "Library/Developer/Xcode/Archives", Children, Review).of(XCODE),
+    rule(Xcode, "clang", Children, Review).in_user_cache().named("Clang"),
+    rule(DevTools, "Library/Caches/Homebrew", Children, Safe).of("brew").named("Homebrew"),
+    rule(DevTools, "Library/Caches/go-build", Children, Safe).of("go").named("Go"),
+    rule(DevTools, "Library/Caches/pip", Children, Safe).of("pip").named("pip"),
+    rule(DevTools, "Library/Caches/Yarn", Children, Safe).of("yarn").named("Yarn"),
+    rule(DevTools, "Library/Caches/CocoaPods", Children, Safe).of("pod").named("CocoaPods"),
+    // Browsers that test tools downloaded. They don't come back until someone installs them again.
+    rule(DevTools, "Library/Caches/ms-playwright", Children, Review).named("Playwright"),
+    rule(DevTools, "Library/Caches/Cypress", Children, Review).named("Cypress"),
+    rule(DevTools, ".cache/puppeteer", Children, Review).named("Puppeteer"),
+    // Tools started with uvx run from inside this cache.
+    rule(DevTools, ".cache/uv", Children, Review).of("uv").named("uv"),
+    rule(DevTools, ".npm/_cacache", Children, Safe).of("npm").named("npm"),
+    rule(DevTools, ".cargo/registry/cache", Children, Safe).of("cargo").named("Cargo"),
+    rule(DevTools, ".gradle/caches", Children, Review).named("Gradle"),
+    rule(DevTools, "Library/pnpm/store", Children, Review).of("pnpm").named("pnpm"),
+    rule(AiTools, "Library/Caches/claude-cli-nodejs", Children, Safe).of("claude").named("Claude Code"),
+    rule(AiTools, ".claude/debug", Children, Safe).of("claude").named("Claude Code"),
+    rule(AiTools, ".claude/telemetry", Children, Safe).of("claude").named("Claude Code"),
+    rule(AiTools, ".claude/shell-snapshots", Children, Safe).of("claude").named("Claude Code"),
+    rule(AiTools, ".local/share/claude/versions", OldVersions(".local/bin/claude"), Safe).named("Claude Code"),
+    rule(AiTools, ".codex/cache", Named(&["codex_apps_tools", "codex_apps_server_info"]), Safe).of("codex").named("Codex"),
+    rule(AiTools, ".codex/tmp", Children, Safe).of("codex").named("Codex"),
+    rule(AiTools, ".local/share/opencode/log", Children, Safe).of("opencode").named("opencode"),
+    // The browsers that AI agents drive.
+    rule(AiTools, ".gemini/antigravity-browser-profile", Named(CHROMIUM_CACHES), Safe).named("Antigravity"),
+    rule(AiTools, ".gemini/antigravity-browser-profile/Default", Named(CHROMIUM_CACHES), Safe).named("Antigravity"),
+    rule(AiTools, ".cache/chrome-devtools-mcp/chrome-profile", Named(CHROMIUM_CACHES), Safe).named("Chrome DevTools"),
+    rule(AiTools, ".cache/chrome-devtools-mcp/chrome-profile/Default", Named(CHROMIUM_CACHES), Safe).named("Chrome DevTools"),
+    rule(AiModels, ".ollama/models", Children, Review).named("Ollama"),
+    rule(AiModels, ".lmstudio/models", Children, Review).named("LM Studio"),
+    rule(AiModels, ".cache/huggingface/hub", Children, Review).named("Hugging Face"),
+    rule(MailDownloads, "Library/Containers/com.apple.mail/Data/Library/Mail Downloads", Attachments, Review),
+    rule(MailDownloads, "Library/Mail Downloads", Attachments, Review),
+    rule(DiskImages, "Downloads", INSTALLERS, Review),
+    rule(DiskImages, "Desktop", INSTALLERS, Review),
+    rule(BrokenAgents, "Library/LaunchAgents", DeadAgents, Review),
+    rule(Category::BrokenPreferences, "Library/Preferences", Pick::BrokenPreferences, Review),
+    rule(Category::BrokenPreferences, "Library/Preferences/ByHost", Pick::BrokenPreferences, Review),
+    rule(Category::OldBackups, "Library/Application Support/MobileSync/Backup", Pick::OldBackups, Review),
+    rule(Logs, "Library/Logs", Children, Safe),
+    rule(Logs, "Library/Containers/*/Data/Library/Logs", Children, Safe),
+    // Media that is fetched again when it is needed, which can take long.
+    rule(AppCaches, "Library/Application Support/Spotify/PersistentCache", Children, Review).of("com.spotify.client").named("Spotify"),
+    rule(AppCaches, "Library/Application Support/Adobe/Common", Named(&["Media Cache", "Media Cache Files"]), Review).named("Adobe"),
+    rule(AppCaches, "Library/Application Support/*", Chromium, Safe),
+    rule(AppCaches, "Library/Containers/*/Data/Library/Caches", Children, Safe),
+    rule(AppCaches, "Library/Caches", Children, Safe),
+    rule(AppCaches, "", Children, Safe).in_user_cache(),
+    rule(Trash, ".Trash", Children, Review),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_stay_inside_their_base() {
+        for r in RULES {
+            assert!(!r.folder.starts_with('/') && !r.folder.split('/').any(|part| part == ".." || part.matches('*').count() > 1), "{}", r.folder);
+            assert!(!r.folder.is_empty() || r.base == Base::UserCache, "a rule may not cover the whole home folder");
+        }
+    }
+
+    /// Chats, sessions and settings live next to the junk of these tools.
+    #[test]
+    fn nothing_personal_is_covered() {
+        let kept = [".claude", ".claude/projects", ".claude/file-history", ".codex", ".codex/sessions", ".gemini", ".gemini/tmp", "Documents"];
+        assert!(RULES.iter().all(|r| !kept.contains(&r.folder)));
+    }
+}

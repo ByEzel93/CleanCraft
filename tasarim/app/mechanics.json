@@ -1,0 +1,671 @@
+{
+ "version": 1,
+ "values": [
+  {
+   "name": "round diameter",
+   "group": "round",
+   "value": 96,
+   "unit": "pt",
+   "source": "screenshot, 192 px at 2x"
+  },
+  {
+   "name": "light area side",
+   "group": "round",
+   "value": 256,
+   "unit": "pt",
+   "source": "window list of the running program"
+  },
+  {
+   "name": "rim width",
+   "group": "round",
+   "value": 2,
+   "unit": "pt",
+   "source": "screenshot, 4 px at 2x"
+  },
+  {
+   "name": "hover scale",
+   "group": "motion",
+   "value": 1.08,
+   "unit": "x",
+   "source": "UbiquitousButtonUI 0xb294"
+  },
+  {
+   "name": "press scale",
+   "group": "motion",
+   "value": 0.92,
+   "unit": "x",
+   "source": "UbiquitousButtonUI 0xb294"
+  },
+  {
+   "name": "move duration",
+   "group": "motion",
+   "value": 0.4,
+   "unit": "s",
+   "source": "UbiquitousButtonUI 0x88cc"
+  },
+  {
+   "name": "move curve",
+   "group": "motion",
+   "value": "0.2, 0, -0.2, 1",
+   "unit": "bezier",
+   "source": "UbiquitousButtonUI 0x88cc"
+  },
+  {
+   "name": "centre darkening",
+   "group": "round",
+   "value": 0.5,
+   "unit": "alpha",
+   "source": "UbiquitousButtonUI 0xca98"
+  },
+  {
+   "name": "idle overlay black",
+   "group": "round",
+   "value": 0.2,
+   "unit": "alpha",
+   "source": "UbiquitousButtonUI 0xb364"
+  },
+  {
+   "name": "hover overlay white",
+   "group": "round",
+   "value": 0.1,
+   "unit": "alpha",
+   "source": "UbiquitousButtonUI 0xb364"
+  },
+  {
+   "name": "pressed overlay black",
+   "group": "round",
+   "value": 0.3,
+   "unit": "alpha",
+   "source": "UbiquitousButtonUI 0xb364"
+  },
+  {
+   "name": "disabled overlay black",
+   "group": "round",
+   "value": 0.4,
+   "unit": "alpha",
+   "source": "UbiquitousButtonUI 0xba24"
+  },
+  {
+   "name": "progress width at 0",
+   "group": "progress",
+   "value": 6,
+   "unit": "pt",
+   "source": "UbiquitousButtonUI 0x8c48, 0x14e08"
+  },
+  {
+   "name": "progress width at 1",
+   "group": "progress",
+   "value": 20,
+   "unit": "pt",
+   "source": "UbiquitousButtonUI 0x8c48, 0x14e08"
+  },
+  {
+   "name": "progress start angle",
+   "group": "progress",
+   "value": -90,
+   "unit": "deg",
+   "source": "UbiquitousButtonUI 0xa09c"
+  },
+  {
+   "name": "fan light stops",
+   "group": "progress",
+   "value": "0.5:0 0.67:0.3 0.84:0.58 1:1",
+   "unit": "",
+   "source": "UbiquitousButtonUI 0x18c30"
+  },
+  {
+   "name": "light speed",
+   "group": "light",
+   "value": 0.5,
+   "unit": "per s",
+   "source": "UbiquitousButtonUI 0x1ca34"
+  },
+  {
+   "name": "label size",
+   "group": "round",
+   "value": 18,
+   "unit": "pt",
+   "source": "UbiquitousButtonUI 0x333c"
+  },
+  {
+   "name": "page title size",
+   "group": "pages",
+   "value": 42,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "page subtitle size",
+   "group": "pages",
+   "value": 18,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "subtitle line pitch",
+   "group": "pages",
+   "value": 24,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "title to subtitle",
+   "group": "pages",
+   "value": 52,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "last subtitle line to first feature",
+   "group": "pages",
+   "value": 67,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "feature pitch",
+   "group": "pages",
+   "value": 52,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "feature to control",
+   "group": "pages",
+   "value": 86,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "text column left",
+   "group": "pages",
+   "value": 728,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "text block centre",
+   "group": "pages",
+   "value": 342,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "big shape centre",
+   "group": "pages",
+   "value": "490, 344",
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "big shape size",
+   "group": "pages",
+   "value": "313 x 275",
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "picker size",
+   "group": "pages",
+   "value": "252 x 43",
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "account row size",
+   "group": "pages",
+   "value": "400 x 56",
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "tool card size",
+   "group": "tools",
+   "value": "273 x 241",
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "tool card gap",
+   "group": "tools",
+   "value": 16,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "tool card corner",
+   "group": "tools",
+   "value": 16,
+   "unit": "pt",
+   "source": "ToolboxModule 0x1d1f8"
+  },
+  {
+   "name": "tool button corner",
+   "group": "tools",
+   "value": 8,
+   "unit": "pt",
+   "source": "ToolboxModule 0x21b50"
+  },
+  {
+   "name": "new tag corner",
+   "group": "tools",
+   "value": 6,
+   "unit": "pt",
+   "source": "ToolboxModule 0x1b14c"
+  },
+  {
+   "name": "search box corner",
+   "group": "tools",
+   "value": 12,
+   "unit": "pt",
+   "source": "ToolboxModule 0x359e0"
+  },
+  {
+   "name": "search box",
+   "group": "tools",
+   "value": "260 x 38",
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "page fade",
+   "group": "motion",
+   "value": 0.25,
+   "unit": "s",
+   "source": "ModuleUI 0x39cc"
+  },
+  {
+   "name": "result list corner",
+   "group": "results",
+   "value": 28,
+   "unit": "pt",
+   "source": "ModuleUI 0xee04, 0x13000"
+  },
+  {
+   "name": "result list gap",
+   "group": "results",
+   "value": 12,
+   "unit": "pt",
+   "source": "ModuleUI 0xee04"
+  },
+  {
+   "name": "row ring width",
+   "group": "cleaning",
+   "value": 3,
+   "unit": "pt",
+   "source": "ModuleUI 0x293ac"
+  },
+  {
+   "name": "row ring radius",
+   "group": "cleaning",
+   "value": 8.5,
+   "unit": "pt",
+   "source": "ModuleUI 0x293ac"
+  },
+  {
+   "name": "row ring size",
+   "group": "cleaning",
+   "value": 20,
+   "unit": "pt",
+   "source": "ModuleUI 0x293ac"
+  },
+  {
+   "name": "map open duration",
+   "group": "map",
+   "value": 0.49,
+   "unit": "s",
+   "source": "SpaceLensUI 0x8154"
+  },
+  {
+   "name": "activity card corner",
+   "group": "activity",
+   "value": 16,
+   "unit": "pt",
+   "source": "StatisticsDashboardUI 0x18208"
+  },
+  {
+   "name": "activity bars duration",
+   "group": "activity",
+   "value": 1.2,
+   "unit": "s",
+   "source": "StatisticsDashboardUI 0x145f8"
+  },
+  {
+   "name": "list panel corner",
+   "group": "review",
+   "value": 16,
+   "unit": "pt",
+   "source": "DataManagerUI 0x3dd0"
+  },
+  {
+   "name": "background turn period",
+   "group": "motion",
+   "value": 20,
+   "unit": "s",
+   "source": "six pictures of one page, 4 s apart"
+  },
+  {
+   "name": "still light radius",
+   "group": "pages",
+   "value": 190,
+   "unit": "pt",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "page colours",
+   "group": "pages",
+   "value": "9 x 6 grid per section",
+   "unit": "",
+   "source": "picture of the page, 2x"
+  },
+  {
+   "name": "round button centre above the bottom edge",
+   "group": "pages",
+   "value": 16,
+   "unit": "pt",
+   "source": "window list of the running program"
+  },
+  {
+   "name": "top light strength",
+   "group": "round",
+   "value": 0.65,
+   "unit": "mix",
+   "estimated": true
+  },
+  {
+   "name": "fan light opacity",
+   "group": "progress",
+   "value": 0.35,
+   "unit": "alpha",
+   "estimated": true
+  },
+  {
+   "name": "light opacity",
+   "group": "light",
+   "value": 0.62,
+   "unit": "alpha",
+   "estimated": true
+  },
+  {
+   "name": "hover brightening",
+   "group": "round",
+   "value": 1.06,
+   "unit": "x",
+   "estimated": true
+  },
+  {
+   "name": "tile size",
+   "group": "tile",
+   "value": 28,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "tile corner",
+   "group": "tile",
+   "value": 8,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "sidebar row",
+   "group": "sidebar",
+   "value": "220 x 50",
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "pill height",
+   "group": "pill",
+   "value": 40,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "glass size",
+   "group": "glass",
+   "value": 32,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "review panel corner used",
+   "group": "review",
+   "value": 20,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "result card grid",
+   "group": "results",
+   "value": "884 pt wide, 1 to 3 columns",
+   "unit": "",
+   "estimated": true
+  },
+  {
+   "name": "result title size",
+   "group": "results",
+   "value": 30,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "scan title size",
+   "group": "scan",
+   "value": 32,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "review row height",
+   "group": "review",
+   "value": 44,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "review columns",
+   "group": "review",
+   "value": "272 + 612",
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "map largest circles",
+   "group": "map",
+   "value": 12,
+   "unit": "",
+   "estimated": true
+  },
+  {
+   "name": "map smallest radius",
+   "group": "map",
+   "value": 0.17,
+   "unit": "x largest",
+   "estimated": true
+  },
+  {
+   "name": "activity card layout",
+   "group": "activity",
+   "value": "2 x 2",
+   "unit": "",
+   "estimated": true
+  },
+  {
+   "name": "round button centre from the bottom, inside the window (full screen only)",
+   "group": "pages",
+   "value": 66,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "scan float",
+   "group": "scan",
+   "value": 5,
+   "unit": "pt",
+   "estimated": true
+  },
+  {
+   "name": "VIOLET body",
+   "group": "colours",
+   "value": "#9E00CE",
+   "source": "SmartCareModule 0x1f1b8"
+  },
+  {
+   "name": "VIOLET rim",
+   "group": "colours",
+   "value": "#EBD1F6",
+   "source": "SmartCareModule 0x1f1b8"
+  },
+  {
+   "name": "VIOLET accent",
+   "group": "colours",
+   "value": "#D797FE",
+   "source": "SmartCareModule 0x1f1b8"
+  },
+  {
+   "name": "GREEN body",
+   "group": "colours",
+   "value": "#397333",
+   "source": "JunkCleanupModule 0x2bd8"
+  },
+  {
+   "name": "GREEN rim",
+   "group": "colours",
+   "value": "#D6E7D2",
+   "source": "JunkCleanupModule 0x2bd8"
+  },
+  {
+   "name": "GREEN accent",
+   "group": "colours",
+   "value": "#C1FF8B",
+   "source": "JunkCleanupModule 0x2bd8"
+  },
+  {
+   "name": "MAGENTA body",
+   "group": "colours",
+   "value": "#AC097B",
+   "source": "ProtectionModule 0x2e5c"
+  },
+  {
+   "name": "MAGENTA rim",
+   "group": "colours",
+   "value": "#EDC6E7",
+   "source": "ProtectionModule 0x2e5c"
+  },
+  {
+   "name": "MAGENTA accent",
+   "group": "colours",
+   "value": "#FF55C6",
+   "source": "ProtectionModule 0x2e5c"
+  },
+  {
+   "name": "ORANGE body",
+   "group": "colours",
+   "value": "#BF5D09",
+   "source": "PerformanceModule 0x2590"
+  },
+  {
+   "name": "ORANGE rim",
+   "group": "colours",
+   "value": "#F1D9B4",
+   "source": "PerformanceModule 0x2590"
+  },
+  {
+   "name": "ORANGE accent",
+   "group": "colours",
+   "value": "#FFC455",
+   "source": "PerformanceModule 0x2590"
+  },
+  {
+   "name": "BLUE body",
+   "group": "colours",
+   "value": "#0078CE",
+   "source": "ApplicationsModule 0x2db4"
+  },
+  {
+   "name": "BLUE rim",
+   "group": "colours",
+   "value": "#C8E7F9",
+   "source": "ApplicationsModule 0x2db4"
+  },
+  {
+   "name": "BLUE accent",
+   "group": "colours",
+   "value": "#55B8FF",
+   "source": "ApplicationsModule 0x2db4"
+  },
+  {
+   "name": "TEAL body",
+   "group": "colours",
+   "value": "#178486",
+   "source": "OrganizeModule 0x2e54"
+  },
+  {
+   "name": "TEAL rim",
+   "group": "colours",
+   "value": "#CBECED",
+   "source": "OrganizeModule 0x2e54"
+  },
+  {
+   "name": "TEAL accent",
+   "group": "colours",
+   "value": "#97FEF2",
+   "estimated": true
+  },
+  {
+   "name": "INDIGO body",
+   "group": "colours",
+   "value": "#4300CA",
+   "source": "SpaceLensModule 0x4134"
+  },
+  {
+   "name": "INDIGO rim",
+   "group": "colours",
+   "value": "#B7B9FA",
+   "source": "SpaceLensModule 0x4134"
+  },
+  {
+   "name": "INDIGO accent",
+   "group": "colours",
+   "value": "#C5A4FF",
+   "estimated": true
+  },
+  {
+   "name": "SKY body",
+   "group": "colours",
+   "value": "#0078CE",
+   "source": "CloudStorageModule 0xad3bc"
+  },
+  {
+   "name": "SKY rim",
+   "group": "colours",
+   "value": "#C8E7F9",
+   "source": "CloudStorageModule 0xad3bc"
+  },
+  {
+   "name": "SKY accent",
+   "group": "colours",
+   "value": "#8692FF",
+   "estimated": true
+  },
+  {
+   "name": "PLUM body",
+   "group": "colours",
+   "value": "#3D345D",
+   "source": "ToolboxModule 0x4526c"
+  },
+  {
+   "name": "PLUM rim",
+   "group": "colours",
+   "value": "#F0D0F8",
+   "source": "ToolboxModule 0x4526c"
+  },
+  {
+   "name": "PLUM accent",
+   "group": "colours",
+   "value": "#D797FE",
+   "source": "ToolboxModule 0x4526c"
+  }
+ ]
+}

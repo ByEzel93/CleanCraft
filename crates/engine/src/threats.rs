@@ -1,0 +1,480 @@
+//! Looks for known malware: whatever can run is compared with the rules macOS itself uses (XProtect). They come
+//! with macOS and are kept up to date by it, so nothing is downloaded. Archives and disk images aren't opened.
+use crate::apps::{self, Parts, Piece, can_move};
+use crate::cleanup::{Item, usage};
+use crate::machine::{Machine, Places, ask, opened};
+use crate::progress::Progress;
+use crate::protection::About;
+use crate::remove::FileId;
+use crate::startup::{Recipe, all_recipes, user};
+use crate::walk::{Kind, Walker, is_local_disk, list_dir};
+use boreal::scanner::ScanParams;
+use boreal::{Compiler, MetadataValue, Scanner};
+use cleancraft_core::protection::{LARGEST, SMALLEST, can_run, is_program, is_script, is_sealed, threat_name};
+use cleancraft_core::{Category, Safety};
+use rayon::prelude::*;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::hash::{Hash, Hasher};
+use std::io::{ErrorKind, Read};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+/// How thoroughly to look.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    /// Every folder instead of the ones malware likes.
+    pub deep: bool,
+    /// What came with mails.
+    pub mail: bool,
+    /// Disks that are connected, but none on the network.
+    pub disks: bool,
+}
+
+pub struct Rules {
+    scanner: Scanner,
+    /// Changes with the rules.
+    edition: u64,
+}
+
+impl Rules {
+    /// The rules of this Mac. The first place is where macOS 15 and newer keep the current ones.
+    pub fn of_macos() -> Option<Self> {
+        let bundles = ["/private/var/protected/xprotect/XProtect.bundle", "/Library/Apple/System/Library/CoreServices/XProtect.bundle"];
+        let read = |bundle: &str| std::fs::read(Path::new(bundle).join("Contents/Resources/XProtect.yara")).ok();
+        Self::from_text(&String::from_utf8_lossy(&bundles.into_iter().find_map(read)?))
+    }
+
+    pub(crate) fn from_text(text: &str) -> Option<Self> {
+        let mut compiler = Compiler::new();
+        compiler.add_rules_str(text).ok()?;
+        let mut scanner = compiler.finalize();
+        // No file may hold up the scan.
+        scanner.set_scan_params(ScanParams::default().timeout_duration(Some(Duration::from_secs(20))));
+        Some(Self { scanner, edition: digest(&text) })
+    }
+
+    /// The name of the threat a file is, or `None` for a harmless one. An error when it couldn't be looked at.
+    fn name(&self, file: &Path) -> Result<Option<String>, ()> {
+        let found = self.scanner.scan_file(file).map_err(drop)?;
+        let Some(rule) = found.rules.first() else { return Ok(None) };
+        let described = rule.metadatas.iter().find(|m| self.scanner.get_string_symbol(m.name) == "description");
+        let text = described.and_then(|m| match m.value {
+            MetadataValue::Bytes(b) => std::str::from_utf8(self.scanner.get_bytes_symbol(b)).ok(),
+            _ => None,
+        });
+        Ok(Some(threat_name(rule.name, text)))
+    }
+}
+
+fn digest(thing: &impl Hash) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    thing.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Which files the rules found harmless, so that the next search only has to look at new and changed ones. It holds
+/// no names: a file is told by its number on the disk, its length and when it last changed, which nobody can set back.
+struct Known {
+    file: PathBuf,
+    edition: u64,
+    marks: HashSet<u64>,
+}
+
+impl Known {
+    /// Empty when the rules are others than last time.
+    fn load(home: &Path, edition: u64) -> Self {
+        let file = home.join("Library/Application Support/CleanCraft/harmless.txt");
+        let text = std::fs::read_to_string(&file).unwrap_or_default();
+        let mut lines = text.lines().map(|l| u64::from_str_radix(l, 16).ok());
+        let marks = if lines.next().flatten() == Some(edition) { lines.flatten().collect() } else { HashSet::new() };
+        Self { file, edition, marks }
+    }
+
+    fn mark(file: &Path) -> Option<u64> {
+        let m = file.metadata().ok()?;
+        Some(digest(&(m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec())))
+    }
+
+    /// Not being able to write only makes the next search slower.
+    fn add(&mut self, new: Vec<u64>) {
+        /// More than a home folder has programs.
+        const MOST: usize = 1_000_000;
+        if new.is_empty() {
+            return;
+        }
+        if self.marks.len() + new.len() > MOST {
+            self.marks.clear();
+        }
+        self.marks.extend(new);
+        let text: String = std::iter::once(&self.edition).chain(&self.marks).map(|m| format!("{m:x}\n")).collect();
+        let folder = self.file.parent().map_or(Ok(()), std::fs::create_dir_all);
+        let _ = folder.and_then(|()| std::fs::write(&self.file, text));
+    }
+}
+
+/// Whether a file begins like something that runs. Opening a file takes much longer than listing it, so only
+/// those are opened that are marked as runnable or whose name leaves it open.
+fn runs(file: &Path, marked: bool) -> bool {
+    let ending = file.extension().and_then(|e| e.to_str());
+    if ending.is_some_and(is_script) {
+        return true;
+    }
+    if !marked && !ending.is_none_or(is_program) {
+        return false;
+    }
+    let mut beginning = [0; 8];
+    let read = std::fs::File::open(file).and_then(|mut f| f.read(&mut beginning));
+    read.is_ok_and(|n| beginning.get(..n).is_some_and(can_run))
+}
+
+struct Search<'a> {
+    home: &'a Path,
+    progress: &'a Progress,
+    /// Folders of the person that macOS kept shut.
+    blocked: Mutex<Vec<PathBuf>>,
+}
+
+impl Search<'_> {
+    /// Everything that can run in a folder and in the folders in it, down to `deeper` below it.
+    fn files(&self, folder: &Path, deeper: usize) -> Vec<PathBuf> {
+        if self.progress.is_stopped() || folder.to_str().is_some_and(is_sealed) {
+            return Vec::new();
+        }
+        let (mut files, mut folders) = (Vec::new(), Vec::new());
+        let listed = list_dir(folder, |e| match e.kind {
+            Kind::File if (SMALLEST..=LARGEST).contains(&e.len) => files.push((folder.join(e.name), e.runs)),
+            // What is in the Trash is on its way out.
+            Kind::Dir if !e.is_mount && e.name != ".Trash" => folders.push(folder.join(e.name)),
+            _ => {}
+        });
+        if listed.is_err_and(|e| e.kind() == ErrorKind::PermissionDenied) && folder.starts_with(self.home) {
+            self.blocked.lock().unwrap_or_else(PoisonError::into_inner).push(folder.to_path_buf());
+        }
+        let mut files: Vec<PathBuf> = files.into_iter().filter(|(f, marked)| runs(f, *marked)).map(|f| f.0).collect();
+        if deeper > 0 {
+            files.par_extend(folders.into_par_iter().flat_map_iter(|f| self.files(&f, deeper - 1)));
+        }
+        files
+    }
+}
+
+/// Where programs wait to be opened, or are loaded by others, below the home folder and below `/`.
+const LIKELY: &[&str] = &[
+    "Library/LaunchAgents",
+    "Library/LaunchDaemons",
+    "Library/StartupItems",
+    "Library/PrivilegedHelperTools",
+    "Library/ScriptingAdditions",
+    "Library/Scripts",
+    "Library/Services",
+    "Library/Input Methods",
+    "Library/Internet Plug-Ins",
+    "Library/PreferencePanes",
+    "Library/QuickLook",
+    "Library/Screen Savers",
+    "Library/Spotlight",
+];
+
+/// The folders to go through, and how deep.
+fn folders(places: &Places, look: Look) -> Vec<(PathBuf, usize)> {
+    let home = &places.home;
+    let mut all: Vec<PathBuf> = Vec::new();
+    if look.deep {
+        all.push(home.clone());
+        all.extend(places.app_folders());
+        if places.is_real() {
+            all.extend(["/Library", "/Users/Shared", "/usr/local", "/opt", "/private/tmp"].map(PathBuf::from));
+        }
+    } else {
+        all.extend(["Downloads", "Desktop"].iter().chain(LIKELY).map(|f| home.join(f)));
+        all.extend(apps::app_paths(places).into_iter().map(|(app, _)| app.join("Contents/MacOS")));
+        if places.is_real() {
+            all.extend(LIKELY.iter().map(|f| Path::new("/").join(f)));
+            all.extend(["/Users/Shared", "/private/tmp"].map(PathBuf::from));
+        }
+    }
+    if look.mail {
+        all.extend(["Library/Mail", "Library/Mail Downloads", "Library/Containers/com.apple.mail/Data/Library/Mail Downloads"].map(|f| home.join(f)));
+    }
+    if look.disks && places.is_real() {
+        all.extend(opened(Path::new("/Volumes")).filter(|p| !p.is_symlink() && is_local_disk(p)));
+    }
+    // A link leads somewhere else, and what lies in another one of these would be gone through twice.
+    all.retain(|f| f.canonicalize().is_ok_and(|real| real == *f));
+    all.sort();
+    all.dedup_by(|inner, outer| inner.starts_with(outer));
+    // What works in the temporary folder puts itself at the top. Below are other people's builds and unpacked files.
+    let deeper = |f: &PathBuf| if f == Path::new("/private/tmp") && !look.deep { 1 } else { usize::MAX };
+    all.into_iter().map(|f| (deeper(&f), f)).map(|(deeper, f)| (f, deeper)).collect()
+}
+
+/// The programs of running processes.
+fn running() -> Vec<(u32, PathBuf)> {
+    let text = ask("/bin/ps", &["-axo", "pid=,comm="]).unwrap_or_default().1;
+    let read = |line: &str| {
+        let (process, program) = line.trim().split_once(char::is_whitespace)?;
+        Some((process.parse().ok()?, PathBuf::from(program.trim())))
+    };
+    text.lines().filter_map(read).filter(|(_, p)| p.is_absolute()).collect()
+}
+
+/// What starts by itself: for the person, and, on their own Mac, for everyone.
+fn recipes(places: &Places) -> [Vec<(PathBuf, Recipe)>; 2] {
+    let everyone = if places.is_real() { ["/Library/LaunchAgents", "/Library/LaunchDaemons"].as_slice() } else { &[] };
+    [all_recipes(&places.home.join("Library/LaunchAgents")), everyone.iter().flat_map(|f| all_recipes(Path::new(f))).collect()]
+}
+
+/// Every file to compare, and the folders that stayed shut.
+pub(crate) fn gather(places: &Places, look: Look, progress: &Progress) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    let search = Search { home: &places.home, progress, blocked: Mutex::default() };
+    let mut files: BTreeSet<PathBuf> = folders(places, look).into_par_iter().flat_map_iter(|(f, deeper)| search.files(&f, deeper)).collect();
+    // Whatever runs now or by itself, wherever it lies.
+    let [own, everyones] = recipes(places);
+    let named = own.into_iter().chain(everyones).flat_map(|(file, r)| r.words.into_iter().map(PathBuf::from).chain([file]));
+    let now = if places.is_real() { running() } else { Vec::new() };
+    let fits = |p: &PathBuf| p.metadata().is_ok_and(|m| m.is_file() && (SMALLEST..=LARGEST).contains(&m.len())) && !p.to_str().is_some_and(is_sealed);
+    files.extend(named.chain(now.into_iter().map(|r| r.1)).filter(|p| p.is_absolute() && fits(p)));
+    (files.into_iter().collect(), search.blocked.into_inner().unwrap_or_else(PoisonError::into_inner))
+}
+
+/// Compares the files with the rules: the ones that are malware, and what it is called.
+pub(crate) fn compare(files: &[PathBuf], rules: &Rules, home: &Path, progress: &Progress, done: impl Fn() + Sync) -> Vec<(PathBuf, String)> {
+    let mut known = Known::load(home, rules.edition);
+    let look = |file: &PathBuf| {
+        let mark = Known::mark(file).filter(|_| !progress.is_stopped());
+        let new = mark.filter(|m| !known.marks.contains(m));
+        let name = new.map(|_| rules.name(file));
+        done();
+        match name? {
+            Ok(None) => new.map(Seen::Harmless),
+            Ok(Some(name)) => Some(Seen::Threat(file.clone(), name)),
+            Err(()) => None,
+        }
+    };
+    let (mut harmless, mut threats) = (Vec::new(), Vec::new());
+    for seen in files.par_iter().filter_map(look).collect::<Vec<_>>() {
+        match seen {
+            Seen::Harmless(mark) => harmless.push(mark),
+            Seen::Threat(file, name) => threats.push((file, name)),
+        }
+    }
+    known.add(harmless);
+    threats
+}
+
+enum Seen {
+    Harmless(u64),
+    Threat(PathBuf, String),
+}
+
+/// What has to go so that a file is gone: the whole app it belongs to, or the file itself.
+fn whole(file: &Path) -> &Path {
+    let is_app = |p: &&Path| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("app"));
+    file.ancestors().filter(is_app).last().unwrap_or(file)
+}
+
+fn piece(path: &Path, walker: &Walker) -> Option<(Piece, crate::Usage)> {
+    let usage = usage(path, &path.symlink_metadata().ok()?, walker);
+    let piece = Piece { path: path.to_path_buf(), root: path.parent()?.to_path_buf(), id: FileId::of(path).ok()?, bytes: usage.bytes };
+    Some((piece, usage))
+}
+
+/// One item for each threat, with what starts it.
+pub(crate) fn items(hits: Vec<(PathBuf, String)>, places: &Places, machine: &Machine, walker: &Walker) -> Vec<Item> {
+    let mut threats: BTreeMap<PathBuf, String> = BTreeMap::new();
+    for (file, name) in hits {
+        threats.entry(whole(&file).to_path_buf()).or_insert(name);
+    }
+    let [own, everyones] = if threats.is_empty() { Default::default() } else { recipes(places) };
+    let item = |(path, name): (&PathBuf, &String)| {
+        let starts = |(file, recipe): &&(PathBuf, Recipe)| file == path || recipe.words.iter().any(|w| Path::new(w).starts_with(path));
+        let agents: Vec<_> = own.iter().filter(starts).collect();
+        let (Piece { root, id, .. }, mut sum) = piece(path, walker)?;
+        // A file that starts it may be a threat of its own.
+        let with: Vec<_> = agents.iter().filter(|(file, _)| !threats.contains_key(file)).filter_map(|(file, _)| piece(file, walker)).collect();
+        sum = with.iter().fold(sum, |sum, (_, u)| sum.merge(*u));
+        let about = About::Threat { name: name.clone(), agents: agents.iter().map(|(_, r)| r.label.clone()).filter(|_| places.is_real()).collect() };
+        Some(Item {
+            path: path.clone(),
+            root,
+            label: path.file_name()?.to_string_lossy().into_owned(),
+            category: Category::Threats,
+            safety: Safety::Safe,
+            in_use: machine.uses(path),
+            usage: sum,
+            id,
+            kept: None,
+            last_used: None,
+            picture: None,
+            parts: Some(Box::new(Parts {
+                with: with.into_iter().map(|w| w.0).collect(),
+                stays: everyones.iter().filter(starts).map(|(file, _)| file.clone()).collect(),
+                guarded: !can_move(path),
+                about: Some(about),
+                ..Parts::default()
+            })),
+        })
+    };
+    threats.iter().filter_map(item).collect()
+}
+
+/// Ends a threat before it goes: macOS no longer starts it, and what runs of it is closed.
+pub(crate) fn stop(item: &Item) {
+    if let Some(About::Threat { agents, .. }) = item.parts.as_ref().and_then(|p| p.about.as_ref()) {
+        for label in agents {
+            // It may not be loaded.
+            let _ = ask("/bin/launchctl", &["bootout", &format!("gui/{}/{label}", user())]);
+        }
+    }
+    for signal in [libc::SIGTERM, libc::SIGKILL] {
+        let left: Vec<i32> = running().into_iter().filter(|(id, p)| p.starts_with(&item.path) && *id != std::process::id()).map(|r| r.0 as i32).collect();
+        if left.is_empty() {
+            return;
+        }
+        for process in left {
+            // SAFETY: plain integers. The process was just seen to run a program of the threat.
+            unsafe { libc::kill(process, signal) };
+        }
+        std::thread::sleep(Duration::from_millis(400));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::cleanup::{Outcome, clean};
+    use std::fs;
+
+    /// Stands in for the rules of macOS, so that no test needs real malware.
+    pub(crate) const MADE_UP: &str = r#"
+        rule XProtect_Test_Harmless { meta: description = "TEST.HARMLESS" strings: $a = "made-up threat for a test" condition: $a }"#;
+
+    struct Home(Places, #[allow(dead_code)] tempfile::TempDir);
+
+    impl Home {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            Self(Places::of(dir.path().canonicalize().unwrap()), dir)
+        }
+        fn put(&self, file: &str, body: &str) -> PathBuf {
+            let path = self.0.home.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, body).unwrap();
+            path
+        }
+        fn threats(&self, look: Look) -> Vec<Item> {
+            let (rules, walker) = (Rules::from_text(MADE_UP).unwrap(), Walker::default());
+            let (files, _) = gather(&self.0, look, &walker.progress);
+            items(compare(&files, &rules, &self.0.home, &walker.progress, || {}), &self.0, &Machine::default(), &walker)
+        }
+    }
+
+    const BAD: &str = "#!/bin/sh\necho made-up threat for a test\n";
+
+    #[test]
+    fn finds_threats_and_what_starts_them() {
+        let home = Home::new();
+        home.put("Downloads/fine.sh", "#!/bin/sh\necho hello there\n");
+        home.put("Downloads/letter.txt", "A letter about the made-up threat for a test");
+        home.put("Downloads/deep/in/there/run", BAD);
+        home.put("Applications/Bad.app/Contents/MacOS/Bad", BAD);
+        home.put("Applications/Bad.app/Contents/Helpers/Helper.app/Contents/MacOS/Helper", BAD);
+        let agent = |name: &str, program: &str| {
+            let program = home.0.home.join(program);
+            let text = format!(
+                "<plist version=\"1.0\"><dict><key>Label</key><string>{name}</string><key>Program</key><string>{}</string></dict></plist>",
+                program.display()
+            );
+            home.put(&format!("Library/LaunchAgents/{name}.plist"), &text)
+        };
+        // Malware likes to look like a part of macOS.
+        let starter = agent("com.apple.made-up", "Applications/Bad.app/Contents/MacOS/Bad");
+        agent("org.example.other", "Applications/Other.app/Contents/MacOS/Other");
+        home.put("Documents/hidden/tool", BAD);
+        home.put("Library/Mail/V10/x/Attachments/1/invoice.command", BAD);
+        home.put(".Trash/old.sh", BAD);
+
+        let names = |items: &[Item]| items.iter().map(|i| i.label.clone()).collect::<Vec<_>>();
+        let quick = home.threats(Look::default());
+        assert_eq!(names(&quick), ["Bad.app", "run"]);
+        assert!(quick.iter().all(Item::selected_by_default));
+        let parts = quick[0].parts.as_ref().unwrap();
+        assert_eq!(parts.with.iter().map(|p| &p.path).collect::<Vec<_>>(), [&starter]);
+        // Nothing of a made-up home is known to macOS, so there is nothing to stop.
+        assert_eq!(parts.about, Some(About::Threat { name: "TEST.HARMLESS".into(), agents: Vec::new() }));
+        assert_eq!(names(&home.threats(Look { mail: true, ..Look::default() })), ["Bad.app", "run", "invoice.command"]);
+        assert_eq!(names(&home.threats(Look { deep: true, ..Look::default() })), ["Bad.app", "tool", "run", "invoice.command"]);
+    }
+
+    #[test]
+    fn a_program_that_starts_by_itself_is_found_anywhere() {
+        let home = Home::new();
+        let program = home.put(".cache-x/y/z", BAD);
+        let text = format!(
+            "<plist version=\"1.0\"><dict><key>Label</key><string>a.b.c</string><key>ProgramArguments</key><array><string>/bin/sh</string><string>{}</string></array></dict></plist>",
+            program.display()
+        );
+        home.put("Library/LaunchAgents/a.b.c.plist", &text);
+        assert_eq!(home.threats(Look::default()).iter().map(|i| &i.path).collect::<Vec<_>>(), [&program]);
+    }
+
+    #[test]
+    fn harmless_files_are_looked_at_once() {
+        let home = Home::new();
+        let file = home.put("Downloads/tool.sh", "#!/bin/sh\necho one thing or another\n");
+        let rules = |text: &str| Rules::from_text(text).unwrap();
+        let search = |rules: &Rules| compare(std::slice::from_ref(&file), rules, &home.0.home, &Progress::default(), || {}).len();
+        let (first, other) = (rules(MADE_UP), rules("rule Other { strings: $a = \"one thing\" condition: $a }"));
+        assert_eq!((search(&first), Known::load(&home.0.home, first.edition).marks.len()), (0, 1));
+        // New rules look at everything again, and a threat isn't remembered as harmless.
+        assert_eq!((search(&other), search(&other), Known::load(&home.0.home, other.edition).marks.len()), (1, 1, 0));
+        assert_eq!(search(&first), 0);
+        fs::write(&file, BAD).unwrap();
+        assert_eq!(search(&first), 1, "it was changed");
+    }
+
+    /// The program of the next test. It does nothing for a while.
+    #[test]
+    #[ignore = "only runs as a stand-in for a threat"]
+    fn stand_in() {
+        std::thread::sleep(Duration::from_secs(20));
+    }
+
+    #[test]
+    fn a_running_threat_is_stopped() {
+        let home = Home::new();
+        let program = home.0.home.join("Downloads/stand-in");
+        fs::create_dir_all(program.parent().unwrap()).unwrap();
+        fs::copy(std::env::current_exe().unwrap(), &program).unwrap();
+        let mut child = std::process::Command::new(&program)
+            .args(["--ignored", "--exact", "threats::tests::stand_in"])
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let walker = Walker::default();
+        let item = items(vec![(program.clone(), "X".into())], &home.0, &Machine::default(), &walker).remove(0);
+        stop(&item);
+        assert!(child.try_wait().unwrap().is_some(), "still running");
+    }
+
+    #[test]
+    fn a_changed_threat_stays() {
+        let home = Home::new();
+        let bad = home.put("Downloads/bad.sh", BAD);
+        let found = home.threats(Look::default());
+        fs::rename(&bad, home.0.home.join("Downloads/other")).unwrap();
+        fs::write(&bad, "something else").unwrap();
+        let Outcome { moved, failed } = clean(found, &Machine::default(), &Progress::default());
+        assert!(moved.is_empty() && failed.len() == 1 && bad.exists());
+    }
+
+    /// They change with every update, so this says early when they can no longer be read.
+    #[test]
+    fn the_rules_of_this_mac_can_be_read() {
+        let rules = Rules::of_macos().unwrap();
+        assert!(rules.scanner.rules().count() > 100);
+        assert_eq!(rules.name(Path::new("/bin/ls")), Ok(None));
+    }
+}

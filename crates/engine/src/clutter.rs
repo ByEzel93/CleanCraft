@@ -1,0 +1,382 @@
+//! Module 4, My Clutter: goes through a person's own files. Scanning never changes anything on disk.
+//! Each file is listed once, though more than one thing may be true of it.
+use crate::cleanup::{Item, Kept, Report, usage};
+use crate::machine::{Machine, Places, last_used};
+use crate::photos::{self, Alike};
+use crate::remove::FileId;
+use crate::twins::{self, Loose, Twin};
+use crate::walk::{Kind, Usage, Walker, list_dir};
+use cleancraft_core::clutter::{APP_FOLDERS, CLOSED_FOLDERS, Ground, LARGE, OLD, OPEN_FOLDERS, ground, is_closed, is_part, is_picture};
+use cleancraft_core::{Category, Safety};
+use rayon::prelude::*;
+use std::collections::BTreeSet;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+/// A file worth a look.
+struct Found {
+    path: PathBuf,
+    usage: Usage,
+    len: u64,
+    /// Its room on disk isn't its own.
+    shared: bool,
+    /// It lies somewhere in a project, or an app keeps it.
+    built: bool,
+}
+
+impl Found {
+    fn name(&self) -> Option<&str> {
+        self.path.file_name()?.to_str()
+    }
+}
+
+struct Scan<'a> {
+    home: &'a Path,
+    machine: &'a Machine,
+    walker: &'a Walker,
+}
+
+/// What is already offered, and what stays because something else is.
+#[derive(Default)]
+struct Listed {
+    items: BTreeSet<PathBuf>,
+    kept: BTreeSet<PathBuf>,
+}
+
+impl Listed {
+    /// Whether this file or folder is listed, by itself or with a folder it lies in.
+    fn has(&self, path: &Path) -> bool {
+        self.kept.contains(path) || path.ancestors().any(|a| self.items.contains(a))
+    }
+}
+
+#[derive(Default)]
+struct Files {
+    found: Vec<Found>,
+    blocked: Vec<PathBuf>,
+}
+
+impl Files {
+    fn merge(mut self, mut other: Self) -> Self {
+        // The longer list takes in the shorter one.
+        if self.found.len() < other.found.len() {
+            std::mem::swap(&mut self, &mut other);
+        }
+        self.found.append(&mut other.found);
+        self.blocked.append(&mut other.blocked);
+        self
+    }
+}
+
+impl Scan<'_> {
+    /// Collects the files of some size below `folder`. Stays on one volume and never follows symlinks.
+    fn gather(&self, folder: &Path, built: bool) -> Files {
+        let mut files = Files::default();
+        if self.walker.progress.is_stopped() {
+            return files;
+        }
+        let inside = folder.strip_prefix(self.home).ok().and_then(Path::to_str);
+        if inside.is_some_and(|f| CLOSED_FOLDERS.contains(&f)) {
+            return files;
+        }
+        let mut here = Ground::Open;
+        let mut folders = Vec::new();
+        let listed = list_dir(folder, |e| {
+            let Some(name) = e.name.to_str() else { return };
+            here = here.max(ground(name));
+            match e.kind {
+                Kind::Dir if !e.is_mount && !is_closed(name) => folders.push(folder.join(name)),
+                // A file that is only in the cloud takes no space here.
+                Kind::File if e.len >= twins::SMALLEST && e.allocated > 0 && !name.starts_with('.') => {
+                    let usage = Usage { bytes: e.allocated, files: 1, newest: e.modified, ..Usage::default() };
+                    files.found.push(Found { path: folder.join(name), usage, len: e.len, shared: e.shares_room(), built });
+                }
+                _ => {}
+            }
+        });
+        if matches!(listed, Err(e) if e.kind() == ErrorKind::PermissionDenied) {
+            files.blocked.push(folder.to_path_buf());
+        }
+        if inside.is_some_and(|f| OPEN_FOLDERS.contains(&f)) {
+            here = Ground::Open;
+        }
+        if here == Ground::Tool {
+            return Files::default();
+        }
+        let built = built || here == Ground::Project || inside.is_some_and(|f| APP_FOLDERS.contains(&f));
+        files.found.iter_mut().for_each(|f| f.built = built);
+        folders.par_iter().map(|f| self.gather(f, built)).reduce(Files::default, Files::merge).merge(files)
+    }
+
+    fn item(&self, path: PathBuf, category: Category, usage: Usage) -> Option<Item> {
+        Some(Item {
+            root: self.home.to_path_buf(),
+            label: path.file_name()?.to_str()?.to_owned(),
+            category,
+            safety: Safety::Review,
+            in_use: self.machine.uses(&path),
+            usage,
+            id: FileId::of(&path).ok()?,
+            kept: None,
+            last_used: None,
+            picture: None,
+            parts: None,
+            path,
+        })
+    }
+
+    fn measure(&self, path: &Path) -> Option<Usage> {
+        Some(usage(path, &path.symlink_metadata().ok()?, self.walker))
+    }
+
+    /// Extra copies. One lying loose in Downloads can go without asking when an equal file stays.
+    fn copies(&self, files: &[Found], downloads: Option<&Path>) -> Vec<Item> {
+        let progress = &self.walker.progress;
+        let mut twins = downloads.and_then(|d| twins::folders(d, self.machine, progress).ok()).unwrap_or_default();
+        let whole: BTreeSet<PathBuf> = twins.iter().map(|t| t.path.clone()).collect();
+        let wanted = |f: &&Found| !f.shared && !f.name().is_none_or(is_part) && !f.path.ancestors().any(|a| whole.contains(a));
+        let spare = |f: &Found| downloads.is_some_and(|d| f.path.starts_with(d));
+        let all = files.iter().filter(wanted);
+        let loose = all.map(|f| Loose { path: &f.path, len: f.len, modified: f.usage.newest, spare: spare(f), fixed: f.built });
+        twins.extend(twins::files(loose, self.machine, progress));
+        let item = |Twin { path, kept, is_dir }: Twin| {
+            let usage = self.measure(&path)?;
+            if usage.bytes < twins::SMALLEST {
+                return None;
+            }
+            let mut item = self.item(path, Category::Duplicates, usage)?;
+            if !is_dir && item.path.parent() == downloads {
+                item.safety = Safety::Safe;
+            }
+            item.kept = Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: None });
+            Some(item)
+        };
+        twins.into_par_iter().filter_map(item).collect()
+    }
+
+    fn similar(&self, pictures: Vec<(PathBuf, u64)>) -> Vec<Item> {
+        let item = |Alike { path, picture, kept, kept_picture }| {
+            let usage = self.measure(&path)?;
+            let mut item = self.item(path, Category::SimilarPhotos, usage)?;
+            item.picture = Some(picture);
+            item.kept = Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: Some(kept_picture) });
+            Some(item)
+        };
+        photos::find(pictures, self.machine, &self.walker.progress).into_iter().filter_map(item).collect()
+    }
+
+    /// What lies directly in Downloads and shows no sign of use for a while. Large files have their own list.
+    fn old(&self, downloads: &Path, listed: &Listed, now: i64) -> Vec<Item> {
+        let mut paths = Vec::new();
+        // Being unable to look into Downloads was noticed before.
+        let _ = list_dir(downloads, |e| {
+            let small = e.kind == Kind::Dir && !e.is_mount || e.kind == Kind::File && e.allocated < LARGE;
+            if let Some(name) = e.name.to_str().filter(|n| small && !n.starts_with('.')) {
+                paths.push(downloads.join(name));
+            }
+        });
+        paths.retain(|p| !listed.has(p) && !listed.items.range(p.clone()..).next().is_some_and(|l| l.starts_with(p)));
+        let used = last_used(&paths);
+        let item = |(path, used): (PathBuf, i64)| {
+            if used + OLD > now || self.walker.progress.is_stopped() {
+                return None;
+            }
+            let usage = self.measure(&path)?;
+            let used = used.max(usage.newest);
+            if usage.bytes == 0 || used + OLD > now {
+                return None;
+            }
+            let mut item = self.item(path, Category::OldDownloads, usage)?;
+            item.last_used = Some(used);
+            Some(item)
+        };
+        paths.into_par_iter().zip(used).filter_map(item).collect()
+    }
+
+    fn large(&self, files: &[Found], listed: &Listed) -> Vec<Item> {
+        let wanted = |f: &&Found| f.usage.bytes >= LARGE && !listed.has(&f.path);
+        let mut items: Vec<Item> = files.iter().filter(wanted).filter_map(|f| self.item(f.path.clone(), Category::LargeFiles, f.usage)).collect();
+        let paths: Vec<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
+        for (item, used) in items.iter_mut().zip(last_used(&paths)) {
+            item.last_used = Some(used.max(item.usage.newest));
+        }
+        items
+    }
+}
+
+/// Goes through `folder`, which must be the home folder or lie in it.
+pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker, now: i64) -> Report {
+    let scan = Scan { home: &places.home, machine, walker };
+    let mut report = Report::default();
+    // A folder that can't be resolved for lack of permission is kept, so that listing it reports it.
+    let real = |folder: &Path| folder.canonicalize().map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == folder);
+    if !folder.starts_with(scan.home) || !real(folder) {
+        return report;
+    }
+    let Files { found: files, blocked } = scan.gather(folder, false);
+    report.blocked = blocked;
+    let downloads = scan.home.join("Downloads");
+    let downloads = Some(downloads.as_path()).filter(|d| d.starts_with(folder) && real(d));
+
+    let is_shot = |f: &&Found| !f.built && f.name().is_some_and(is_picture);
+    let progress = &walker.progress;
+    // Copies, large files and old downloads are a step each.
+    progress.expect(photos::steps(files.iter().filter(is_shot).count()) + 3);
+    let copies = scan.copies(&files, downloads);
+    progress.step();
+    let extra: BTreeSet<&Path> = copies.iter().map(|i| i.path.as_path()).collect();
+    let is_extra = |path: &Path| path.ancestors().any(|a| extra.contains(a));
+    let similar = scan.similar(files.iter().filter(is_shot).filter(|f| !is_extra(&f.path)).map(|f| (f.path.clone(), f.len)).collect());
+
+    let mut listed = Listed::default();
+    for item in copies.iter().chain(&similar) {
+        listed.items.insert(item.path.clone());
+        listed.kept.extend(item.kept.as_ref().map(|k| k.path.clone()));
+    }
+    let old = downloads.map(|d| scan.old(d, &listed, now)).unwrap_or_default();
+    progress.step();
+    listed.items.extend(old.iter().map(|i| i.path.clone()));
+    let large = scan.large(&files, &listed);
+    progress.step();
+
+    report.items = [copies, similar, old, large].concat();
+    report.blocked.sort();
+    report.items.sort_by(|a, b| b.usage.bytes.cmp(&a.usage.bytes).then(a.path.cmp(&b.path)));
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::walk::Kind::File;
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
+    const DAY: i64 = 24 * 60 * 60;
+
+    struct Home(Places, #[allow(dead_code)] tempfile::TempDir);
+
+    impl Home {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            Self(Places { home: dir.path().canonicalize().unwrap(), user_cache: None }, dir)
+        }
+        fn at(&self, file: &str) -> PathBuf {
+            self.0.home.join(file)
+        }
+        fn put(&self, file: &str, byte: u8, len: usize) {
+            let p = self.at(file);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, vec![byte; len]).unwrap();
+        }
+        /// What is found some days from now: kind, path, whether it comes selected, and what stays for it.
+        fn found(&self, folder: &str, days: i64) -> Vec<(Category, String, bool, String)> {
+            let now = crate::now() as i64 + days * DAY;
+            let folder = if folder.is_empty() { self.0.home.clone() } else { self.at(folder) };
+            let report = scan(&self.0, &folder, &Machine::default(), &Walker::default(), now);
+            let name = |p: &Path| p.strip_prefix(&self.0.home).unwrap().to_str().unwrap().to_owned();
+            let kept = |i: &Item| i.kept.as_ref().map(|k| name(&k.path)).unwrap_or_default();
+            let mut got: Vec<_> = report.items.iter().map(|i| (i.category, name(&i.path), i.selected_by_default(), kept(i))).collect();
+            got.sort();
+            got
+        }
+    }
+
+    fn row(category: Category, path: &str, picked: bool, kept: &str) -> (Category, String, bool, String) {
+        (category, path.into(), picked, kept.into())
+    }
+
+    #[test]
+    fn finds_large_files_but_not_inside_other_peoples_things() {
+        let h = Home::new();
+        let len = LARGE as usize;
+        h.put("Movies/film.mov", 1, len + 1);
+        h.put("work/package.json", 1, 10);
+        h.put("work/logs/server.log", 2, len + 2);
+        h.put("Movies/short.mov", 3, len - 100_000);
+        for (i, closed) in ["Library/x", ".cache/x", "work/node_modules/x", "Big.app/x", "go/pkg/x"].into_iter().enumerate() {
+            h.put(closed, 4, len + 10 + i);
+        }
+        h.put("rust/target/CACHEDIR.TAG", 1, 10);
+        h.put("rust/target/debug/app", 5, len + 20);
+        symlink(h.at("Movies"), h.at("link")).unwrap();
+        let large = |path| row(Category::LargeFiles, path, false, "");
+        assert_eq!(h.found("", 0), [large("Movies/film.mov"), large("work/logs/server.log")]);
+        assert_eq!(h.found("Movies", 0), [large("Movies/film.mov")]);
+        assert_eq!(h.found("link", 0), []);
+        assert_eq!(h.found("missing", 0), []);
+    }
+
+    #[test]
+    fn copies_in_projects_are_left_alone_and_one_always_stays() {
+        let h = Home::new();
+        for path in ["Documents/bill.pdf", "Downloads/bill.pdf", "Downloads/mail/bill.pdf", "shop/bill.pdf", "shop/sub/bill 2.pdf"] {
+            h.put(path, 1, 200_000);
+        }
+        h.put("shop/composer.json", 1, 10);
+        // What an app has a list of never goes, but a copy of it elsewhere can.
+        h.put("Music/Music/Media/song.mp3", 3, 200_000);
+        h.put("Music/Music/Media/song 1.mp3", 3, 200_000);
+        h.put("Music/song.mp3", 3, 200_000);
+        // A project's file lying loose in Downloads doesn't make Downloads a project.
+        h.put("Downloads/index.html", 1, 10);
+        h.put("Documents/a/lib.dylib", 2, 200_000);
+        h.put("Documents/b/lib.dylib", 2, 200_000);
+        let copy = |path, picked, kept| row(Category::Duplicates, path, picked, kept);
+        let want = [
+            copy("Documents/bill.pdf", false, "shop/bill.pdf"),
+            copy("Downloads/bill.pdf", true, "shop/bill.pdf"),
+            copy("Downloads/mail/bill.pdf", false, "shop/bill.pdf"),
+            copy("Music/song.mp3", false, "Music/Music/Media/song.mp3"),
+        ];
+        assert_eq!(h.found("", 0), want);
+
+        // The files of a folder that is a copy as a whole aren't listed again.
+        h.put("Downloads/set/a.bin", 7, 300_000);
+        h.put("Downloads/set (1)/a.bin", 7, 300_000);
+        assert_eq!(h.found("Downloads", 0), [copy("Downloads/mail/bill.pdf", false, "Downloads/bill.pdf"), copy("Downloads/set (1)", false, "Downloads/set")]);
+    }
+
+    #[test]
+    fn old_downloads_are_those_nobody_touched() {
+        let h = Home::new();
+        h.put("Downloads/note.txt", 1, 100);
+        h.put("Downloads/.hidden", 1, 100);
+        h.put("Downloads/set/a.txt", 1, 100);
+        h.put("Downloads/film.mov", 2, LARGE as usize + 5);
+        h.put("Downloads/disc/film.iso", 3, LARGE as usize + 6);
+        h.put("Documents/note.txt", 1, 100);
+        let film = row(Category::LargeFiles, "Downloads/film.mov", false, "");
+        assert_eq!(h.found("Downloads", 29), [row(Category::LargeFiles, "Downloads/disc/film.iso", false, ""), film.clone()]);
+        // A large file is listed as such; one in an old folder goes with its folder.
+        let old = |path| row(Category::OldDownloads, path, false, "");
+        assert_eq!(h.found("", 31), [film, old("Downloads/disc"), old("Downloads/note.txt"), old("Downloads/set")]);
+        assert_eq!(h.found("Documents", 31), []);
+
+        // A folder isn't kept from the list by a file in it that has a copy elsewhere.
+        h.put("Downloads/site/index.php", 1, 100);
+        h.put("Downloads/site/logo.png", 5, 200_000);
+        h.put("Downloads/logo.png", 5, 200_000);
+        let found = h.found("Downloads", 31);
+        assert!(found.contains(&old("Downloads/site")), "{found:?}");
+        assert!(found.contains(&row(Category::Duplicates, "Downloads/logo.png", true, "Downloads/site/logo.png")), "{found:?}");
+        fs::remove_dir_all(h.at("Downloads/site")).unwrap();
+        fs::remove_file(h.at("Downloads/logo.png")).unwrap();
+
+        // Somebody worked in the folder since.
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(20 * DAY as u64);
+        fs::File::open(h.at("Downloads/set/a.txt")).unwrap().set_modified(later).unwrap();
+        assert_eq!(h.found("Downloads", 31).len(), 3);
+    }
+
+    #[test]
+    fn a_name_with_more_parts_is_not_inside_another() {
+        let h = Home::new();
+        h.put("Downloads/a/x", 1, 10);
+        h.put("Downloads/a.b/x", 1, 10);
+        let mut names = Vec::new();
+        list_dir(&h.at("Downloads"), |e| names.push((e.kind == File, e.name.to_owned()))).unwrap();
+        assert_eq!(names.len(), 2);
+        assert_eq!(h.found("", 31).len(), 2);
+    }
+}
