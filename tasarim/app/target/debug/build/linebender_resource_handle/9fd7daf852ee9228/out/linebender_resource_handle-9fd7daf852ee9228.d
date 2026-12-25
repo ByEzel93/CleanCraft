@@ -1,0 +1,9 @@
+/Users/ezel/Documents/Craft Anything/cleanmymac-5/app/target/debug/build/linebender_resource_handle/9fd7daf852ee9228/out/linebender_resource_handle-9fd7daf852ee9228.d: /Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/lib.rs /Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/blob.rs /Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/font.rs
+
+/Users/ezel/Documents/Craft Anything/cleanmymac-5/app/target/debug/build/linebender_resource_handle/9fd7daf852ee9228/out/liblinebender_resource_handle-9fd7daf852ee9228.rlib: /Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/lib.rs /Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/blob.rs /Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/font.rs
+
+/Users/ezel/Documents/Craft Anything/cleanmymac-5/app/target/debug/build/linebender_resource_handle/9fd7daf852ee9228/out/liblinebender_resource_handle-9fd7daf852ee9228.rmeta: /Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/lib.rs /Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/blob.rs /Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/font.rs
+
+/Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/lib.rs:
+/Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/blob.rs:
+/Users/ezel/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/linebender_resource_handle-0.1.1/src/font.rs:

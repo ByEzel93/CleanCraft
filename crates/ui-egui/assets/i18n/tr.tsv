@@ -1,0 +1,459 @@
+# CleanCraft Türkçe arayüz metinleri. Biçim: İngilizce<TAB>Türkçe.
+Smart Care	Akıllı Bakım
+Cleanup	Temizlik
+Protection	Koruma
+Performance	Performans
+Applications	Uygulamalar
+My Clutter	Dağınıklık
+Disk Map	Disk Haritası
+Cloud	Bulut
+Cloud Cleanup	Bulut Temizliği
+My Tools	Araçlarım
+My Activity	Etkinliğim
+Mail Cleanup	E-posta Temizliği
+Browser Care	Tarayıcı Bakımı
+Scan	Tara
+Stop	Durdur
+Run	Çalıştır
+Start Over	Baştan Başla
+Back	Geri
+Review	İncele
+Review and Remove	İncele ve Kaldır
+Done	Bitti
+Review the Rest	Kalanları İncele
+Show Log	Kaydı Göster
+Hide Log	Kaydı Gizle
+Search…	Ara…
+Smart Select	Akıllı Seç
+All	Tümü
+None	Hiçbiri
+By Size	Boyuta Göre
+By Name	Ada Göre
+Selected	Seçilen
+Nothing matches your search	Aramana uyan bir şey yok
+waiting…	bekliyor…
+scanning…	taranıyor…
+working…	yapılıyor…
+skipped	atlandı
+finished	tamamlandı
+Other items	Diğer öğeler
+used	kullanılıyor
+New	Yeni
+Cancel	Vazgeç
+Keep Going	Devam Et
+Stop before the scan is finished?	Tarama bitmeden durdurulsun mu?
+The results so far won't be kept.	Şu ana kadar bulunanlar saklanmaz.
+Stop the running work?	Çalışan işler durdurulsun mu?
+Some items will stay where they are.	Bazı öğeler temizlenmeden kalır.
+Clear the results and start over?	Sonuçlar silinip baştan başlansın mı?
+The current scan results aren't saved.	Şu anki tarama sonuçları kaydedilmez.
+No tool matches your search. Try another word.	Aramana uyan araç yok. Başka bir kelime dene.
+Soon	Yakında
+Show in Finder	Finder'da Göster
+Quick maintenance that takes care of the essentials.	Temel işleri tek dokunuşla halleden hızlı bakım.
+Quick Scan	Hızlı Tarama
+Developer Leftovers	Geliştirici Artıkları
+Trash first, always	Her Zaman Önce Çöp Sepeti
+Looking at your Mac…	Bilgisayarına bakılıyor…
+Ready. Here is what we found:	İşler hazır. Bak neler bulduk:
+Taking care of it…	Bakım yapılıyor…
+All taken care of!	Bakım tamam!
+to clean up	temizlenecek
+Clear out files you don't need, so your Mac has room to breathe.	Gereksiz dosyaları temizle, bilgisayarın hızlansın ve yer açılsın.
+System Junk	Sistem Çöpü
+AI Leftovers	Yapay Zekâ Artıkları
+Mail Attachments	Posta Ekleri
+Installer Images	Kurulum Dosyaları
+Trash Bins	Çöp Kutuları
+Looking for junk…	Çöpler aranıyor…
+A scan only looks. Nothing moves until you choose it.	Tarama yalnızca bakar. Sen seçmeden hiçbir şey taşınmaz.
+{} of unneeded files found	{} gereksiz dosya bulundu
+Review All Junk	Bütün Çöpleri İncele
+Clearing the junk…	Çöpler temizleniyor…
+Cleanup finished!	Temizlik tamam!
+moved to the Trash. Empty it to free the space.	Çöp Sepeti'ne taşındı. Boşaltınca yer açılır.
+Spotless!	Tertemiz!
+There are no unneeded files to clean up.	Temizlenecek gereksiz dosya yok.
+Clean Up	Temizle
+items	öğe
+Move {} to the Trash?	{} Çöp Sepeti'ne taşınsın mı?
+You can put items back from the Trash until you empty it.	Çöp Sepeti'ni boşaltana kadar öğeleri geri alabilirsin.
+Caches, logs, damaged settings and old backups. Apps rebuild the caches they need.	Önbellekler, günlükler, bozuk ayarlar ve eski yedekler. Önbellek kendini yeniler.
+What Xcode, simulators, package managers and builds leave behind.	Xcode'dan, simülatörlerden, paket yöneticilerinden ve derlemelerden kalanlar.
+What AI tools leave behind, and the models they downloaded.	Yapay zekâ araçlarının geride bıraktıkları ve indirdiği modeller.
+Attachments you opened in Mail, saved to the disk.	Mail'de açılıp diske inmiş ekler.
+Disk images and installers waiting in Downloads and on the Desktop.	İndirilenler'de ve masaüstünde bekleyen kurulum dosyaları.
+Empty the Trash in Finder when you are sure.	Emin olduğunda Çöp Sepeti'ni Finder'dan boşalt.
+In use	Kullanımda
+Check first	Önce bak
+Right-click to show it in Finder.	Finder'da göstermek için sağ tıkla.
+App caches	Uygulama önbelleği
+Logs	Günlük
+Xcode leftovers	Xcode kalıntısı
+Developer tools	Geliştirici aracı
+AI tool leftovers	Yapay zekâ artığı
+Damaged settings files	Bozuk ayar dosyası
+Old iPhone and iPad backups	Eski iPhone/iPad yedeği
+Local AI models	Yapay zekâ modeli
+Attachments opened in Mail	Posta eki
+Installer images	Kurulum dosyası
+Extra copies	Fazla kopya
+Large files	Büyük dosya
+Old downloads	Eski indirme
+Similar pictures	Benzer resim
+identical copies in Downloads	İndirilenler'deki birebir kopyalar
+This one stays: {}	Bu kalıyor: {}
+Orphaned launch agents	Sahipsiz başlangıç öğesi
+Trash	Çöp Sepeti
+Check your Mac for threats and weak spots.	Bilgisayarını tehditlere ve güvenlik açıklarına karşı kontrol et.
+Set Up the Scan	Taramayı Ayarla
+Malware Removal	Zararlı Temizliği
+Privacy Check	Gizlilik Kontrolü
+App Permissions	Uygulama İzinleri
+Keep your Mac at its best with the maintenance it needs.	Önerilen bakımlarla bilgisayarın hep en iyi halinde kalsın.
+Maintenance Tasks	Bakım İşleri
+Login Items	Açılışta Çalışanlar
+Background Items	Arka Plan İşleri
+Manage your apps: uninstall, update, or clear what old ones left.	Uygulamalarını yönet: kaldır, güncelle ya da eski artıklarını sil.
+App Uninstaller	Uygulama Kaldırma
+App Updates	Uygulama Güncelleme
+App Leftovers	Geride Kalanlar
+Go through your files and cut the clutter in a few clicks.	Dosyalarını elden geçir, birkaç tıkla dağınıklığı azalt.
+Home Folder	Ana Klasör
+Downloads	İndirilenler
+Pictures	Resimler
+Desktop	Masaüstü
+Documents	Belgeler
+Movies	Filmler
+Music	Müzik
+Large Files	Büyük Dosyalar
+Duplicates	Kopyalar
+Similar Photos	Benzer Fotoğraflar
+Files over 50 MB, with the last sign that somebody used them.	50 MB'tan büyük dosyalar ve en son ne zaman kullanılmış göründükleri.
+What nobody touched in Downloads for 30 days.	İndirilenler'de 30 gündür kimsenin dokunmadıkları.
+Pictures that look alike. The one with the most detail stays.	Birbirine benzeyen resimler. En ayrıntılı olanı kalır.
+The same file more than once, compared byte by byte. One always stays.	Birden çok yerde duran aynı dosya. Bayt bayt karşılaştırılır, biri hep kalır.
+Going through your files…	Dosyalarına bakılıyor…
+{} of files to go through	Elden geçirilecek {} dosya var
+Review All Files	Tüm Dosyaları İncele
+Moving your choices…	Seçtiklerin taşınıyor…
+Less clutter!	Dağınıklık azaldı!
+Nicely tidy!	Derli toplu!
+No large, old or repeated files here.	Burada büyük, eski ya da tekrar eden dosya yok.
+Move to Trash	Çöpe Taşı
+Stays	Kalıyor
+today	bugün
+yesterday	dün
+{} days ago	{} gün önce
+a month ago	bir ay önce
+{} months ago	{} ay önce
+a year ago	bir yıl önce
+{} years ago	{} yıl önce
+See what takes the most space on the disk and free some quickly.	Diskte en çok neyin yer kapladığını gör ve hızlıca yer aç.
+Main Disk	Ana Disk
+Choose a Folder…	Klasör Seç…
+Visual Disk Map	Görsel Disk Haritası
+Forgotten Files	Gizli Kalmış Dosyalar
+Large Folders	Büyük Klasörler
+Tidy your cloud files, free space and keep your storage in check.	Bulut dosyalarını topla, yer aç ve depolamanı kontrol altında tut.
+Add a Cloud Account	Bulut Hesabı Ekle
+Empty your inbox and leave the newsletters you don't want.	Gelen kutunu boşalt, istemediğin bültenlerden çık.
+Promotions	Tanıtım Postaları
+Newsletters	Bülten Abonelikleri
+Old Mail	Eski Postalar
+Small tools for a single job: clean, protect, and maintain in a few clicks.	Tek bir işe odaklı küçük araçlar: temizle, koru, birkaç tıkla bakım yap.
+Manage tabs, cut memory use and keep your browser quick.	Sekmeleri yönet, bellek kullanımını azalt, tarayıcın akıcı çalışsın.
+Learn More	Daha Fazla
+Screen Wipe Mode	Ekran Silme Modu
+Turns the whole screen black, so you can wipe it without pressing anything by mistake.	Ekranını silerken tuşlara yanlışlıkla basılmasın diye her şeyi karartır.
+Open	Aç
+Find what AI tools left behind and the models they downloaded.	Yapay zekâ araçlarının geride bıraktıklarını ve indirdiği modelleri bul.
+Find and remove files left by apps you uninstalled.	Kaldırılmış uygulamalardan kalan dosyaları bul ve sil.
+Keep up with the newest versions of your apps.	Uygulamalarının en yeni sürümlerini takip et.
+Duplicate Finder	Kopya Bulucu
+Find extra copies of the same file.	Aynı dosyanın fazladan kopyalarını bul.
+See nearly identical shots side by side and remove the extras.	Neredeyse aynı kareleri yan yana gör, fazlaları sil.
+Malware Finder	Zararlı Bulucu
+Look for threats hiding on your Mac.	Bilgisayarında gizlenen tehditleri ara.
+Go over who can use the camera, microphone and files.	Kamera, mikrofon ve dosya izinlerini gözden geçir.
+Run the suggested maintenance in one go.	Önerilen bakım işlerini tek seferde çalıştır.
+See what takes up the disk, drawn as bubbles.	Diskte neyin yer kapladığını kürelerle gör.
+Next	İleri
+Start	Başla
+See what slows your browser down	Tarayıcını ne yavaşlatıyor, gör
+How much memory and processor each tab uses, side by side.	Her sekmenin ne kadar bellek ve işlemci kullandığı yan yana görünür.
+Close old and duplicate tabs	Eski ve kopya sekmeleri kapat
+Tabs you haven't looked at for a long time are put away in one click.	Uzun süredir bakmadığın sekmeler tek tıkla toplanır.
+All tabs in one place	Bütün sekmeler tek yerde
+Search, sort and find the one you want right away.	Ara, sırala ve istediğini hemen bul.
+You stay in control	Kontrol hep sende
+It only makes suggestions and closes nothing without your say.	Yalnızca öneride bulunur, onayın olmadan hiçbir şeyi kapatmaz.
+Back to My Tools	Araçlara dön
+Time Saved	Kazanılan Zaman
+Cleaned Space	Temizlenen Alan
+Malware Scans	Zararlı Taraması
+Space Freed in the Cloud	Bulutta Açılan Yer
+No cleanups yet	Henüz temizlik yapılmadı
+{} cleanups so far	Şimdiye kadar {} temizlik
+Suggestions	Öneriler
+Give Full Disk Access	Tam Disk Erişimi ver
+{} folders couldn't be opened.	{} klasör açılamadı.
+{} folders couldn't be opened. See the bell.	{} klasör açılamadı, zile bak.
+Empty the Trash	Çöp Sepeti'ni boşalt
+{} is waiting in the Trash.	Çöpte {} dosya bekliyor.
+Scan your Mac	Bilgisayarını tara
+See which files you don't need.	Hangi dosyalar gereksiz, gör.
+Nothing to suggest	Şimdilik öneri yok
+New suggestions appear here.	Yeni öneriler burada görünür.
+{} items stayed where they were	{} öğe yerinde kaldı
+{} moved to the Trash	{} Çöp Sepeti'ne taşındı
+You can wipe your screen	Ekranını silebilirsin
+Click or press Esc to leave	Çıkmak için tıkla ya da Esc'ye bas
+The work stopped unexpectedly. Scan again to see the current state.	İşlem beklenmedik şekilde durdu. Güncel durumu görmek için yeniden tara.
+This cleanup couldn't be added to your activity.	Bu temizlik etkinliğine eklenemedi.
+outside the folder its rule covers	kuralın kapsadığı klasörün dışında
+a parent folder points somewhere else	üst klasör başka bir yere yönleniyor
+changed since the scan	taramadan sonra değişmiş
+no longer there	artık yok
+opened since the scan	taramadan sonra açılmış
+the other one is gone or was changed	öbürü yok olmuş ya da değişmiş
+file name is not valid text	dosya adı geçerli metin değil
+This has to stay: macOS or an app needs it, or it is locked.	Bu kalmalı: macOS'a ya da bir uygulamaya lazım, ya da kilitli.
+This folder stays. Open it to pick what is inside.	Bu klasör kalır. Açıp içinden seçebilirsin.
+Measuring every folder…	Klasörler ölçülüyor…
+Moved out of the way!	Yer açıldı!
+Nothing to show	Gösterilecek bir şey yok
+Nothing in this folder takes up space.	Bu klasörde yer kaplayan bir şey yok.
+Smaller items	Küçük öğeler
+Each of them is too small to list.	Her biri listelenemeyecek kadar küçük.
+Hidden space	Görünmeyen alan
+Snapshots, swap files and folders that only macOS can look into.	Anlık görüntüler, takas dosyaları ve yalnızca macOS'un bakabildiği klasörler.
+The Disk Map will show what is in this folder.	Disk Haritası bu klasörün içini gösterecek.
+Choose	Seç
+Picked on the Disk Map	Disk Haritası'nda seçilenler
+Looking through your apps…	Uygulamalar taranıyor…
+Apps, their updates and what old ones left. Only the question about updates goes online.	Uygulamalara, güncellemelere ve artıklara bakılıyor. İnternete yalnızca güncellemeler sorulur.
+{} to look through in your apps	Uygulamalarda {} incelenebilir
+Manage My Apps	Uygulamalarımı Yönet
+Sorting out your apps…	Uygulamalar düzenleniyor…
+All sorted out!	İş tamam!
+Nothing to sort out	Burada yapılacak bir şey yok
+There are no apps, leftovers or installers here.	Uygulama, artık ya da kurulum dosyası yok.
+Apply	Uygula
+Apps go together with their files. You can put them back from the Trash until you empty it.	Uygulamalar kendi dosyalarıyla birlikte gider. Çöp Sepeti'ni boşaltana kadar geri alabilirsin.
+Unused Apps	Kullanılmayanlar
+You haven't opened these for six months, but they take up space.	Bunları altı aydır açmadın ama yer kaplıyorlar.
+Other Apps	Diğer Uygulamalar
+All the others. An app goes together with its own files.	Kalan bütün uygulamalar. Her biri kendi dosyalarıyla birlikte gider.
+Left Behind	Geride Kalanlar
+Files of apps that are no longer on this Mac.	Bu Mac'te artık olmayan uygulamalardan kalan dosyalar.
+Updates	Güncellemeler
+New versions are out. An app updates itself once it is open, or in the App Store.	Yeni sürümleri çıktı. Güncelleme uygulamanın kendisinde ya da App Store'da yapılır.
+Update	Güncelle
+Remove	Kaldır
+apps	uygulama
+updates	güncelleme
+Remove in Finder	Finder'da kaldır
+Caches	Önbellek
+Settings	Ayarlar
+App data	Uygulama verisi
+and {} more	ve {} tane daha
+Goes with it:	Onunla birlikte gidenler:
+Stays, because only an administrator can remove it:	Kalanlar (yalnızca yönetici kaldırabilir):
+An administrator installed it. Finder asks for the password when you drag it to the Trash.	Bunu yönetici kurmuş. Çöp Sepeti'ne sürükleyince Finder parola sorar.
+left by removed apps	silinen uygulamalardan kalan
+Finish the update in the window that opens.	Güncellemeyi açılan pencerede tamamla.
+Updates couldn't be checked. Is this Mac online?	Güncellemelere bakılamadı. İnternet bağlı mı?
+Allow removing apps	Uygulama kaldırmaya izin ver
+Turn on CleanCraft under App Management.	Uygulama Yönetimi'nde CleanCraft'ı aç.
+Unused apps	Kullanılmayan uygulamalar
+Apps	Uygulamalar
+Left by removed apps	Silinen uygulamalardan kalanlar
+macOS didn't allow it	macOS izin vermedi
+Looking at what runs on your Mac…	Sistem inceleniyor…
+Getting the maintenance ready and listing what starts by itself.	Hızlandıracak işler hazırlanıyor, kendiliğinden başlayanlar listeleniyor.
+See Everything	Bütün İşleri Gör
+Working on it…	İşler çalışıyor…
+All done!	İşler bitti!
+finished without a problem	başarıyla tamamlandı
+tasks	iş
+Go ahead with {}?	{} yapılsın mı?
+macOS asks for your password if a task needs it. What you stop from starting stays on your Mac.	Gereken iş için şifreni macOS sorar. Açılışını kapattığın uygulamalar silinmez, yerinde kalır.
+Forget remembered web addresses	Ad çözümleme önbelleğini boşalt
+Empties the DNS cache. Helps when a site won't open although it works elsewhere.	Hatırlanan site adreslerini (DNS) sıfırlar. Başka yerde açılan bir site sende açılmıyorsa işe yarar.
+Speed up Mail	Postayı hızlandır
+Packs Mail's index, so mailboxes open and search faster. Your mail isn't touched.	Mail'in dizinini toparlar; posta kutuları ve arama hızlanır. Postalarına dokunulmaz.
+Build the search index anew	Aramayı yeniden dizinle
+For when search gives wrong results. It takes hours, and until then search finds little. macOS also forgets when you last opened your apps.	Arama yanlış sonuç veriyorsa. Saatler sürer, bitene kadar arama az şey bulur. macOS uygulamaları en son ne zaman açtığını da unutur.
+Repair the rights to your home folder	Ev klasörünün izinlerini onar
+For when you can't open or save your own files. macOS gives you the usual rights again.	Kendi dosyalarını açamıyor ya da kaydedemiyorsan. macOS olağan izinleri geri verir.
+Asks for your password	Şifre ister
+Last run: {}	Son çalışma: {}
+Quit Mail first	Önce Mail'i kapat
+Running	Çalışıyor
+Opens at login	Açılışta başlar
+Starts at login	Açılışta başlar
+Starts from time to time	Ara sıra başlar
+Starts when needed	Gerekince başlar
+Runs {}	Çalıştırdığı: {}
+Not running now	Şu an çalışmıyor
+Your weekly maintenance is ready. Run it in one go.	Haftalık bakım işlerin hazır, tek seferde çalıştır.
+This week's maintenance is done. You can run it again if you like.	Bu haftanın bakımı tamam. İstersen yine çalıştırabilirsin.
+These start for everyone or from inside an app. Only System Settings can switch them off.	Bunlar herkes için ya da bir uygulamanın içinden başlar. Yalnızca Sistem Ayarları'ndan kapanır.
+Weekly Maintenance	Haftalık Bakım
+Apps that open by themselves when you log in.	Bilgisayar açılınca kendiliğinden başlayan uygulamalar.
+Helpers that work without a window. Stop those you don't need.	Sen görmesen de çalışan yardımcı programlar. Gerekmeyeni durdur.
+programs	program
+In System Settings	Sistem Ayarları'nda
+No maintenance is due. Here is what starts by itself:	Önerilen iş yok. Kendiliğinden başlayanlar burada:
+One suggested task is ready	Önerilen 1 iş hazır
+{} suggested tasks are ready	Önerilen {} iş hazır
+to run · asks for your password	çalıştırılacak · şifre ister
+CleanCraft wants to run the maintenance you chose.	CleanCraft seçtiğin bakım işlerini çalıştırmak istiyor.
+{} tasks weren't done	{} iş yapılamadı
+needs the password	şifre verilmedi
+quit Mail first	önce Mail'i kapat
+only for your own home folder	yalnızca kendi ev klasörün için
+didn't finish	tamamlanamadı
+Malware	Zararlı Yazılım
+Browser data	Tarayıcı verileri
+Browser Data	Tarayıcı Verileri
+Delete what browsers remember, for privacy and space.	Yer açmak ve gizliliğini korumak için tarayıcıların hatırladıklarını sil.
+Cookies	Çerezler
+You will have to sign in to websites again.	Sitelere yeniden giriş yapman gerekir.
+History and downloads	Geçmiş ve indirme listesi
+Browsing history	Gezinme geçmişi
+If this browser syncs, its history comes back from your account.	Bu tarayıcı eşitleme yapıyorsa geçmiş hesabından geri gelir.
+Download history	İndirme geçmişi
+Only the list goes. The files you downloaded stay.	Yalnızca liste gider. İndirdiğin dosyalar kalır.
+Search and form entries	Arama ve form kayıtları
+What you typed into search fields and forms is no longer suggested.	Arama kutularına ve formlara yazdıkların artık önerilmez.
+Last open tabs	Son açık sekmeler
+The tabs that were open last won't come back.	En son açık olan sekmeler geri gelmez.
+{} entries	{} kayıt
+{} profiles	{} profil
+Quit {} first	Önce {} uygulamasını kapat
+The app has to ask again for what you take back.	Uygulama, geri aldığın izin için yeniden sormak zorunda kalır.
+Can only be changed in System Settings.	Yalnızca Sistem Ayarları'ndan değişir.
+System Integrity Protection	Sistem Bütünlüğü Koruması
+Programs can change parts of macOS. It is switched on from the recovery system.	Programlar macOS'in parçalarını değiştirebilir. Kurtarma sisteminden açılır.
+Check of new apps	Yeni uygulamaların denetimi
+Apps open without macOS checking where they come from.	macOS uygulamaların nereden geldiğine bakmadan açıyor.
+Security updates	Güvenlik güncellemeleri
+macOS doesn't fetch security updates and new malware rules by itself.	macOS güvenlik güncellemelerini ve yeni zararlı kurallarını kendiliğinden almıyor.
+Disk encryption (FileVault)	Disk şifreleme (FileVault)
+Whoever has your Mac in their hands can read the disk without your password.	Mac'ini eline geçiren, şifreni bilmeden diski okuyabilir.
+Firewall	Güvenlik duvarı
+Apps can take connections from the network without asking you.	Uygulamalar sana sormadan ağdan bağlantı kabul edebilir.
+Off	Kapalı
+threats	tehdit
+The malware rules of macOS couldn't be read, so nothing was checked.	macOS'in zararlı yazılım kuralları okunamadı, bu yüzden hiçbir şey denetlenmedi.
+Remove these soon to stay safe.	Korunmak için bunları en kısa zamanda kaldır.
+{} files compared with the malware rules of macOS. None of them is a threat.	{} dosya macOS'in zararlı yazılım kurallarıyla karşılaştırıldı. Tehdit yok.
+See who can use the camera, the microphone, the screen and your files.	Kameraya, mikrofona, ekrana ve dosyalarına kimlerin eriştiğine bak.
+See who can use the screen, the keyboard and your files. macOS shows the camera and microphone only in System Settings.	Ekrana, klavyeye ve dosyalarına kimlerin eriştiğine bak. macOS kamera ve mikrofonu yalnızca Sistem Ayarları'nda gösteriyor.
+Recent documents	Son belgeler
+Recent apps	Son uygulamalar
+Recent servers	Son sunucular
+Empties the list in the Apple menu. The files and apps themselves stay.	Apple menüsündeki listeyi boşaltır. Dosyalar ve uygulamalar yerinde kalır.
+Clear the traces of the documents and apps you opened last.	Son açtığın belge ve uygulamaların izlerini temizle.
+Recent Items	Son Kullanılanlar
+Clear	Temizle
+lists	liste
+These protections of macOS are off. Switch them on in System Settings.	macOS'in bu korumaları kapalı. Sistem Ayarları'ndan açabilirsin.
+Protections That Are Off	Kapalı Korumalar
+settings	ayar
+Here is what your Mac remembers and allows:	Mac'inin hatırladıkları ve izin verdikleri:
+No threats found. Your privacy, if you like:	Tehdit yok. İstersen gizliliğini düzenle:
+One threat found	1 tehdit bulundu
+{} threats found	{} tehdit bulundu
+to remove	kaldırılacak
+Deep scan	Derin tarama
+Takes longer, looks in every folder.	Daha uzun sürer, her klasöre bakar.
+Look at mail attachments	Posta eklerine bak
+What came with your mails is checked too.	Gelen ekler de taranır.
+Look at connected disks	Bağlı disklere bak
+External disks and memory sticks.	Harici diskler ve bellekler.
+Looking for threats…	Tehditler aranıyor…
+Your programs are compared with the malware rules of macOS. Nothing leaves your Mac.	Programların macOS'in zararlı yazılım kurallarıyla karşılaştırılıyor. Hiçbir şey Mac'inden çıkmaz.
+Review What Was Found	Bulunanları İncele
+Removing your choices…	Seçtiklerin kaldırılıyor…
+Removed!	Kaldırma tamam!
+Your Mac is safe	Bilgisayarın güvende
+No malware or weak spots were found.	Zararlı yazılım ya da açık bulunamadı.
+Remove {}?	{} kaldırılsın mı?
+Files go to the Trash, where you can get them back. Permissions and recent items are gone at once.	Dosyalar Çöp Sepeti'ne gider, oradan geri alabilirsin. İzinler ve son kullanılanlar hemen silinir.
+this month	bu ay
+files checked	dosya denetlendi
+Last removed	Son kaldırılanlar
+Camera	Kamera
+Microphone	Mikrofon
+Screen Recording	Ekran kaydı
+Sound Recording	Ses kaydı
+Full Disk Access	Tam disk erişimi
+Accessibility	Erişilebilirlik
+Input Monitoring	Klavye izleme
+Typing and Clicking	Yazma ve tıklama
+Remote Control	Uzaktan denetim
+Desktop Folder	Masaüstü klasörü
+Documents Folder	Belgeler klasörü
+Downloads Folder	İndirilenler klasörü
+Network Disks	Ağ diskleri
+Removable Disks	Takılan diskler
+Contacts	Kişiler
+Calendar	Takvim
+Reminders	Anımsatıcılar
+Photos	Fotoğraflar
+Speech Recognition	Konuşma tanıma
+Bluetooth	Bluetooth
+Controlling Other Apps	Başka uygulamaları yönetme
+only in System Settings	yalnızca Sistem Ayarları'ndan
+Couldn't check for malware	Zararlı yazılım denetlenemedi
+no threats found	tehdit yok
+couldn't be checked	denetlenemedi
+Nothing had to be removed so far	Şimdiye dek kaldırılan yok
+No file is opened	Hiçbir dosya açılmaz
+Looking through your cloud…	Bulutun taranıyor…
+Looking for large files. None of them is opened or downloaded.	Büyük dosyalara bakılıyor. Hiçbiri açılmıyor, indirilmiyor.
+Taking care of your cloud files…	Bulut dosyaların toparlanıyor…
+Your cloud is tidier!	Bulutun toparlandı!
+What you remove goes to the cloud's own Trash and disappears from all your devices. Copies only leave this Mac.	Kaldırdıkların bulutun kendi çöp kutusuna gider ve bütün cihazlarından kaybolur. Kopyalar yalnızca bu Mac'ten silinir.
+No cloud on this Mac	Bu Mac'te bulut yok
+Install the app of your cloud and sign in. Its folder then shows up here.	Bulutunun uygulamasını kurup giriş yap. Klasörü sonra burada görünür.
+Nothing large so far	Şimdilik büyük dosya yok
+The cloud didn't list all of its folders yet. Scan again to go on.	Bulut klasörlerinin hepsini daha göstermedi. Sürdürmek için yeniden tara.
+The cloud didn't list {} folders yet. Scan again to go on.	Bulut {} klasörü daha göstermedi. Sürdürmek için yeniden tara.
+How did you keep it this tidy?	Nasıl bu kadar düzenli tuttun?
+There are no large files in this cloud.	Bu bulutta büyük dosya yok.
+removed from the cloud	buluttan kaldırıldı
+only in the cloud now	artık yalnızca bulutta
+tidied up in the cloud and on this Mac	bulutta ve bu Mac'te toparlandı
+Shared	Paylaşılan
+Files over 50 MB that are only in the cloud. Removing one removes it everywhere.	50 MB'tan büyük, yalnızca bulutta duran dosyalar. Kaldırdığın dosya bütün cihazlarından gider.
+The cloud has these too. Left there, they free space on this Mac.	Bunlar bulutta da var. Yalnızca orada kalırlarsa bu Mac'te yer açılır.
+Large Cloud Files	Büyük Bulut Dosyaları
+Also on This Mac	Bu Mac'te de Duranlar
+Leave in the Cloud	Buluta Bırak
+1 cloud file to look at	Gözden geçirilecek 1 bulut dosyası
+{} cloud files to look at	Gözden geçirilecek {} bulut dosyası
+Signed in on this Mac	Bu Mac'teki hesap
+Large files in the cloud	Buluttaki büyük dosyalar
+Local copies of cloud files	Bulut dosyalarının yerel kopyaları
+not safely in the cloud	bulutta güvende değil
+macOS kept it on this Mac	macOS bu Mac'te tuttu
+This cloud looks empty	Bu bulut boş görünüyor
+If it shouldn't be, open its app and scan again.	Boş olmamalıysa uygulamasını açıp yeniden tara.
+Jan	Oca
+Feb	Şub
+Mar	Mar
+Apr	Nis
+May	May
+Jun	Haz
+Jul	Tem
+Aug	Ağu
+Sep	Eyl
+Oct	Eki
+Nov	Kas
+Dec	Ara
+h	sa
+min	dk

@@ -1,0 +1,66 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+# internal
+cleancraft-core = { path = "crates/core" }
+cleancraft-engine = { path = "crates/engine" }
+cleancraft-ui-egui = { path = "crates/ui-egui" }
+# The design: pages, buttons and icons drawn in code (see crates/buton3d/README.md).
+buton3d = { path = "crates/buton3d", features = ["egui"] }
+
+# external
+eframe = "0.38"
+egui = "0.38"
+egui-winit = { version = "0.38", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+clap = { version = "4", features = ["derive"] }
+rayon = "1"
+libc = "0.2"
+plist = "1"
+# Runs the malware rules that come with macOS (YARA), in pure Rust.
+boreal = { version = "1.4", default-features = false, features = ["hash"] }
+# The version that plist uses too.
+quick-xml = "0.42"
+serde_json = "1"
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+sys-locale = "0.3"
+tempfile = "3"
+
+[workspace.lints.clippy]
+cognitive_complexity = "deny"
+too_many_arguments = "deny"
+wildcard_imports = "deny"
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+indexing_slicing = "deny"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Buttons and pictures are drawn on the processor, so keep them quick in a plain build too.
+[profile.dev.package.buton3d]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

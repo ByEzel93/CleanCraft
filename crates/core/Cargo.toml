@@ -1,0 +1,13 @@
+[package]
+name = "cleancraft-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "Cleanup rules, categories and sizes. No I/O."
+
+[lints]
+workspace = true
+
+[dependencies]

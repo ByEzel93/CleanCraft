@@ -1,0 +1,159 @@
+//! What My Clutter looks for in a person's own files, and what it leaves alone. The sizes and the 30
+//! days were compared with CleanMyMac (MECHANICS.md); the lists were written for CleanCraft.
+
+/// Files that take at least this much of the disk are large.
+pub const LARGE: u64 = 50_000_000;
+/// Downloads nobody touched for this many seconds are old: 30 days.
+pub const OLD: i64 = 30 * 24 * 60 * 60;
+
+/// What the names in a folder say about it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ground {
+    #[default]
+    Open,
+    /// Somebody builds or runs something here. Equal files and pictures in it are there for a reason.
+    Project,
+    /// A tool filled it and can fill it again. Not a person's files.
+    Tool,
+}
+
+const TOOLS: &[&str] = &["CACHEDIR.TAG", "pyvenv.cfg", "conda-meta"];
+
+const PROJECTS: &[&str] = &[
+    ".git",
+    ".hg",
+    ".idea",
+    ".svn",
+    ".vscode",
+    "AndroidManifest.xml",
+    "CMakeLists.txt",
+    "Cargo.toml",
+    "Dockerfile",
+    "Gemfile",
+    "Makefile",
+    "PG_VERSION",
+    "Package.swift",
+    "artisan",
+    "build.gradle",
+    // Web sites keep smaller versions of their pictures in one.
+    "cache",
+    "composer.json",
+    "docker-compose.yml",
+    "go.mod",
+    "ibdata1",
+    "index.htm",
+    "index.html",
+    "index.php",
+    "manage.py",
+    "manifest.json",
+    "node_modules",
+    "package.json",
+    "pom.xml",
+    "pubspec.yaml",
+    "pyproject.toml",
+    "requirements.txt",
+    "setup.py",
+    "tsconfig.json",
+    "wp-config.php",
+];
+
+/// Folders that are one thing to their owner: apps, libraries of other apps, virtual machines.
+const PACKAGES: &[&str] = &[
+    "aplibrary",
+    "app",
+    "backupbundle",
+    "band",
+    "bundle",
+    "fcpbundle",
+    "framework",
+    "imovielibrary",
+    "kext",
+    "key",
+    "logicx",
+    "migratedphotolibrary",
+    "mpkg",
+    "musiclibrary",
+    "numbers",
+    "pages",
+    "parallels",
+    "photolibrary",
+    "photoslibrary",
+    "pkg",
+    "plugin",
+    "pvm",
+    "rtfd",
+    "sparsebundle",
+    "theater",
+    "tvlibrary",
+    "utm",
+    "vmwarevm",
+    "xcarchive",
+    "xcassets",
+    "xcodeproj",
+];
+
+const PICTURES: &[&str] = &["bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "tif", "tiff", "webp"];
+
+/// Files that programs and web pages look for in their own folder.
+const PARTS: &[&str] = &[
+    "a", "class", "cpp", "crt", "css", "dll", "dylib", "eot", "go", "h", "htm", "html", "jar", "java", "js", "json", "map", "node", "o", "pak", "pem", "php",
+    "py", "pyi", "rb", "rs", "so", "svg", "swift", "ts", "wasm", "woff", "woff2", "xml",
+];
+
+fn ends_in(name: &str, list: &[&str]) -> bool {
+    name.rsplit_once('.').is_some_and(|(stem, ext)| !stem.is_empty() && list.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+}
+
+/// What one name says about the folder it lies in.
+pub fn ground(name: &str) -> Ground {
+    let named = |list: &[&str]| list.iter().any(|n| n.eq_ignore_ascii_case(name));
+    match () {
+        () if named(TOOLS) => Ground::Tool,
+        () if named(PROJECTS) || ends_in(name, &["csproj", "dll", "sln", "xcodeproj"]) => Ground::Project,
+        () => Ground::Open,
+    }
+}
+
+/// Folders nobody has to look into, by their name.
+pub fn is_closed(folder: &str) -> bool {
+    folder.starts_with('.') || folder == "node_modules" || is_package(folder)
+}
+
+/// A folder that is one thing to its owner.
+pub fn is_package(folder: &str) -> bool {
+    ends_in(folder, PACKAGES)
+}
+
+/// Raw camera files aren't pictures here: they look like the finished one next to them on purpose.
+pub fn is_picture(file: &str) -> bool {
+    ends_in(file, PICTURES)
+}
+
+/// Part of a program or a web page rather than something a person keeps. So is a file whose name says nothing.
+pub fn is_part(file: &str) -> bool {
+    ends_in(file, PARTS) || file.rsplit_once('.').is_none_or(|(stem, _)| stem.is_empty())
+}
+
+/// Folders in the home folder that are never a project or a tool's, whatever lies loose in them.
+pub const OPEN_FOLDERS: &[&str] = &["", "Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public"];
+/// Folders in the home folder that belong to macOS or to a tool.
+pub const CLOSED_FOLDERS: &[&str] = &["Library", "Applications", "go/pkg"];
+/// Folders in the home folder where an app keeps files it has a list of.
+pub const APP_FOLDERS: &[&str] = &["Movies/CapCut", "Movies/TV", "Music/Audio Music Apps", "Music/GarageBand", "Music/Music", "Music/iTunes"];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_say_what_they_are() {
+        assert_eq!(
+            ["CACHEDIR.TAG", "package.json", "Shop.xcodeproj", "holiday.jpg"].map(ground),
+            [Ground::Tool, Ground::Project, Ground::Project, Ground::Open]
+        );
+        assert!(is_closed(".config") && is_closed("Photos Library.photoslibrary") && is_closed("Notes.APP"));
+        assert!(!is_closed("2026 Holiday") && !is_closed("app"));
+        assert!(is_picture("a.HEIC") && !is_picture("a.dng") && !is_picture("jpg"));
+        assert!(is_part("index.php") && is_part("16384") && !is_part("bill.pdf"));
+    }
+}

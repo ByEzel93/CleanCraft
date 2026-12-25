@@ -1,0 +1,21 @@
+[package]
+name = "cleancraft-ui-egui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+description = "CleanCraft's egui shell: theme tokens, translations and panels"
+
+[lints]
+workspace = true
+
+[dependencies]
+cleancraft-core = { workspace = true }
+cleancraft-engine = { workspace = true }
+buton3d = { workspace = true }
+egui = { workspace = true }
+sys-locale = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
