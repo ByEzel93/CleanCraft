@@ -1,18 +1,23 @@
 //! Module 1, Cleanup: finds removable files. Scanning never changes anything on disk.
-use crate::apps::{self, Parts, Piece};
+use crate::apps::{self, Parts, Piece, Take};
 use crate::browsers;
+use crate::icons;
 use crate::judge;
-use crate::machine::{Machine, Places};
+use crate::machine::{Machine, Places, ask_as_administrator};
 use crate::photos::Picture;
+use crate::prefs::{Care, Prefs};
 use crate::progress::Progress;
 use crate::protection::{Malware, malware};
-use crate::remove::{FileId, RemoveError, leave_in_cloud, move_to_trash};
-use crate::startup::{self, Chore};
+use crate::remove::{FileId, Handover, RemoveError, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash};
+use crate::startup::{self, Chore, Tuned};
+use crate::thin;
 use crate::threats::{self, Look};
 use crate::twins::{self, Twin};
 use crate::updates::Update;
-use crate::walk::{Entry, Kind, Usage, Walker, list_dir};
-use cleancraft_core::{Base, CHROMIUM_CACHES, Category, Pick, RULES, Rule, Safety, is_apple};
+use crate::walk::{Entry, Kind, Usage, Walker, list_dir, other_disks};
+use cleancraft_core::apps::Holds;
+use cleancraft_core::startup::Task;
+use cleancraft_core::{Base, CHROMIUM_CACHES, Category, Pick, RULES, Rule, Safety, is_apple, is_kept_cache};
 use rayon::prelude::*;
 use std::collections::HashSet;
 use std::io::ErrorKind;
@@ -25,6 +30,8 @@ pub struct Kept {
     pub path: PathBuf,
     pub id: FileId,
     pub picture: Option<Arc<Picture>>,
+    /// Whether it could go as well, if the extra one stayed.
+    pub free: bool,
 }
 
 impl Kept {
@@ -60,28 +67,64 @@ pub struct Item {
 }
 
 impl Item {
-    /// Trash is only reported: emptying it is permanent, so that stays with Finder. An open app or browser writes
-    /// its files again, and some things can only be removed by an administrator.
+    /// An open app or browser writes its files again, and an open project needs what was built in it. What goes for
+    /// good has to be out of use too.
     pub fn removable(&self) -> bool {
-        let guarded = || self.parts.as_ref().is_some_and(|p| p.guarded);
         match self.category {
-            Category::Trash => false,
-            Category::BrowserData | Category::LocalCopies => !self.in_use,
+            _ if self.goes_for_good() => !self.in_use,
+            Category::BrowserData | Category::LocalCopies | Category::AppExtras | Category::Projects => !self.in_use,
             // It is stopped first.
-            Category::Threats | Category::CloudFiles => !guarded(),
-            c => !(c.is_app() && (self.in_use || guarded())),
+            Category::Threats => true,
+            Category::CloudFiles => !self.is_guarded(),
+            c => !(c.is_app() && self.in_use),
         }
+    }
+    /// Whether it is deleted instead of going to the Trash: it already lies there, or it can't be moved.
+    pub fn goes_for_good(&self) -> bool {
+        self.category == Category::Trash || self.is_simulator_system()
+    }
+    /// A system that Xcode's simulators run. macOS keeps them where only Xcode's own tool can remove them.
+    pub fn is_simulator_system(&self) -> bool {
+        self.category == Category::Xcode && (self.path.starts_with("/System") || self.path.starts_with("/Library/Developer/CoreSimulator"))
+    }
+    fn is_guarded(&self) -> bool {
+        self.parts.as_ref().is_some_and(|p| p.guarded)
+    }
+    /// Whether macOS asks for a password before it goes.
+    pub fn needs_password(&self) -> bool {
+        self.take() != Take::OnlyFiles && self.is_guarded() && self.category != Category::CloudFiles
+    }
+    pub fn take(&self) -> Take {
+        self.parts.as_ref().map(|p| p.take).unwrap_or_default()
+    }
+    /// The bytes that go, which are fewer when a part stays.
+    pub fn weight(&self) -> u64 {
+        let Some(parts) = self.parts.as_ref().filter(|p| p.take != Take::Everything) else { return self.usage.bytes };
+        let all: u64 = parts.with.iter().map(|p| p.bytes).sum();
+        let own = if parts.take == Take::OnlyFiles { 0 } else { self.usage.bytes.saturating_sub(all) };
+        own + parts.with.iter().filter(|p| parts.takes(p)).map(|p| p.bytes).sum::<u64>()
+    }
+    /// What goes with it when somebody gives the password.
+    pub fn shared(&self) -> &[Piece] {
+        self.parts.as_ref().map_or(&[], |p| &p.shared)
     }
     /// What goes to the Trash with it.
     pub fn with(&self) -> &[Piece] {
         self.parts.as_ref().map_or(&[], |p| &p.with)
     }
+    /// What AI tools leave is never picked for a person, on no page: they should see first what they lose.
     pub fn selected_by_default(&self) -> bool {
-        self.safety == Safety::Safe && (!self.in_use || self.category == Category::Threats)
+        !matches!(self.category, Category::AiTools | Category::AiModels)
+            && self.safety == Safety::Safe
+            && (!self.in_use || self.category == Category::Threats || self.goes_while_open())
+    }
+    /// Caches and logs go while their app runs. What it has open stays, and so does the folder itself.
+    fn goes_while_open(&self) -> bool {
+        matches!(self.category, Category::AppCaches | Category::Logs) && !self.is_guarded()
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Report {
     /// Largest first.
     pub items: Vec<Item>,
@@ -150,8 +193,12 @@ fn wanted(pick: Pick, e: &Entry<'_>) -> bool {
         Pick::Named(names) => solid && named(names),
         Pick::Chromium => solid && named(CHROMIUM_CACHES),
         Pick::Files(exts) => e.kind == Kind::File && has_ext(exts),
+        // `keybagd.log.0`, `wifi.log.3.bz2`: nobody writes to a numbered one any more.
+        Pick::ClosedLogs => {
+            e.kind == Kind::File && e.name.to_str().and_then(|n| n.split_once(".log.")).is_some_and(|(_, end)| end.starts_with(|c: char| c.is_ascii_digit()))
+        }
         Pick::DeadAgents | Pick::BrokenPreferences => e.kind == Kind::File && has_ext(&["plist"]),
-        Pick::OldBackups | Pick::DeadSimulators => e.kind == Kind::Dir,
+        Pick::OldBackups | Pick::DeadSimulators | Pick::OldKegs => e.kind == Kind::Dir,
     };
     fits && !e.is_mount && !named(&[".DS_Store", ".localized"])
 }
@@ -163,17 +210,20 @@ fn judge(root: &Root, path: &Path, home: &Path, machine: &Machine) -> Option<Str
         Pick::DeadAgents => judge::is_dead_agent(path),
         Pick::BrokenPreferences => judge::is_broken_preference(path),
         Pick::OldVersions(link) => judge::is_old_version(path, &home.join(link)),
+        Pick::OldKegs => judge::is_old_keg(path),
         Pick::OldBackups => return judge::old_backup(path),
         Pick::DeadSimulators => {
             let dead = machine.dead_simulators.contains(name.as_ref());
             return dead.then(|| judge::simulator_name(path).unwrap_or_else(|| name.into_owned()));
         }
         Pick::Attachments => return Some(judge::attachment_name(path).unwrap_or_else(|| name.into_owned())),
-        Pick::Children | Pick::Files(_) | Pick::Named(_) | Pick::Chromium => true,
+        Pick::Children | Pick::ClosedLogs | Pick::Files(_) | Pick::Named(_) | Pick::Chromium => true,
     };
+    // Caches and logs are often named after the id of their app.
+    let known = |id: &str| if matches!(root.rule.category, Category::AppCaches | Category::Logs) { icons::known_name(id) } else { None };
     junk.then(|| match &root.app {
-        Some(app) if *app != name => format!("{app} · {name}"),
-        _ => name.into_owned(),
+        Some(app) if *app != name => format!("{} · {name}", known(app).as_deref().unwrap_or(app)),
+        _ => known(&name).unwrap_or_else(|| name.into_owned()),
     })
 }
 
@@ -186,6 +236,7 @@ pub(crate) fn usage(path: &Path, meta: &std::fs::Metadata, walker: &Walker) -> U
 fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Walker) -> Option<Item> {
     let rule = root.rule;
     let label = judge(root, &path, home, machine)?;
+    walker.progress.look_at(&label);
     let meta = path.symlink_metadata().ok()?;
     let id = FileId::of(&path).ok()?;
     let usage = usage(&path, &meta, walker);
@@ -193,28 +244,42 @@ fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Wal
         return None;
     }
     let name = path.file_name()?.to_string_lossy();
-    // Apple's own caches can hold sync state, so a person decides about those.
-    let apple = rule.category == Category::AppCaches && (is_apple(&name) || root.app.as_deref().is_some_and(is_apple));
+    let everyones = matches!(rule.base, Base::Shared | Base::SystemLog | Base::Users);
+    // The pictures of all icons, and what macOS notes about itself, are its own business.
+    let own = name == "com.apple.iconservices.store" || (is_apple(&name) && rule.category != Category::SystemCaches);
+    if everyones && (usage.bytes == 0 || own) {
+        return None;
+    }
+    // Some of Apple's own caches hold sync state, so a person decides about those.
+    let apple = rule.category == Category::AppCaches && (is_kept_cache(&name) || root.app.as_deref().is_some_and(is_kept_cache));
     let safety = match rule.pick {
         _ if apple => Safety::Review,
         Pick::Attachments if judge::is_untouched(&path) => Safety::Safe,
         _ => rule.safety,
     };
     let in_use = root.busy || machine.runs(&name) || machine.uses(&path);
-    Some(Item {
+    let mut item = Item {
         in_use,
         label,
         safety,
         category: rule.category,
-        path,
         root: root.path.clone(),
         usage,
         id,
         kept: None,
         last_used: None,
         picture: None,
-        parts: None,
-    })
+        parts: (everyones && !apps::can_move(&path)).then(|| Box::new(Parts { guarded: true, ..Parts::default() })),
+        path,
+    };
+    if item.in_use && item.goes_while_open() {
+        // Only what can go is promised.
+        match item.usage.bytes.saturating_sub(machine.held_bytes(&item.path)) {
+            0 => item.safety = Safety::Review,
+            loose => item.usage.bytes = loose,
+        }
+    }
+    Some(item)
 }
 
 /// The extra copies in Downloads. A folder may be one somebody works in, so a person decides about those.
@@ -229,7 +294,7 @@ fn extras(places: &Places, machine: &Machine, walker: &Walker, blocked: &mut Vec
         }
         Vec::new()
     });
-    let item = |Twin { path, kept, is_dir }: Twin| {
+    let item = |Twin { path, kept, kept_free, is_dir }: Twin| {
         let usage = usage(&path, &path.symlink_metadata().ok()?, walker);
         if usage.bytes < twins::SMALLEST {
             return None;
@@ -242,7 +307,7 @@ fn extras(places: &Places, machine: &Machine, walker: &Walker, blocked: &mut Vec
             in_use: machine.uses(&path),
             usage,
             id: FileId::of(&path).ok()?,
-            kept: Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: None }),
+            kept: Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: None, free: kept_free }),
             last_used: None,
             picture: None,
             parts: None,
@@ -259,7 +324,15 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
 
     for rule in RULES.iter().filter(|r| of(r.category)) {
         let base = match rule.base {
-            Base::Home => &places.home,
+            Base::Home => places.home.as_path(),
+            Base::Shared if places.is_real() => Path::new("/Library"),
+            Base::SystemLog if places.is_real() => Path::new("/private/var/log"),
+            Base::Users if places.is_real() => Path::new("/Users"),
+            Base::Homebrew if places.is_real() => match ["/opt/homebrew", "/usr/local"].map(Path::new).into_iter().find(|p| p.join("Cellar").is_dir()) {
+                Some(folder) => folder,
+                None => continue,
+            },
+            Base::Shared | Base::SystemLog | Base::Users | Base::Homebrew => continue,
             Base::UserCache => match &places.user_cache {
                 Some(cache) => cache,
                 None => continue,
@@ -277,7 +350,8 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
                     paths.push(child);
                 }
             });
-            if matches!(listed, Err(e) if e.kind() == ErrorKind::PermissionDenied) {
+            // Full Disk Access wouldn't open a folder that belongs to the system.
+            if matches!(listed, Err(e) if e.kind() == ErrorKind::PermissionDenied && rule.base != Base::Users) {
                 blocked.push(path.clone());
             }
             if !paths.is_empty() {
@@ -286,8 +360,30 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
                 found.push((Root { rule, path, app, busy }, paths));
             }
         }
+        if rule.category == Category::Trash && places.is_real() {
+            found.extend(other_trashes(rule));
+        }
     }
     found
+}
+
+/// A person's own Trash on each connected disk, with what lies in it.
+fn other_trashes(rule: &'static Rule) -> Vec<(Root, Vec<PathBuf>)> {
+    let look = |disk: PathBuf| {
+        let path = disk.join(".Trashes").join(startup::user().to_string());
+        // Not somebody else's place by way of a link.
+        path.canonicalize().ok().filter(|real| *real == path)?;
+        let mut paths = Vec::new();
+        list_dir(&path, |e| {
+            if wanted(rule.pick, &e) {
+                paths.push(path.join(e.name));
+            }
+        })
+        .ok()?;
+        let app = disk.file_name().map(|n| n.to_string_lossy().into_owned());
+        (!paths.is_empty()).then_some((Root { rule, path, app, busy: false }, paths))
+    };
+    other_disks().into_iter().filter_map(look).collect()
 }
 
 /// Installers waiting in Downloads and on the Desktop, for the Applications page.
@@ -297,84 +393,153 @@ pub(crate) fn installers(places: &Places, machine: &Machine, walker: &Walker, bl
     items.collect()
 }
 
-pub fn scan(places: &Places, machine: &Machine, walker: &Walker) -> Report {
+fn simulator_systems(machine: &Machine) -> impl Iterator<Item = Item> {
+    let in_use = machine.runs("com.apple.iphonesimulator");
+    machine.runtimes.iter().filter_map(move |r| {
+        Some(Item {
+            root: r.path.parent()?.to_path_buf(),
+            label: r.name.clone(),
+            category: Category::Xcode,
+            safety: Safety::Review,
+            in_use,
+            usage: Usage { bytes: r.bytes, files: 1, ..Usage::default() },
+            id: FileId::of(&r.path).ok()?,
+            path: r.path.clone(),
+            kept: None,
+            last_used: None,
+            picture: None,
+            parts: None,
+        })
+    })
+}
+
+/// Smart Care's scan. What `prefs` leaves out isn't looked for at all.
+pub fn scan(places: &Places, machine: &Machine, walker: &Walker, prefs: &Prefs) -> Report {
+    scan_in_turn(places, machine, walker, prefs, Vec::new, |_| {})
+}
+
+/// The same, one part after the other, each with the whole Mac at its hands. That takes no longer than all at once, and
+/// a person sees what is going on. `newer` gives the updates once they are known; `tell` gets the report as it is
+/// after each part.
+pub(crate) fn scan_in_turn(
+    places: &Places,
+    machine: &Machine,
+    walker: &Walker,
+    prefs: &Prefs,
+    newer: impl FnOnce() -> Vec<Update>,
+    mut tell: impl FnMut(&Report),
+) -> Report {
     let mut report = Report::default();
-    let mut found = gather(places, machine, |_| true, &mut report.blocked);
-    let found: Vec<(&Root, PathBuf)> = found.iter_mut().flat_map(|(root, paths)| std::mem::take(paths).into_iter().map(|p| (&*root, p))).collect();
-    // Looking for copies is one more step, and so are what removed apps left and malware.
-    walker.progress.expect(found.len() + 3);
-    let mut blocked = Vec::new();
-    let left = || {
-        let left = apps::leftovers(places, machine, walker, crate::history::now() as i64);
-        walker.progress.step();
-        left
-    };
-    let known = || {
-        let known = malware(places, machine, walker, Look::default(), false);
-        walker.progress.step();
-        known
-    };
-    let look = || {
-        rayon::join(
-            || {
-                let measured = found.into_par_iter().filter_map(|(root, path)| {
-                    let item = look(root, path, &places.home, machine, walker);
-                    walker.progress.step();
-                    item
-                });
-                rayon::join(|| measured.collect::<Vec<Item>>(), left)
-            },
-            || {
-                let copies = extras(places, machine, walker, &mut blocked);
-                walker.progress.step();
-                copies
-            },
-        )
-    };
-    let (((mut items, left), copies), Malware { items: threats, blocked: shut, checked }) = rayon::join(look, known);
-    // An extra copy of an installer is listed as the copy it is.
-    let twice: HashSet<&PathBuf> = copies.iter().map(|i| &i.path).collect();
-    items.retain(|i| !twice.contains(&i.path));
-    items.extend(copies);
-    let twice: HashSet<PathBuf> = items.iter().map(|i| i.path.clone()).collect();
-    items.extend(left.into_iter().filter(|i| !twice.contains(&i.path)));
-    // Something harmful is nothing else besides.
-    items.retain(|i| !threats.iter().any(|t| i.path.starts_with(&t.path)));
-    items.extend(threats);
-    report.chores = startup::chores(places, machine, crate::history::now() as i64);
-    report.items = items;
-    report.blocked.extend(blocked);
-    report.blocked.extend(shut);
-    report.unchecked = checked.is_none();
-    report.blocked.sort();
-    report.blocked.dedup();
-    report.items.sort_by(|a, b| b.usage.bytes.cmp(&a.usage.bytes).then(a.path.cmp(&b.path)));
+    let mut newer = Some(newer);
+    let progress = &walker.progress;
+    for (turn, care) in Care::ALL.into_iter().enumerate().filter(|(_, care)| !prefs.leave.contains(care)) {
+        if progress.is_stopped() {
+            break;
+        }
+        progress.begin(turn, 1);
+        match care {
+            Care::Cleanup => report.items = junk(places, machine, walker, prefs, &mut report.blocked),
+            Care::Protection => {
+                let Malware { items: threats, blocked, checked } = malware(places, machine, walker, Look::default());
+                // Something harmful is nothing else besides.
+                report.items.retain(|i| !threats.iter().any(|t| i.path.starts_with(&t.path)));
+                report.items.extend(threats);
+                report.blocked.extend(blocked);
+                report.unchecked = checked.is_none();
+            }
+            Care::Performance => report.chores = startup::chores(places, machine, crate::history::now() as i64),
+            Care::Applications => {
+                progress.expect_more(1);
+                let left = apps::leftovers(places, machine, walker, crate::history::now() as i64);
+                progress.step();
+                let known: Vec<PathBuf> = report.items.iter().map(|i| i.path.clone()).collect();
+                let threats: Vec<PathBuf> = report.items.iter().filter(|i| i.category == Category::Threats).map(|i| i.path.clone()).collect();
+                let new = |i: &Item| !known.contains(&i.path) && !threats.iter().any(|t| i.path.starts_with(t));
+                report.items.extend(left.into_iter().filter(new));
+                report.updates = newer.take().map(|newer| newer()).unwrap_or_default();
+            }
+            Care::Clutter => {
+                let mut copies = extras(places, machine, walker, &mut report.blocked);
+                copies.retain(|c| !report.items.iter().any(|i| i.category == Category::Threats && c.path.starts_with(&i.path)));
+                // An extra copy of an installer is listed as the copy it is.
+                report.items.retain(|i| !copies.iter().any(|c| c.path == i.path));
+                report.items.extend(copies);
+            }
+        }
+        progress.step();
+        report.blocked.sort();
+        report.blocked.dedup();
+        report.items.sort_by(|a, b| b.usage.bytes.cmp(&a.usage.bytes).then(a.path.cmp(&b.path)));
+        tell(&report);
+    }
     report
+}
+
+/// What the Cleanup page is about.
+fn junk(places: &Places, machine: &Machine, walker: &Walker, prefs: &Prefs, blocked: &mut Vec<PathBuf>) -> Vec<Item> {
+    let wanted = |c| !prefs.skip.contains(&c);
+    let mut found = gather(places, machine, wanted, blocked);
+    let found: Vec<(&Root, PathBuf)> = found.iter_mut().flat_map(|(root, paths)| std::mem::take(paths).into_iter().map(|p| (&*root, p))).collect();
+    // What apps carry for others is one more step; the last one is taken by whoever asked.
+    walker.progress.expect(found.len() + 2);
+    let (mut items, extras) = rayon::join(
+        || {
+            let measured = found.into_par_iter().filter_map(|(root, path)| {
+                let item = look(root, path, &places.home, machine, walker);
+                walker.progress.step();
+                item
+            });
+            measured.collect::<Vec<Item>>()
+        },
+        || {
+            let extras = if wanted(Category::AppExtras) { thin::scan(places, machine, walker) } else { Vec::new() };
+            walker.progress.step();
+            extras
+        },
+    );
+    items.extend(extras);
+    items.extend(simulator_systems(machine).filter(|_| wanted(Category::Xcode)));
+    items
 }
 
 #[derive(Debug, Default)]
 pub struct Outcome {
     pub moved: Vec<Item>,
     pub failed: Vec<(Item, RemoveError)>,
+    /// The tasks that ran with the same password.
+    pub ran: Tuned,
 }
 
-/// Moves the given items to the Trash; ones already there are skipped, and so is what an app started
-/// to use after the scan. For an extra one it is checked once more that the other one is still there.
+/// Moves the given items to the Trash; ones already there are deleted for good. What an app started
+/// to use after the scan is skipped. For an extra one it is checked once more that the other one is still there.
 /// When it is asked to stop, the items it hasn't reached stay where they are and are in neither list.
+/// What needs an administrator's password comes at the end, all at once; `question` is what macOS says when it asks.
 /// `machine` must be fresh.
-pub fn clean(mut items: Vec<Item>, machine: &Machine, progress: &Progress) -> Outcome {
+pub fn clean(items: Vec<Item>, machine: &Machine, question: &str, progress: &Progress) -> Outcome {
+    clean_and_run(items, &[], machine, question, progress)
+}
+
+/// The same. Tasks that need the password run where the files do that need it, so nobody types it twice.
+pub(crate) fn clean_and_run(mut items: Vec<Item>, tasks: &[Task], machine: &Machine, question: &str, progress: &Progress) -> Outcome {
     let mut out = Outcome::default();
     progress.expect(items.len());
     // Copies come last: by then it is settled whether the other one stayed.
     items.sort_by_key(|i| i.category);
+    // Items that need the password themselves, and files for everyone of an item that is already gone.
+    let (mut guarded, mut shared): (Vec<Item>, Vec<(Item, Piece)>) = Default::default();
     for item in items.into_iter().filter(Item::removable) {
         if progress.is_stopped() {
             break;
         }
         let extra = |p: &Piece| item.category == Category::AppLeftovers && machine.uses(&p.path);
+        let loose = item.goes_while_open() && item.path.is_dir() && (item.in_use || machine.uses(&item.path));
         let opened = match item.category {
             // Nobody has to close a threat: it is stopped.
             Category::Threats => false,
+            _ if loose => false,
+            _ if item.goes_while_open() => !item.in_use && machine.holds(&item.path),
+            // Somebody went to work on it.
+            Category::Projects => machine.uses(&item.root),
             _ => !item.in_use && (machine.uses(&item.path) || item.with().iter().any(extra) || browsers::reopened(&item, machine)),
         };
         let alone = item.kept.as_ref().is_some_and(|kept| !kept.still_stands_for(&item, progress));
@@ -389,23 +554,95 @@ pub fn clean(mut items: Vec<Item>, machine: &Machine, progress: &Progress) -> Ou
             if item.category == Category::Threats {
                 threats::stop(&item);
             }
-            take(item, &mut out);
+            match item.category {
+                Category::AppExtras => match thin::slim(&item, progress) {
+                    Ok(bytes) => out.moved.push(Item { usage: Usage { bytes, ..item.usage }, ..item }),
+                    Err(e) => out.failed.push((item, e)),
+                },
+                _ if item.goes_for_good() => match delete(&item, machine, progress) {
+                    Ok(()) => out.moved.push(item),
+                    Err(e) => out.failed.push((item, e)),
+                },
+                _ if item.needs_password() => guarded.push(item),
+                _ if loose => match move_loose_to_trash(&item.path, &item.root, item.id, |p| machine.holds(p)) {
+                    Ok(()) => out.moved.push(item),
+                    Err(e) => out.failed.push((item, e)),
+                },
+                _ => {
+                    let own = item.path.clone();
+                    // Without the app or its data, what is there for everyone stays too.
+                    let pieces: Vec<Piece> = if item.take() == Take::Everything { item.shared().to_vec() } else { Vec::new() };
+                    let rest = Item { parts: None, ..item.clone() };
+                    take(item, None, &mut out);
+                    if out.moved.last().is_some_and(|i| i.path == own) {
+                        shared.extend(pieces.into_iter().map(|p| (rest.clone(), p)));
+                    }
+                }
+            }
         }
         progress.step();
+    }
+    if !progress.is_stopped() {
+        with_password(guarded, shared, tasks, question, progress, &mut out);
     }
     out
 }
 
+fn delete(item: &Item, machine: &Machine, progress: &Progress) -> Result<(), RemoveError> {
+    if item.category == Category::Trash {
+        return delete_from_trash(&item.path, &item.root, item.id);
+    }
+    let system = machine.runtimes.iter().find(|r| r.path == item.path).ok_or(RemoveError::Gone)?;
+    delete_simulator_system(&system.id, &item.path, &item.root, item.id, progress)
+}
+
+fn with_password(guarded: Vec<Item>, shared: Vec<(Item, Piece)>, tasks: &[Task], question: &str, progress: &Progress, out: &mut Outcome) {
+    let own = guarded.iter().map(|i| (i.path.as_path(), i.root.as_path(), i.id));
+    let pieces = guarded.iter().flat_map(Item::shared).chain(shared.iter().map(|s| &s.1)).map(|p| (p.path.as_path(), p.root.as_path(), p.id));
+    let things: Vec<_> = own.chain(pieces).collect();
+    let Some(home) = std::env::home_dir().filter(|_| !things.is_empty() || !tasks.is_empty()) else { return };
+    let plan = Handover::new(&things, &home.join(".Trash"));
+    let script = startup::script(tasks) + &plan.script;
+    let answer = if script.is_empty() { None } else { ask_as_administrator(&script, question, progress) };
+    out.ran = startup::endings(tasks, answer.as_ref());
+    let mut ends = plan.end(answer.as_ref()).into_iter();
+    let firsts: Vec<_> = ends.by_ref().take(guarded.len()).collect();
+    let mut later: Vec<(Item, Piece)> = Vec::new();
+    for (item, end) in guarded.into_iter().zip(firsts) {
+        let rest = Item { parts: None, ..item.clone() };
+        later.extend(item.shared().iter().map(|p| (rest.clone(), p.clone())));
+        take(item, Some(end), out);
+    }
+    for ((item, piece), end) in later.into_iter().chain(shared).zip(ends) {
+        match end {
+            Ok(()) => {
+                if let Some(whole) = out.moved.iter_mut().find(|i| i.path == item.path) {
+                    whole.usage.bytes += piece.bytes;
+                    whole.parts.get_or_insert_default().with.push(piece);
+                }
+            }
+            Err(RemoveError::Gone) => {}
+            Err(e) => {
+                out.failed.push((Item { path: piece.path, root: piece.root, id: piece.id, usage: Usage { bytes: piece.bytes, ..Usage::default() }, ..item }, e))
+            }
+        }
+    }
+}
+
 /// Moves one item with everything that goes with it. An app whose own folder stays keeps its files; of
-/// what a removed app left, each part goes for itself.
-fn take(mut item: Item, out: &mut Outcome) {
-    let Parts { with, about, .. } = item.parts.take().map(|p| *p).unwrap_or_default();
-    let own = item.usage.bytes.saturating_sub(with.iter().map(|p| p.bytes).sum());
-    let first = Piece { path: item.path.clone(), root: item.root.clone(), id: item.id, bytes: own };
+/// what a removed app left, each part goes for itself. `first` is how the item itself ended, if that was already tried.
+fn take(mut item: Item, mut first_end: Option<Result<(), RemoveError>>, out: &mut Outcome) {
+    let mut parts = item.parts.take().map(|p| *p).unwrap_or_default();
+    let own = item.usage.bytes.saturating_sub(parts.with.iter().map(|p| p.bytes).sum());
+    let with: Vec<Piece> = std::mem::take(&mut parts.with).into_iter().filter(|p| parts.takes(p)).collect();
+    let Parts { about, take, .. } = parts;
+    let first = Piece { path: item.path.clone(), root: item.root.clone(), id: item.id, bytes: own, holds: Holds::Data };
+    let first = (take != Take::OnlyFiles).then_some(first);
     let mut moved: Vec<Piece> = Vec::new();
-    for piece in std::iter::once(first).chain(with) {
+    for piece in first.into_iter().chain(with) {
         let whole = piece.path == item.path;
         let gone = match item.category {
+            _ if whole && first_end.is_some() => first_end.take().unwrap_or(Ok(())),
             Category::LocalCopies => leave_in_cloud(&piece.path, &piece.root, piece.id),
             _ => move_to_trash(&piece.path, &piece.root, piece.id).map(drop),
         };
@@ -425,9 +662,11 @@ fn take(mut item: Item, out: &mut Outcome) {
     let bytes = moved.iter().map(|p| p.bytes).sum();
     let mut moved = moved.into_iter();
     if let Some(first) = moved.next() {
-        let parts = Parts { with: moved.collect(), about, ..Parts::default() };
+        // The app that stays stands for its files.
+        let path = if take == Take::OnlyFiles { item.path.clone() } else { first.path };
+        let parts = Parts { with: moved.collect(), about, take, ..Parts::default() };
         let parts = (!parts.with.is_empty() || parts.about.is_some()).then(|| Box::new(parts));
-        out.moved.push(Item { path: first.path, usage: Usage { bytes, ..item.usage }, parts, ..item });
+        out.moved.push(Item { path, usage: Usage { bytes, ..item.usage }, parts, ..item });
     }
 }
 
@@ -459,7 +698,7 @@ mod tests {
             files.iter().for_each(|f| self.put(f, &[1; 9000]));
         }
         fn scan(&self, machine: &Machine) -> Report {
-            scan(&self.places, machine, &Walker::default())
+            scan(&self.places, machine, &Walker::default(), &Prefs::default())
         }
         /// Every item: its path, what it is called, and whether it comes selected.
         fn found(&self, machine: &Machine) -> Vec<(String, String, bool)> {
@@ -483,12 +722,68 @@ mod tests {
     }
 
     #[test]
+    fn simulator_systems_go_only_when_somebody_picks_them() {
+        let runtime = |path: &str| crate::machine::Runtime { id: "A".into(), name: "iOS 27.2".into(), path: path.into(), bytes: 5 };
+        let mut machine = Machine { runtimes: vec![runtime("/System/Library"), runtime("/System/gone")], ..Machine::default() };
+        let items: Vec<Item> = simulator_systems(&machine).collect();
+        assert!(matches!(&items[..], [one] if one.label == "iOS 27.2" && one.usage.bytes == 5 && one.goes_for_good()));
+        assert!(items.iter().all(|i| i.removable() && !i.selected_by_default()));
+        // Gone since the scan, so `simctl` is never asked.
+        machine.runtimes.clear();
+        let out = clean(items, &machine, "", &Progress::default());
+        assert!(out.moved.is_empty() && out.failed[0].1 == RemoveError::Gone);
+        machine.runtimes = vec![runtime("/System/Library")];
+        machine.add_app(Some("com.apple.iphonesimulator"), None);
+        assert!(simulator_systems(&machine).all(|i| !i.removable()), "a simulator is open");
+    }
+
+    /// In a home folder of its own, so this never goes near the real Trash.
+    #[test]
+    fn the_trash_is_emptied_for_good() {
+        let h = Home::new();
+        h.junk(&[".Trash/old/a", ".Trash/open/b", ".Trash/new"]);
+        let mut machine = Machine::default();
+        machine.open.insert(h.at(".Trash/open/b"));
+        h.expect(&machine, &[(".Trash/new", "new", true), (".Trash/old", "old", true), (".Trash/open", "open", false)]);
+        let items = h.scan(&machine).items;
+        assert!(items.iter().all(|i| i.goes_for_good() && i.removable() != i.path.ends_with("open")));
+        // Opened after the scan.
+        machine.open.insert(h.at(".Trash/new"));
+        let out = clean(items, &machine, "", &Progress::default());
+        assert!(matches!(&out.moved[..], [one] if one.label == "old") && matches!(&out.failed[..], [(one, RemoveError::InUse)] if one.label == "new"));
+        assert!(!h.at(".Trash/old").exists() && h.at(".Trash/open/b").exists() && h.at(".Trash/new").exists());
+    }
+
+    #[test]
+    fn smart_care_looks_at_one_part_after_the_other() {
+        let h = Home::new();
+        h.junk(&["Library/Caches/com.example.a/x"]);
+        for file in ["Downloads/bill.pdf", "Downloads/bill (1).pdf"] {
+            h.put(file, &[7; 200_000]);
+        }
+        let look = |prefs: &Prefs| {
+            let (walker, mut told) = (Walker::default(), Vec::new());
+            let tell = |r: &Report| told.push((walker.progress.turn(), walker.progress.steps(), r.items.len(), r.chores.len()));
+            let report = scan_in_turn(&h.places, &Machine::default(), &walker, prefs, Vec::new, tell);
+            assert_eq!(report.items.len(), scan(&h.places, &Machine::default(), &Walker::default(), prefs).items.len());
+            told
+        };
+        let told = look(&Prefs::default());
+        assert_eq!(told.iter().map(|t| t.0).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+        assert!(told.iter().all(|(_, (done, all), ..)| done == all), "{told:?}");
+        assert_eq!(told.iter().map(|t| t.2).collect::<Vec<_>>(), [1, 1, 1, 1, 2]);
+        assert!(told[1].3 == 0 && told[2].3 > 0);
+        let rest = look(&Prefs { leave: [Care::Protection, Care::Applications].into(), ..Prefs::default() });
+        assert_eq!(rest.iter().map(|t| t.0).collect::<Vec<_>>(), [0, 2, 4]);
+    }
+
+    #[test]
     fn a_stopped_cleanup_leaves_the_rest_alone() {
         let h = Home::new();
         h.junk(&["Library/Caches/com.example.a/x"]);
         let progress = Progress::default();
         progress.stop();
-        let out = clean(h.scan(&Machine::default()).items, &Machine::default(), &progress);
+        let out = clean(h.scan(&Machine::default()).items, &Machine::default(), "", &progress);
         assert!(out.moved.is_empty() && out.failed.is_empty());
         assert_eq!(progress.steps(), (0, 1));
         assert!(h.at("Library/Caches/com.example.a/x").exists());
@@ -518,7 +813,7 @@ mod tests {
         fs::remove_file(h.at("Downloads/setup.dmg")).unwrap();
         h.put("Downloads/a.pdf", &big(9));
         h.put("Downloads/old/new", b"x");
-        let out = clean(items, &Machine::default(), &Progress::default());
+        let out = clean(items, &Machine::default(), "", &Progress::default());
         assert!(out.moved.is_empty());
         assert!(out.failed.len() == 3 && out.failed.iter().all(|f| f.1 == RemoveError::LastCopy));
         assert!(h.at("Downloads/setup (1).dmg").exists() && h.at("Downloads/a copy.pdf").exists() && h.at("Downloads/old 2/x").exists());
@@ -530,7 +825,7 @@ mod tests {
         h.junk(&["Library/Caches/com.example.a/x"]);
         let items = h.scan(&Machine::default()).items;
         let now = Machine { open: [h.at("Library/Caches/com.example.a/x")].into(), ..Machine::default() };
-        let out = clean(items, &now, &Progress::default());
+        let out = clean(items, &now, "", &Progress::default());
         assert!(out.moved.is_empty());
         assert_eq!(out.failed.iter().map(|f| &f.1).collect::<Vec<_>>(), [&RemoveError::InUse]);
         assert!(h.at("Library/Caches/com.example.a/x").exists());
@@ -567,10 +862,10 @@ mod tests {
                 ("Downloads/Setup.DMG", "Setup.DMG", false),
                 ("Library/Caches/CloudKit", "CloudKit", false),
                 ("Library/Caches/Homebrew/downloads", "Homebrew · downloads", true),
-                ("Library/Caches/com.apple.thing", "com.apple.thing", false),
+                ("Library/Caches/com.apple.thing", "com.apple.thing", true),
                 ("Library/Caches/com.example.editor", "com.example.editor", true),
-                ("Library/Caches/com.example.open", "com.example.open", false),
-                ("Library/Caches/com.example.open.helper", "com.example.open.helper", false),
+                ("Library/Caches/com.example.open", "com.example.open", true),
+                ("Library/Caches/com.example.open.helper", "com.example.open.helper", true),
                 ("Library/Caches/held", "held", false),
                 ("Library/Caches/ms-playwright/chromium-1", "Playwright · chromium-1", false),
                 ("Library/LaunchAgents/dead.plist", "dead.plist", false),
@@ -613,10 +908,10 @@ mod tests {
                 (".gemini/antigravity-browser-profile/Default/Cache", "Antigravity · Cache", false),
                 ("Library/Application Support/Chat/Cache", "Chat · Cache", true),
                 ("Library/Application Support/Chat/GPUCache", "Chat · GPUCache", true),
-                ("Library/Application Support/Locked/Cache", "Locked · Cache", false),
-                ("Library/Application Support/Open/Code Cache", "Open · Code Cache", false),
+                ("Library/Application Support/Locked/Cache", "Locked · Cache", true),
+                ("Library/Application Support/Open/Code Cache", "Open · Code Cache", true),
                 ("Library/Application Support/Stale/Cache", "Stale · Cache", true),
-                ("Library/Containers/com.apple.box/Data/Library/Caches/images", "com.apple.box · images", false),
+                ("Library/Containers/com.apple.box/Data/Library/Caches/images", "com.apple.box · images", true),
                 ("Library/Containers/com.example.box/Data/Library/Caches/images", "com.example.box · images", true),
                 ("Library/Containers/com.example.box/Data/Library/Logs/box.log", "com.example.box · box.log", true),
             ],
@@ -638,19 +933,22 @@ mod tests {
             ".codex/cache/codex_apps_tools/x",
             ".codex/sessions/x",
         ]);
-        let snapshot = (".claude/shell-snapshots/a.sh", "Claude Code · a.sh");
-        let codex = (".codex/cache/codex_apps_tools", "Codex · codex_apps_tools", true);
+        // None of it comes selected: people should see first what they lose.
+        let snapshot = (".claude/shell-snapshots/a.sh", "Claude Code · a.sh", false);
+        let codex = (".codex/cache/codex_apps_tools", "Codex · codex_apps_tools", false);
         // Without the link nobody knows which version is needed.
-        h.expect(&Machine::default(), &[(snapshot.0, snapshot.1, true), codex]);
+        h.expect(&Machine::default(), &[snapshot, codex]);
 
         fs::create_dir_all(h.at(".local/bin")).unwrap();
         symlink(h.at(&format!("{versions}/2")), h.at(".local/bin/claude")).unwrap();
         let first = format!("{versions}/1");
-        h.expect(&Machine::default(), &[(snapshot.0, snapshot.1, true), codex, (&first, "Claude Code · 1", true)]);
+        h.expect(&Machine::default(), &[snapshot, codex, (&first, "Claude Code · 1", false)]);
+        let busy = |machine: &Machine| h.scan(machine).items.iter().filter(|i| i.in_use).map(|i| i.label.clone()).collect::<HashSet<_>>();
+        assert!(busy(&Machine::default()).is_empty());
 
         // An older version can still be running in another window.
         let machine = Machine { open: [h.at(&first)].into(), names: ["claude".to_owned()].into(), ..Machine::default() };
-        h.expect(&machine, &[(snapshot.0, snapshot.1, false), codex, (&first, "Claude Code · 1", false)]);
+        assert_eq!(busy(&machine), ["Claude Code · a.sh", "Claude Code · 1"].map(str::to_owned).into());
     }
 
     #[test]

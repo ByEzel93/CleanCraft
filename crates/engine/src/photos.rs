@@ -5,7 +5,7 @@ use crate::machine::{Machine, ask};
 use crate::progress::Progress;
 use rayon::prelude::*;
 use std::cmp::Reverse;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -26,7 +26,7 @@ pub struct Picture {
 
 impl Picture {
     /// Reads the plain bitmaps `sips` writes: 24 or 32 bits a point, blue first, rows filled up to four bytes.
-    fn from_bmp(file: &[u8]) -> Option<Self> {
+    fn from_bmp(file: &[u8], longest: usize) -> Option<Self> {
         let number = |at: usize| file.get(at..at + 4)?.try_into().ok().map(i32::from_le_bytes);
         let (start, width, height) = (usize::try_from(number(10)?).ok()?, usize::try_from(number(18)?).ok()?, number(22)?);
         let depth = match file.get(28..30)? {
@@ -35,7 +35,7 @@ impl Picture {
             _ => return None,
         };
         let rows = height.unsigned_abs() as usize;
-        if width == 0 || rows == 0 || width > SMALL || rows > SMALL || !file.starts_with(b"BM") {
+        if width == 0 || rows == 0 || width > longest || rows > longest || !file.starts_with(b"BM") {
             return None;
         }
         let mut rgb = Vec::with_capacity(width * rows * 3);
@@ -167,6 +167,74 @@ impl Shot {
     }
 }
 
+/// What is wrong with a shot, compared with the others of the same thing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Flaw {
+    Blurry,
+    Noisy,
+}
+
+/// How clear a picture is. Only means something next to another picture of the same thing.
+#[derive(Clone, Copy, Debug)]
+struct Detail {
+    /// How hard the hardest edges are.
+    edges: f32,
+    /// How much the plainest places flicker.
+    noise: f32,
+}
+
+impl Detail {
+    /// The longer side of the version that is looked at: enough to see a shaken hand.
+    const SIDE: usize = 1280;
+
+    fn of(picture: &Picture) -> Option<Self> {
+        const BLOCK: usize = 16;
+        let light: Vec<f32> = picture.rgb.as_chunks::<3>().0.iter().map(|c| grey(c.map(f32::from))).collect();
+        let (across, down) = (picture.width / BLOCK, picture.height / BLOCK);
+        let mut blocks = vec![0.0_f32; across * down];
+        let rows: Vec<&[f32]> = light.chunks_exact(picture.width).collect();
+        for (y, rows) in rows.windows(3).enumerate() {
+            let [above, row, below] = rows else { continue };
+            for (x, ((around, above), below)) in row.windows(3).zip(above.iter().skip(1)).zip(below.iter().skip(1)).enumerate() {
+                let [left, here, right] = around else { continue };
+                if let Some(block) = blocks.get_mut((y / BLOCK) * across + x / BLOCK).filter(|_| x / BLOCK < across) {
+                    *block += (4.0 * here - left - right - above - below).abs();
+                }
+            }
+        }
+        blocks.sort_by(f32::total_cmp);
+        let at = |share: f32| blocks.get((blocks.len() as f32 * share) as usize).map(|sum| sum / (BLOCK * BLOCK) as f32);
+        let noise = at(0.2)?;
+        Some(Self { edges: at(0.97)? - noise, noise })
+    }
+
+    fn flaw(self, best: Self) -> Option<Flaw> {
+        if self.edges < best.edges * 0.5 { Some(Flaw::Blurry) } else { (self.noise > 3.0 && self.noise > best.noise * 2.0).then_some(Flaw::Noisy) }
+    }
+}
+
+/// Looks closely at these pictures.
+fn details(paths: Vec<(PathBuf, u64)>, temp: &Path, progress: &Progress) -> HashMap<PathBuf, Detail> {
+    let side = Detail::SIDE.to_string();
+    let look = |(nth, batch): (usize, &Vec<(PathBuf, u64)>)| {
+        let folder = temp.join(format!("large {nth}"));
+        let ready = !progress.is_stopped() && fs::create_dir(&folder).is_ok();
+        let paths: Option<Vec<&str>> = batch.iter().map(|(p, _)| p.to_str()).collect();
+        if let (true, Some(paths), Some(out)) = (ready, paths, folder.to_str()) {
+            let _ = ask("/usr/bin/sips", &[&["-s", "format", "bmp", "-Z", &side], paths.as_slice(), &["--out", out]].concat());
+        }
+        let read = |path: &PathBuf| {
+            let file = folder.join(small_name(path)?);
+            let detail = Detail::of(&Picture::from_bmp(&fs::read(&file).ok()?, Detail::SIDE)?);
+            // They are a few megabytes each.
+            let _ = fs::remove_file(file);
+            Some((path.clone(), detail?))
+        };
+        batch.iter().filter_map(|(path, _)| read(path)).collect::<Vec<_>>()
+    };
+    batches(paths).par_iter().enumerate().flat_map_iter(look).collect()
+}
+
 /// The name `sips` gives the small version of a picture.
 fn small_name(path: &Path) -> Option<String> {
     Some(format!("{}.bmp", path.file_stem()?.to_str()?))
@@ -228,7 +296,7 @@ fn shrink(batch: &[(PathBuf, u64)], folder: &Path) -> Vec<Shot> {
         return Vec::new();
     }
     let shot = |((path, len), pixels): (&(PathBuf, u64), u64)| {
-        let picture = Picture::from_bmp(&fs::read(folder.join(small_name(path)?)).ok()?)?;
+        let picture = Picture::from_bmp(&fs::read(folder.join(small_name(path)?)).ok()?, SMALL)?;
         Some(Shot { path: path.clone(), look: Look::of(&picture)?, picture: Arc::new(picture), pixels, len: *len })
     };
     batch.iter().zip(sizes).filter_map(shot).collect()
@@ -240,6 +308,7 @@ pub struct Alike {
     pub picture: Arc<Picture>,
     pub kept: PathBuf,
     pub kept_picture: Arc<Picture>,
+    pub flaw: Option<Flaw>,
 }
 
 /// How many steps [`find`] will take for this many pictures.
@@ -250,7 +319,8 @@ pub fn steps(pictures: usize) -> usize {
 /// Finds the pictures that look like a better one. Best is the one in use, then the one with the most
 /// points, an iPhone's own format before a converted one, then the longest file: of equal shots the
 /// sharper one takes more bytes. Each is compared with the one that stays, so a row of small changes
-/// can't lead from one picture to a different one.
+/// can't lead from one picture to a different one. Of shots with the same number of points a clearly sharper one
+/// takes the place of the best.
 pub fn find(paths: Vec<(PathBuf, u64)>, machine: &Machine, progress: &Progress) -> Vec<Alike> {
     let expected = steps(paths.len());
     // The folder goes away with its last use; it holds nothing but the small versions.
@@ -267,7 +337,7 @@ pub fn find(paths: Vec<(PathBuf, u64)>, machine: &Machine, progress: &Progress) 
     let apple = |s: &Shot| s.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("heic"));
     shots.sort_by_cached_key(|s| (!machine.uses(&s.path), Reverse(s.pixels), !apple(s), Reverse(s.len), s.path.clone()));
 
-    let mut found = Vec::new();
+    let mut sets: Vec<Vec<&Shot>> = Vec::new();
     let mut taken = vec![false; shots.len()];
     for (nth, best) in shots.iter().enumerate() {
         if progress.is_stopped() {
@@ -276,13 +346,42 @@ pub fn find(paths: Vec<(PathBuf, u64)>, machine: &Machine, progress: &Progress) 
         if taken.get(nth).is_some_and(|t| *t) {
             continue;
         }
+        let mut set = vec![best];
         for (shot, taken) in shots.iter().zip(&mut taken).skip(nth + 1).filter(|(s, taken)| !**taken && s.is_like(best)) {
             *taken = true;
-            let [picture, kept_picture] = [shot, best].map(|s| Arc::clone(&s.picture));
-            found.push(Alike { path: shot.path.clone(), picture, kept: best.path.clone(), kept_picture });
+            set.push(shot);
+        }
+        if set.len() > 1 {
+            sets.push(set);
         }
     }
-    found
+    let details = details(sets.iter().flatten().map(|s| (s.path.clone(), s.len)).collect(), temp.path(), progress);
+    sets.into_iter().flat_map(|set| tell(set, &details, machine)).collect()
+}
+
+/// Settles which one of a set stays, the first one if none is clearly better, and what is wrong with the others.
+fn tell(mut set: Vec<&Shot>, details: &HashMap<PathBuf, Detail>, machine: &Machine) -> Vec<Alike> {
+    let detail = |s: &Shot| details.get(&s.path).copied();
+    let near = |a: &Shot, b: &Shot| a.pixels * 10 >= b.pixels * 9;
+    let sharper = |(nth, shot): &(usize, &&Shot)| {
+        let Some((best, (own, first))) = set.first().and_then(|best| Some((best, detail(shot).zip(detail(best))?))) else { return false };
+        *nth > 0 && near(shot, best) && own.edges > first.edges * 1.25 && set.iter().all(|s| s.path == shot.path || s.is_like(shot))
+    };
+    let edges = |shot: &Shot| detail(shot).map_or(0.0, |d| d.edges);
+    let better = set.iter().enumerate().filter(sharper).max_by(|a, b| edges(a.1).total_cmp(&edges(b.1))).map(|(nth, _)| nth);
+    if let Some(nth) = better.filter(|_| !set.first().is_some_and(|best| machine.uses(&best.path))) {
+        let best = set.remove(nth);
+        set.insert(0, best);
+    }
+    let mut set = set.into_iter();
+    let Some(best) = set.next() else { return Vec::new() };
+    let alike = |shot: &Shot| {
+        let [picture, kept_picture] = [shot, best].map(|s| Arc::clone(&s.picture));
+        // A smaller picture always has less in it; that is no flaw.
+        let flaw = detail(shot).zip(detail(best)).filter(|_| near(shot, best)).and_then(|(own, best)| own.flaw(best));
+        Alike { path: shot.path.clone(), picture, kept: best.path.clone(), kept_picture, flaw }
+    };
+    set.map(alike).collect()
 }
 
 #[cfg(test)]
@@ -354,6 +453,35 @@ mod tests {
         ];
         let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
         assert_eq!(pairs(&files), [pair("a/shot.bmp", "a/next.bmp"), pair("b/small.bmp", "b/shot.bmp"), pair("d/shot.bmp", "d/next.bmp")]);
+    }
+
+    /// The same view with something to focus on, once sharp, once from a shaking hand and once in the dark.
+    #[test]
+    fn the_sharp_one_stays() {
+        let (width, height) = (900, 600);
+        let sharp = |x: usize, y: usize| if (200..700).contains(&x) && (150..450).contains(&y) && (x / 9 + y / 9).is_multiple_of(2) { 60_i32 } else { 0 };
+        let shot = |change: &dyn Fn(usize, usize) -> i32| {
+            let mut file = view(5, 0.0, GREY, width, height);
+            for (i, c) in file.iter_mut().skip(54).enumerate() {
+                let (x, y) = (i % (width * 3) / 3, i / (width * 3));
+                *c = (i32::from(*c) + change(x, y)).clamp(0, 255) as u8;
+            }
+            file
+        };
+        let shaken = shot(&|x, y| (0..9).map(|k| sharp(x + k, y)).sum::<i32>() / 9);
+        let dark = shot(&|x, y| sharp(x, y) + ((x * 7919 + y * 104_729) % 41) as i32 - 20);
+        let dir = tempfile::tempdir().unwrap();
+        let list = [("1 shaken.bmp", shaken), ("2 dark.bmp", dark), ("3 sharp.bmp", shot(&sharp))].map(|(name, body)| {
+            fs::write(dir.path().join(name), &body).unwrap();
+            (dir.path().join(name), body.len() as u64)
+        });
+        let mut found: Vec<_> = find(list.into(), &Machine::default(), &Progress::default())
+            .into_iter()
+            .map(|a| (a.path.file_name().unwrap().to_owned(), a.kept.file_name().unwrap().to_owned(), a.flaw))
+            .collect();
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+        let row = |name: &str, flaw| (name.into(), "3 sharp.bmp".into(), Some(flaw));
+        assert_eq!(found, [row("1 shaken.bmp", Flaw::Blurry), row("2 dark.bmp", Flaw::Noisy)]);
     }
 
     #[test]

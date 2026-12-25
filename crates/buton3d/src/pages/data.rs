@@ -69,6 +69,90 @@ pub struct Item {
     pub fits: u64,
     /// Sağ tık menüsünde "Yok Say" da çıkar.
     pub ignorable: bool,
+    /// Sağ tık menüsünün sonundaki seçenekler ve açık olup olmadıkları; basılınca
+    /// [`Event::Choose`](super::Event::Choose) gelir.
+    pub choices: Vec<(String, bool)>,
+    /// Bu seçiliyken soruya bölümün uyarısı da eklenir ([`Section::warning`]).
+    pub warns: bool,
+    /// Çöp'e uğramadan kalıcı silinir; soru bunu söyler ([`Section::forever`]).
+    pub forever: bool,
+    /// Grubun türlerinden hangisine girdiği; türler [`Group::shelves`] içinde baştan sona sayılır.
+    pub family: usize,
+    /// Dosyanın ya da uygulamanın kendi simgesi; bkz. [`Flow::bare`](super::Flow::bare).
+    pub image: Option<egui::load::SizedTexture>,
+    /// Türünün simgesi yerine bu çizilir.
+    pub mark: Option<Icon>,
+    /// Klasörün içine bakılabilir; açıksa `Some(true)` ve içindekiler hemen altındaki daha derin satırlardır. Oka
+    /// basılınca [`Event::Inside`](super::Event::Inside) gelir.
+    pub inside: Option<bool>,
+    /// Kaç klasörün içinde durduğu.
+    pub depth: u8,
+}
+
+/// İnceleme sayfasının orta sütunundaki tür.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Family {
+    pub icon: Icon,
+    /// Simgenin sağ altındaki küçük işaret; birbirine benzeyen türleri ayırır.
+    pub emblem: Option<Icon>,
+    pub name: String,
+    pub note: String,
+}
+
+impl Family {
+    pub fn new(icon: Icon, name: impl Into<String>, note: impl Into<String>) -> Self {
+        Self { icon, emblem: None, name: name.into(), note: note.into() }
+    }
+    pub fn emblem(mut self, icon: Icon) -> Self {
+        self.emblem = Some(icon);
+        self
+    }
+}
+
+/// Birbirine yakın türlerin bölmesi. Özet kartının bölmeleri sol sütunda durur.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shelf {
+    pub name: String,
+    pub note: String,
+    pub families: Vec<Family>,
+}
+
+impl Shelf {
+    pub fn new(name: impl Into<String>, note: impl Into<String>, families: Vec<Family>) -> Self {
+        Self { name: name.into(), note: note.into(), families }
+    }
+}
+
+/// Özet kartının büyük yazısı: seçili bir şey yokken, tekken ve çokken. `{}` yerine miktar yazılır.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Headline {
+    pub none: String,
+    pub one: String,
+    pub many: String,
+    /// Hiçbir şey bulunmadıysa kartın açıklamasının yerine geçer.
+    pub quiet: String,
+    /// Boyut yerine adet yazılır.
+    pub counts: bool,
+}
+
+impl Headline {
+    /// Boyutu olanlar için: "1,3 GB çöp".
+    pub fn size([none, quiet]: [&str; 2], many: &str) -> Self {
+        Self { none: none.into(), quiet: quiet.into(), one: many.into(), many: many.into(), counts: false }
+    }
+    /// Sayılanlar için: "2 görev".
+    pub fn count([none, quiet]: [&str; 2], one: &str, many: &str) -> Self {
+        Self { none: none.into(), quiet: quiet.into(), one: one.into(), many: many.into(), counts: true }
+    }
+    /// `any`: seçili olmasa da bir şey bulundu.
+    pub(crate) fn text(&self, bytes: u64, count: usize, any: bool) -> String {
+        let text = match count {
+            0 if !any => &self.none,
+            1 => &self.one,
+            _ => &self.many,
+        };
+        text.replace("{}", &if self.counts { count.to_string() } else { size_text(bytes) })
+    }
 }
 
 impl Item {
@@ -89,6 +173,14 @@ impl Item {
             date: None,
             fits: 0,
             ignorable: false,
+            choices: Vec::new(),
+            warns: false,
+            forever: false,
+            family: 0,
+            image: None,
+            mark: None,
+            inside: None,
+            depth: 0,
         }
     }
     /// İşaretsiz gelen satır.
@@ -126,8 +218,22 @@ pub struct Group {
     /// Bütün satırlar kilitliyse kartın düğmesi seçim beklemeden açar.
     /// Bkz. [`Event::Open`](super::Event::Open).
     pub opens: bool,
+    /// "Seç" listesinin uygulamaya özgü seçenekleri; basılınca [`Event::Side`](super::Event::Side) gelir.
+    pub sides: Vec<String>,
+    /// Bunlardan hangisinin seçimi duruyor. El değince düşer.
+    pub side: Option<usize>,
     /// Listeyi daraltan süzgeçler: başlık ve ad. Başlığı aynı olanlar art arda durur, en çok 64 tane.
     pub filters: Vec<[String; 2]>,
+    /// Satırların türleri. Boşsa inceleme sayfası orta sütunsuz, tek listedir.
+    pub shelves: Vec<Shelf>,
+    /// İnceleme sayfasının başlığı; boşsa bölümünki.
+    pub manager: String,
+    /// Kartın büyük yazısı.
+    pub headline: Headline,
+    /// Özet kartı büyükken yazanlar: taranırken ve çalışırken.
+    pub busy: [String; 2],
+    /// Sonuç kartında türlerin yerine satırların kendi simgeleri görünür (uygulamalar).
+    pub faces: bool,
 }
 
 /// Listenin sırası.
@@ -183,8 +289,34 @@ impl Group {
             on: true,
             soon: false,
             opens: false,
+            sides: Vec::new(),
+            side: None,
             filters: Vec::new(),
+            shelves: Vec::new(),
+            manager: String::new(),
+            headline: Headline::default(),
+            busy: Default::default(),
+            faces: false,
         }
+    }
+    /// Sonuç kartının boyutla kurulan yazısı: "{} Sistem Çöpü Bulundu".
+    pub fn sized(mut self, text: &str) -> Self {
+        self.headline = Headline::size(["", ""], text);
+        self
+    }
+    /// Sonuç kartının adetle kurulan yazısı, tek ve çok için.
+    pub fn counted(mut self, one: &str, many: &str) -> Self {
+        self.headline = Headline::count(["", ""], one, many);
+        self
+    }
+    /// Sonuç kartının büyük yazısı; kurulamıyorsa ad ve miktar.
+    pub(crate) fn title(&self, unit: &str) -> String {
+        let (bytes, count) = (self.bytes(), self.items.len());
+        if self.headline.many.is_empty() || (bytes == 0 && !self.headline.counts) {
+            let unit = if self.unit.is_empty() { unit } else { &self.unit };
+            return format!("{} · {}", self.name, amount(bytes, count, unit));
+        }
+        self.headline.text(bytes, count, true)
     }
     pub fn theme(mut self, t: Theme) -> Self {
         self.theme = Some(t);
@@ -205,6 +337,11 @@ impl Group {
     /// Seçilebilen satır sayısı.
     pub fn free(&self) -> usize {
         self.items.iter().filter(|i| !i.locked).count()
+    }
+    /// Açılmış bir klasörün altındaki satırların yeri.
+    pub fn below(&self, nth: usize) -> std::ops::Range<usize> {
+        let depth = self.items[nth].depth;
+        nth + 1..self.items.iter().skip(nth + 1).position(|it| it.depth <= depth).map_or(self.items.len(), |n| nth + 1 + n)
     }
     pub fn picked(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().filter(|i| i.picked)
@@ -250,6 +387,8 @@ pub struct Node {
     pub tag: usize,
     /// Dosya ya da klasör değil, bir toplam: üstünde bekleyince bu yazı çıkar.
     pub note: String,
+    /// Seçiliyken soruya bölümün uyarısı da eklenir ([`Section::warning`]).
+    pub warns: bool,
     /// İçindekilerle birlikte.
     bytes: u64,
     /// İçinde kaldırılabilen bir şey vardır.
@@ -258,7 +397,7 @@ pub struct Node {
 
 impl Node {
     pub fn file(name: impl Into<String>, bytes: u64) -> Self {
-        Self { name: name.into(), children: Vec::new(), picked: false, system: false, tag: 0, note: String::new(), bytes, opens: false }
+        Self { name: name.into(), children: Vec::new(), picked: false, system: false, tag: 0, note: String::new(), warns: false, bytes, opens: false }
     }
     pub fn folder(name: impl Into<String>, children: Vec<Node>) -> Self {
         let bytes = children.iter().map(|c| c.bytes).sum();
@@ -271,6 +410,10 @@ impl Node {
     }
     pub fn tag(mut self, tag: usize) -> Self {
         self.tag = tag;
+        self
+    }
+    pub fn warns(mut self, warns: bool) -> Self {
+        self.warns = warns;
         self
     }
     /// Kendi yeri olmayan bir toplam: küçük dosyalar, görünmeyen alan.
@@ -354,6 +497,8 @@ pub struct Section {
     pub theme: Theme,
     pub title: String,
     pub subtitle: String,
+    /// İnceleme sayfasının başlığı; boşsa bölümün adı.
+    pub manager: String,
     pub features: Vec<(Icon, String)>,
     pub control: Option<Control>,
     /// Büyük görselin altındaki küçük satır.
@@ -362,6 +507,8 @@ pub struct Section {
     pub scan_note: String,
     /// Sonuç başlığı; `{}` yerine toplam yazılır.
     pub found: String,
+    /// Bulunanların yalnızca bir kısmı seçiliyse başlığın altında duran satır; `{}` yerine seçilenlerin toplamı yazılır.
+    pub ready: String,
     pub review_all: String,
     pub clean_title: String,
     pub done_title: String,
@@ -382,6 +529,13 @@ pub struct Section {
     pub soon: bool,
     /// Temizlikten önce sorulacak soru; `{}` yerine seçilen miktar yazılır.
     pub confirm: Option<[String; 2]>,
+    /// Seçilenlerden biri uyarı istiyorsa sorunun açıklamasının yerine geçer.
+    pub warning: String,
+    /// Seçilenlerden biri kalıcı silinecekse sorunun yerine geçer: başlık, hepsi öyleyse açıklama, bir kısmı öyleyse
+    /// açıklama. Son yazıda `{}` kalıcı silinecek miktardır.
+    pub forever: Option<[String; 3]>,
+    /// Sonuçlar eksikse nedeni ve gideren düğmenin yazısı. Bkz. [`Event::Hint`](super::Event::Hint).
+    pub hint: Option<[String; 2]>,
 }
 
 impl Section {
@@ -390,12 +544,14 @@ impl Section {
             theme,
             title: title.into(),
             subtitle: subtitle.into(),
+            manager: String::new(),
             features: Vec::new(),
             control: None,
             caption: None,
             scan_title: "Taranıyor…".into(),
             scan_note: String::new(),
             found: "{} bulundu".into(),
+            ready: String::new(),
             review_all: "Tümünü İncele".into(),
             clean_title: "Temizleniyor…".into(),
             done_title: "Temizlik tamam!".into(),
@@ -409,6 +565,9 @@ impl Section {
             map: None,
             soon: false,
             confirm: None,
+            warning: String::new(),
+            forever: None,
+            hint: None,
         }
     }
 }

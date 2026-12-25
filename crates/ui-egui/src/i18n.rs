@@ -34,7 +34,16 @@ mod tests {
 
     #[test]
     fn every_text_has_a_translation() {
-        let sources = [include_str!("lib.rs"), include_str!("pages.rs"), include_str!("results.rs"), include_str!("theme.rs")];
+        let sources = [
+            include_str!("alerts.rs"),
+            include_str!("care.rs"),
+            include_str!("lib.rs"),
+            include_str!("menu.rs"),
+            include_str!("pages.rs"),
+            include_str!("results.rs"),
+            include_str!("settings.rs"),
+            include_str!("theme.rs"),
+        ];
         let mut keys: Vec<&str> = cleancraft_core::Category::ALL.into_iter().map(|c| c.title()).collect();
         keys.extend(cleancraft_core::protection::Right::ALL.iter().map(|r| r.title()));
         for source in sources {

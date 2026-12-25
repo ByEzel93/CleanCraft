@@ -1,6 +1,6 @@
 //! Sayfaların ortak parçaları: yazı, cam panel, küçük düğme, onay kutusu.
 
-use crate::widgets::{color, draw, drift, fade, focus_ring, info, SidebarButton};
+use crate::widgets::{color, draw, drift, fade, focus_ring, info, texture, SidebarButton};
 use crate::{Icon, Image, Theme};
 use egui::epaint::{Mesh, Vertex};
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
@@ -50,6 +50,11 @@ pub struct Words {
     pub stop_clean: [&'static str; 2],
     pub reset: [&'static str; 2],
     pub no_tools: &'static str,
+    pub tools_found: &'static str,
+    pub favourites: &'static str,
+    pub other_tools: &'static str,
+    pub star: &'static str,
+    pub unstar: &'static str,
     pub soon: &'static str,
     pub reveal: &'static str,
     pub open: &'static str,
@@ -60,6 +65,24 @@ pub struct Words {
     pub by_date: &'static str,
     /// Süzgeçsiz liste.
     pub everything: &'static str,
+    pub sort_by: &'static str,
+    pub select_by: &'static str,
+    pub show_by: &'static str,
+    /// Seçim, listedeki seçeneklerden hiçbirine uymuyor.
+    pub own_choice: &'static str,
+    /// Kartta bir şey var ama hiçbiri seçili değil.
+    pub unpicked: &'static str,
+    /// Alttaki toplam; `{}` yerine "3 öğe" yazılır.
+    pub picked: &'static str,
+    pub info: &'static str,
+    pub inside: &'static str,
+    /// Temizlemeden önce kapanması iyi olan uygulamaların üstündeki yazı.
+    pub apps_open: &'static str,
+    pub quit: &'static str,
+    pub quit_all: &'static str,
+    pub quitting: &'static str,
+    /// Kapanması istendi ama açık kaldı.
+    pub stays_open: &'static str,
 }
 
 impl Default for Words {
@@ -77,11 +100,11 @@ impl Default for Words {
             show_log: "Kaydı Göster",
             hide_log: "Kaydı Gizle",
             search: "Ara…",
-            smart: "Akıllı Seç",
+            smart: "Akıllıca",
             all: "Tümü",
             none: "Hiçbiri",
-            by_size: "Boyuta Göre",
-            by_name: "Ada Göre",
+            by_size: "Boyut",
+            by_name: "Ad",
             selected: "Seçilen",
             nothing: "Aramana uyan bir şey yok",
             waiting: "bekliyor…",
@@ -100,6 +123,11 @@ impl Default for Words {
             stop_clean: ["Çalışan işler durdurulsun mu?", "Bazı öğeler temizlenmeden kalır."],
             reset: ["Sonuçlar silinip baştan başlansın mı?", "Şu anki tarama sonuçları kaydedilmez."],
             no_tools: "Aramana uyan araç yok. Başka bir kelime dene.",
+            tools_found: "{} araç bulundu",
+            favourites: "Sık Kullanılanlar",
+            other_tools: "Öbür Araçlar",
+            star: "Sık kullanılanlara ekle",
+            unstar: "Sık kullanılanlardan çıkar",
             soon: "Yakında",
             reveal: "Klasöründe Göster",
             open: "Aç",
@@ -107,8 +135,21 @@ impl Default for Words {
             ignore: "Yok Say",
             pick: "Seç",
             unpick: "Seçimi Kaldır",
-            by_date: "Tarihe Göre",
-            everything: "Hepsini Göster",
+            by_date: "Tarih",
+            everything: "Hepsi",
+            sort_by: "Sırala:",
+            select_by: "Seç:",
+            show_by: "Göster:",
+            own_choice: "Kendim",
+            unpicked: "bulundu, hiçbiri seçili değil",
+            picked: "{} seçildi",
+            info: "Bilgi Al",
+            inside: "İçine Bak",
+            apps_open: "Bu uygulamalar açık. Kapatırsan onlarınki de tam temizlenir:",
+            quit: "Kapat",
+            quit_all: "Hepsini Kapat",
+            quitting: "kapanıyor…",
+            stays_open: "Kapanmadı",
         }
     }
 }
@@ -169,42 +210,90 @@ pub(crate) fn stamp(ui: &Ui, key: String, rect: Rect, make: impl FnOnce() -> Ima
 
 /// Cam panel: köşe kalıbı her boya gerilir, renk yukarıdan aşağı geçer.
 pub(crate) fn panel(ui: &Ui, rect: Rect, radius: f32, top: Color32, bottom: Color32, line: u8) {
-    let radius = radius.min(rect.width() / 2.0 - 2.0).min(rect.height() / 2.0 - 2.0).max(1.0);
-    let scale = ui.ctx().pixels_per_point();
-    let slice = |outline: bool, top: Color32, bottom: Color32| {
-        let id = Id::new(("buton3d-kalip", (radius * 8.0) as i32, (scale * 8.0) as i32, outline));
-        let tex = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
-            let i = crate::mask(radius, scale, outline);
-            let img = egui::ColorImage::from_rgba_unmultiplied([i.width, i.height], &i.rgba);
-            let t = ui.ctx().load_texture("kalip", img, egui::TextureOptions::LINEAR);
-            ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
-            t
-        });
-        let c = radius + 1.0;
-        let k = c / (radius * 2.0 + 4.0);
-        let xs = [(rect.left(), 0.0), (rect.left() + c, k), (rect.right() - c, 1.0 - k), (rect.right(), 1.0)];
-        let ys = [(rect.top(), 0.0), (rect.top() + c, k), (rect.bottom() - c, 1.0 - k), (rect.bottom(), 1.0)];
-        let mut mesh = Mesh::with_texture(tex.id());
-        for (y, v) in ys {
-            let t = (y - rect.top()) / rect.height().max(1.0);
-            let [a, b] = [egui::Rgba::from(top), egui::Rgba::from(bottom)];
-            for (x, u) in xs {
-                mesh.vertices.push(Vertex { pos: pos2(x, y), uv: pos2(u, v), color: Color32::from(a * (1.0 - t) + b * t) });
-            }
-        }
-        for j in 0..3u32 {
-            for i in 0..3u32 {
-                let n = j * 4 + i;
-                mesh.indices.extend([n, n + 1, n + 4, n + 1, n + 5, n + 4]);
-            }
-        }
-        ui.painter().add(Shape::mesh(mesh));
-    };
     if top.a() > 0 || bottom.a() > 0 {
-        slice(false, top, bottom);
+        sliced(ui, rect, radius, false, |t| between(top, bottom, t.y));
     }
     if line > 0 {
-        slice(true, faint(line), faint(line / 2));
+        sliced(ui, rect, radius, true, |t| between(faint(line), faint(line / 2), t.y));
+    }
+}
+
+/// Rengi soldan sağa geçen kutu.
+pub(crate) fn wash(ui: &Ui, rect: Rect, radius: f32, [left, right]: [Color32; 2]) {
+    sliced(ui, rect, radius, false, |t| between(left, right, t.x));
+}
+
+/// Yalnızca dış çizgi.
+pub(crate) fn outline(ui: &Ui, rect: Rect, radius: f32, c: Color32) {
+    sliced(ui, rect, radius, true, |_| c);
+}
+
+pub(crate) fn between(a: Color32, b: Color32, t: f32) -> Color32 {
+    Color32::from(egui::Rgba::from(a) * (1.0 - t) + egui::Rgba::from(b) * t)
+}
+
+/// Köşe kalıbını kutunun boyuna gerer; `look` her köşe noktasının (0..1) rengini verir.
+fn sliced(ui: &Ui, rect: Rect, radius: f32, outline: bool, look: impl Fn(Vec2) -> Color32) {
+    let radius = radius.min(rect.width() / 2.0 - 2.0).min(rect.height() / 2.0 - 2.0).max(1.0);
+    let scale = ui.ctx().pixels_per_point();
+    let id = Id::new(("buton3d-kalip", (radius * 8.0) as i32, (scale * 8.0) as i32, outline));
+    let tex = ui.ctx().data(|d| d.get_temp::<egui::TextureHandle>(id)).unwrap_or_else(|| {
+        let i = crate::mask(radius, scale, outline);
+        let img = egui::ColorImage::from_rgba_unmultiplied([i.width, i.height], &i.rgba);
+        let t = ui.ctx().load_texture("kalip", img, egui::TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.insert_temp(id, t.clone()));
+        t
+    });
+    let c = radius + 1.0;
+    let k = c / (radius * 2.0 + 4.0);
+    let xs = [(rect.left(), 0.0), (rect.left() + c, k), (rect.right() - c, 1.0 - k), (rect.right(), 1.0)];
+    let ys = [(rect.top(), 0.0), (rect.top() + c, k), (rect.bottom() - c, 1.0 - k), (rect.bottom(), 1.0)];
+    let mut mesh = Mesh::with_texture(tex.id());
+    for (y, v) in ys {
+        for (x, u) in xs {
+            let pos = pos2(x, y);
+            mesh.vertices.push(Vertex { pos, uv: pos2(u, v), color: look((pos - rect.min) / rect.size().max(Vec2::splat(1.0))) });
+        }
+    }
+    for j in 0..3u32 {
+        for i in 0..3u32 {
+            let n = j * 4 + i;
+            mesh.indices.extend([n, n + 1, n + 4, n + 1, n + 5, n + 4]);
+        }
+    }
+    ui.painter().add(Shape::mesh(mesh));
+}
+
+/// Yuvarlak köşeli kutudan taşmayan resim: çokgen iki kutunun kesişimidir.
+fn inlay(ui: &Ui, frame: Rect, radius: f32, at: Rect, image: egui::TextureId, tint: Color32) {
+    let mut shape = Vec::with_capacity(48);
+    let (r, inner) = (radius - 0.5, frame.shrink(radius));
+    for (corner, turn) in [(inner.right_bottom(), 0.0), (inner.left_bottom(), 1.0), (inner.left_top(), 2.0), (inner.right_top(), 3.0)] {
+        shape.extend((0..=9).map(|k| corner + Vec2::angled((turn + k as f32 / 9.0) * std::f32::consts::FRAC_PI_2) * r));
+    }
+    let inside: [&dyn Fn(Pos2) -> f32; 4] = [&|p| p.x - at.left(), &|p| at.right() - p.x, &|p| p.y - at.top(), &|p| at.bottom() - p.y];
+    for side in inside {
+        let whole = std::mem::take(&mut shape);
+        for (i, b) in whole.iter().enumerate() {
+            let a = whole[(i + whole.len() - 1) % whole.len()];
+            let (da, db) = (side(a), side(*b));
+            if (da < 0.0) != (db < 0.0) {
+                shape.push(a.lerp(*b, da / (da - db)));
+            }
+            if db >= 0.0 {
+                shape.push(*b);
+            }
+        }
+    }
+    let mut mesh = Mesh::with_texture(image);
+    for pos in &shape {
+        mesh.vertices.push(Vertex { pos: *pos, uv: ((*pos - at.min) / at.size()).to_pos2(), color: tint });
+    }
+    for i in 2..shape.len() as u32 {
+        mesh.indices.extend([0, i - 1, i]);
+    }
+    if !mesh.indices.is_empty() {
+        ui.painter().add(Shape::mesh(mesh));
     }
 }
 
@@ -254,6 +343,13 @@ impl<'a> Pen<'a> {
         stamp(self.ui, format!("rozet{:?}{:?}{icon:?}{size}{s}", theme.glow, theme.icon), r, || crate::badge(theme, icon, size, s));
     }
 
+    /// Renkli nesne; `emblem` sağ altındaki küçük işarettir.
+    pub fn object(&self, x: f32, y: f32, size: f32, theme: &Theme, icon: Icon, emblem: Option<Icon>) {
+        let s = self.ui.ctx().pixels_per_point();
+        let r = Rect::from_center_size(self.o + vec2(x, y), Vec2::splat(size + 6.0));
+        stamp(self.ui, format!("nesne{:?}{:?}{icon:?}{emblem:?}{size}{s}", theme.tint, theme.accent), r, || crate::object(theme, icon, emblem, size, s));
+    }
+
     pub fn icon(&self, x: f32, y: f32, size: f32, icon: Icon, tint: Option<crate::Rgb>) {
         let s = self.ui.ctx().pixels_per_point();
         let r = Rect::from_center_size(self.o + vec2(x, y), Vec2::splat(size));
@@ -268,11 +364,77 @@ impl<'a> Pen<'a> {
         egui::Image::from_texture(picture).uv(uv).corner_radius(7.0).paint_at(self.ui, r);
     }
 
+    /// Dosya ya da uygulama simgesi, olduğu gibi.
+    pub fn image(&self, x: f32, y: f32, size: f32, image: egui::load::SizedTexture) {
+        let r = Rect::from_center_size(self.o + vec2(x, y), Vec2::splat(size));
+        egui::Image::from_texture(image).paint_at(self.ui, r);
+    }
+
+    /// Bölümün büyük görseli, kutuyla kesilerek. `alpha` 1'den küçükse soluktur.
+    #[allow(clippy::too_many_arguments)]
+    pub fn figure(&self, frame: Rect, radius: f32, mid: Pos2, size: f32, theme: &Theme, alpha: f32, lively: bool) {
+        /// Boyu değişirken yeniden çizilmesin diye hep bu boyda durur.
+        const SIDE: f32 = 318.0;
+        let s = self.ui.ctx().pixels_per_point();
+        let key = format!("gorsel{:?}{:?}{SIDE}{s}", theme.glow, theme.icon);
+        let image = texture(self.ui, Id::new(("buton3d", &key)), key, || crate::hero(theme, SIDE, s));
+        let (dy, zoom) = self.float(lively);
+        let at = Rect::from_center_size(self.o + mid.to_vec2() + vec2(0.0, dy), Vec2::splat(size * zoom));
+        inlay(self.ui, frame, radius, at, image.id(), WHITE.gamma_multiply(alpha));
+    }
+
+    /// Kutuyla kesilen yumuşak ışık; `half` ortasından kenarına uzaklıktır.
+    pub fn glow(&self, frame: Rect, radius: f32, mid: Pos2, half: Vec2, c: Color32) {
+        const SIDE: usize = 96;
+        if c.a() == 0 {
+            return;
+        }
+        let image = texture(self.ui, Id::new("buton3d-isik"), "isik".into(), || {
+            let edge = |v: usize| (v as f32 + 0.5) / SIDE as f32 * 2.0 - 1.0;
+            let level = |i: usize| crate::canvas::smooth(1.0, 0.0, edge(i % SIDE).hypot(edge(i / SIDE)));
+            let rgba = (0..SIDE * SIDE).flat_map(|i| [255, 255, 255, (level(i) * 255.0) as u8]).collect();
+            Image { width: SIDE, height: SIDE, rgba }
+        });
+        inlay(self.ui, frame, radius, Rect::from_center_size(self.o + mid.to_vec2(), half * 2.0), image.id(), c);
+    }
+
+    /// Süzülen görselin o anki yüksekliği ve büyüklüğü.
+    fn float(&self, lively: bool) -> (f32, f32) {
+        if !lively {
+            return (0.0, 1.0);
+        }
+        let t = self.ui.input(|i| i.time) as f32;
+        ((t * 2.2).sin() * 5.0, 1.0 + 0.018 * (t * 3.1).sin())
+    }
+
+    /// Ortalı tek satır; sığmazsa kısaltır.
+    pub fn centered(&self, x: f32, y: f32, w: f32, s: &str, font: FontId, c: Color32) {
+        let wide = self.width(s, font.clone()).min(w);
+        self.line(x - wide / 2.0, y, w, s, font, c);
+    }
+
+    /// Altı `y`ye oturan büyük yazı: sığmazsa iki satıra bölünür, yine sığmazsa küçülür.
+    pub fn risen(&self, x: f32, y: f32, w: f32, s: &str, mut size: f32, c: Color32) {
+        let lay = |size: f32| {
+            let look = TextFormat { font_id: self.st.b(size), color: c, line_height: Some(size * 1.24), ..Default::default() };
+            let mut job = LayoutJob::single_section(s.to_owned(), look);
+            job.wrap = TextWrapping { max_width: w, ..Default::default() };
+            self.ui.painter().layout_job(job)
+        };
+        let widest = s.split_whitespace().map(|word| self.width(word, self.st.b(size))).fold(1.0, f32::max);
+        size *= (w / widest).min(1.0);
+        let mut galley = lay(size);
+        while galley.rows.len() > 2 && size > 14.0 {
+            size -= 1.0;
+            galley = lay(size);
+        }
+        self.ui.painter().galley(self.o + vec2(x, y - galley.size().y), galley, c);
+    }
+
     /// Büyük 3D görsel; hafifçe süzülür.
     pub fn hero(&self, x: f32, y: f32, size: f32, lively: bool) {
         let s = self.ui.ctx().pixels_per_point();
-        let t = if lively { self.ui.input(|i| i.time) as f32 } else { 0.0 };
-        let (dy, zoom) = if lively { ((t * 2.2).sin() * 5.0, 1.0 + 0.018 * (t * 3.1).sin()) } else { (0.0, 1.0) };
+        let (dy, zoom) = self.float(lively);
         let r = Rect::from_center_size(self.o + vec2(x, y + dy), Vec2::splat(size * zoom));
         let theme = self.theme;
         stamp(self.ui, format!("gorsel{:?}{:?}{size}{s}", theme.glow, theme.icon), r, || crate::hero(&theme, size, s));
@@ -326,6 +488,35 @@ impl<'a> Pen<'a> {
         } else {
             false
         }
+    }
+
+    /// Zemini olmayan düğme; `y` ortasıdır.
+    pub fn plain(&mut self, salt: &str, x: f32, y: f32, label: &str, icon: Icon) -> bool {
+        let r = self.rect(x - 8.0, y - 15.0, self.width(label, self.st.m(14.5)) + 38.0, 30.0);
+        let resp = self.ui.interact(r, self.ui.id().with(("duz", salt)), Sense::click());
+        info(&resp, true, label);
+        let look = fade(self.ui, &resp);
+        panel(self.ui, r, 8.0, faint((26.0 * look.hover) as u8), faint((18.0 * look.hover) as u8), 0);
+        let ink = faint(195 + (60.0 * look.hover) as u8);
+        self.icon(x + 8.0, y + 1.0, 18.0, icon, Some([ink.a() as f32 / 255.0; 3]));
+        self.text(x + 22.0, y, Align2::LEFT_CENTER, label, self.st.m(14.5), ink);
+        focus_ring(self.ui, &resp, r, 8.0);
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
+
+    /// Sonuçların üstündeki geniş cam düğme; `(x, y)` ortasıdır.
+    pub fn large(&mut self, salt: &str, x: f32, y: f32, label: &str) -> bool {
+        let w = self.width(label, self.st.m(14.5)) + 32.0;
+        let r = self.rect(x - w / 2.0, y - 20.0, w, 40.0);
+        let resp = self.ui.interact(r, self.ui.id().with(("genis", salt)), Sense::click());
+        info(&resp, true, label);
+        let look = fade(self.ui, &resp);
+        let lift = (look.hover * 24.0) as u8;
+        let r2 = Rect::from_center_size(r.center(), r.size() * (1.0 - 0.04 * look.press));
+        panel(self.ui, r2, 11.0, faint(46 + lift), faint(34 + lift), 70);
+        self.ui.painter().text(r2.center(), Align2::CENTER_CENTER, label, self.st.m(14.5), WHITE);
+        focus_ring(self.ui, &resp, r, 11.0);
+        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
     }
 
     /// Onay kutusu. `state`: 0 boş, 1 dolu, 0.5 karışık.
@@ -406,44 +597,6 @@ impl<'a> Pen<'a> {
         });
     }
 
-    /// `(x, y)` köşesinden aşağı açılan seçim listesi. Satır: üstündeki başlık, yazı, seçili mi. Dışına basılırsa
-    /// ya da Esc'ye basılırsa `Some(None)`.
-    pub fn menu(&mut self, area: Rect, salt: &str, x: f32, y: f32, w: f32, rows: &[(&str, &str, bool)]) -> Option<Option<usize>> {
-        let away = self.ui.interact(area, self.ui.id().with((salt, "dis")), Sense::click_and_drag()).clicked();
-        let head = |s: &str| if s.is_empty() { 0.0 } else { 26.0 };
-        let full = rows.iter().map(|r| 32.0 + head(r.0)).sum::<f32>() + 12.0;
-        let h = full.min(self.o.y + PAGE[1] - 30.0 - (self.o.y + y));
-        let r = self.rect(x, y, w, h);
-        panel(self.ui, r, 12.0, mixed(&self.theme, 0.7, 1.0), mixed(&self.theme, 0.45, 1.0), 80);
-        self.ui.interact(r, self.ui.id().with((salt, "ic")), Sense::click_and_drag());
-        let mut hit = None;
-        let (o, st, theme) = (self.o, self.st, self.theme);
-        self.ui.scope_builder(egui::UiBuilder::new().max_rect(r.shrink(6.0)).id_salt((salt, "liste")), |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            egui::ScrollArea::vertical().id_salt(salt).auto_shrink(false).show(ui, |ui| {
-                for (i, (title, name, on)) in rows.iter().enumerate() {
-                    if !title.is_empty() {
-                        let (rect, _) = ui.allocate_exact_size(vec2(w - 12.0, 26.0), Sense::hover());
-                        let p = Pen::new(ui, o, st, theme);
-                        p.line(rect.left() - o.x + 12.0, rect.center().y - o.y + 2.0, w - 36.0, title, st.m(12.0), faint(140));
-                    }
-                    let (rect, resp) = ui.allocate_exact_size(vec2(w - 12.0, 32.0), Sense::click());
-                    crate::widgets::info(&resp, true, name);
-                    let p = Pen::new(ui, o, st, theme);
-                    if resp.hovered() || *on {
-                        p.panel(rect, 8.0, 36, 30, 0);
-                    }
-                    p.line(rect.left() - o.x + 12.0, rect.center().y - o.y, w - 36.0, name, if *on { st.b(14.0) } else { st.r(14.0) }, WHITE);
-                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        hit = Some(Some(i));
-                    }
-                }
-            });
-        });
-        let esc = self.ui.input(|i| i.key_pressed(egui::Key::Escape));
-        hit.or((away || esc).then_some(None))
-    }
-
     pub fn tag(&self, x: f32, y: f32, s: &str) {
         let w = self.width(s, self.st.b(11.0)) + 12.0;
         let r = self.rect(x, y, w, 17.0);
@@ -455,11 +608,14 @@ impl<'a> Pen<'a> {
     pub fn veil(&mut self, area: Rect, salt: &str) -> bool {
         let id = self.ui.id().with(("perde", salt));
         let r = self.ui.interact(area, id, Sense::click_and_drag());
-        let feather = 1.0 / self.ui.ctx().pixels_per_point();
-        self.ui
-            .painter()
-            .add(Shape::mesh(ground(area, self.st.corner, feather, egui::TextureId::default(), |_| (egui::epaint::WHITE_UV, Color32::from_black_alpha(120)))));
+        self.ground(area, Color32::from_black_alpha(120));
         r.clicked()
+    }
+
+    /// Bütün pencereyi tek renkle örter; alt köşeler pencereninkine uyar.
+    pub fn ground(&self, area: Rect, c: Color32) {
+        let feather = 1.0 / self.ui.ctx().pixels_per_point();
+        self.ui.painter().add(Shape::mesh(ground(area, self.st.corner, feather, egui::TextureId::default(), |_| (egui::epaint::WHITE_UV, c))));
     }
 }
 
@@ -581,24 +737,58 @@ fn light(ui: &Ui, rect: Rect, c: Color32) {
     ui.painter().with_clip_rect(rect).image(tex.id(), at, uv, c);
 }
 
-/// Sol menü. `tail`: alta yaslanan satır sayısı. Tıklanan satırı döndürür.
-///
-/// Satır: (takım, ad, "Yeni" etiketi).
-pub fn sidebar(ui: &mut Ui, area: Rect, st: &Style, rows: &[(Theme, &str, bool)], picked: usize, tail: usize) -> Option<usize> {
+/// Dolan küçük pasta: süren bir işin ne kadarının bittiği.
+fn pie(ui: &Ui, mid: Pos2, r: f32, share: f32) {
+    let paint = ui.painter();
+    paint.circle(mid, r, Color32::from_black_alpha(70), egui::Stroke::new(1.2_f32, faint(190)));
+    // Başlarken de bir dilimi görünsün.
+    let share = share.clamp(0.04, 1.0);
+    let n = (share * 40.0).ceil() as u32;
+    let mut m = Mesh::default();
+    m.colored_vertex(mid, faint(235));
+    for i in 0..=n {
+        let turn = (i as f32 / n as f32 * share - 0.25) * std::f32::consts::TAU;
+        m.colored_vertex(mid + Vec2::angled(turn) * (r - 2.2), faint(235));
+        if i > 0 {
+            m.add_triangle(0, i, i + 1);
+        }
+    }
+    paint.add(Shape::mesh(m));
+}
+
+/// Sol menünün bir satırı.
+pub struct Entry<'a> {
+    pub theme: Theme,
+    pub name: &'a str,
+    /// "Yeni" etiketi.
+    pub new: bool,
+    /// Orada süren iş ne kadar ilerledi.
+    pub busy: Option<f32>,
+}
+
+/// Sol menü. `tail`: alta yaslanan satır sayısı. `slim` 1 ise yalnızca simgeler kalır ([`super::SLIM`] genişliğinde).
+/// Tıklanan satırı döndürür.
+pub fn sidebar(ui: &mut Ui, area: Rect, st: &Style, rows: &[Entry], picked: usize, tail: usize, slim: f32) -> Option<usize> {
+    let slide = |wide: f32, narrow: f32| wide + (narrow - wide) * slim;
     let mut hit = None;
     let head = rows.len().saturating_sub(tail);
-    for (i, (theme, name, new)) in rows.iter().enumerate() {
+    for (i, Entry { theme, name, new, busy }) in rows.iter().enumerate() {
         let y = if i < head { 67.0 + i as f32 * 60.0 } else { area.height() - 130.5 + (i - head) as f32 * 60.0 };
-        let r = Rect::from_min_size(area.min + vec2(16.0, y), vec2(220.0, 50.0));
-        let b = SidebarButton::new(theme, name, i == picked).font(st.m(14.0));
+        let r = Rect::from_min_size(area.min + vec2(slide(16.0, 14.0), y), vec2((slide(220.0, 52.0) / 4.0).round() * 4.0, 50.0));
+        let b = SidebarButton::new(theme, name, i == picked).font(st.m(14.0)).size(r.size()).slim(slim);
         if ui.scope_builder(UiBuilder::new().max_rect(r).id_salt(("menu", i)), |ui| ui.add(b)).inner.clicked() {
             hit = Some(i);
         }
-        if *new {
+        if let Some(share) = busy {
+            pie(ui, area.min + vec2(slide(214.0, 58.0), y + slide(25.0, 10.0)), 7.0, *share);
+        }
+        if *new && slim > 0.5 {
+            ui.painter().circle_filled(area.min + vec2(23.0, y + 11.0), 4.0, Color32::from_rgb(204, 84, 200));
+        } else if *new {
             Pen::new(ui, area.min, st, *theme).tag(21.0, y + 5.0, st.words.new);
         }
     }
-    let x = area.left() + super::SIDEBAR;
+    let x = area.left() + slide(super::SIDEBAR, super::SLIM);
     let (a, b) = (area.top() + 110.0, area.bottom() - 220.0);
     let mid = (a + b) / 2.0;
     // Uçları solan ayırıcı çizgi.
@@ -613,30 +803,6 @@ pub fn sidebar(ui: &mut Ui, area: Rect, st: &Style, rows: &[(Theme, &str, bool)]
     }
     ui.painter().add(Shape::mesh(m));
     hit
-}
-
-/// İki düğmeli uyarı penceresi. `Some(true)`: onay, `Some(false)`: vazgeç.
-pub fn dialog(ui: &mut Ui, area: Rect, st: &Style, theme: &Theme, text: [&str; 2], buttons: [&str; 2]) -> Option<bool> {
-    let mut p = Pen::new(ui, area.min, st, *theme);
-    let away = p.veil(area, "uyari");
-    let (w, h) = (440.0, 172.0);
-    let (x, y) = ((area.width() - w) / 2.0, (area.height() - h) / 2.0);
-    let r = p.rect(x, y, w, h);
-    panel(p.ui, r, 18.0, mixed(theme, 0.62, 1.0), mixed(theme, 0.36, 1.0), 80);
-    p.wrapped(x + 24.0, y + 22.0, w - 48.0, 2, 23.0, text[0], st.b(17.0), WHITE);
-    p.wrapped(x + 24.0, y + 74.0, w - 48.0, 2, 20.0, text[1], st.r(14.0), faint(180));
-    let w1 = p.button_width(buttons[1], None);
-    let w0 = p.button_width(buttons[0], None);
-    let yes = p.button("evet", x + w - 24.0 - w1, y + h - 50.0, buttons[1], None, Kind::White, true);
-    let no = p.button("hayir", x + w - 36.0 - w1 - w0, y + h - 50.0, buttons[0], None, Kind::Glass, true);
-    let esc = p.ui.input(|i| i.key_pressed(egui::Key::Escape));
-    if yes {
-        Some(true)
-    } else if no || away || esc {
-        Some(false)
-    } else {
-        None
-    }
 }
 
 /// Açılır penceredeki satır.

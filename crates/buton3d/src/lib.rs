@@ -23,7 +23,7 @@ mod theme;
 #[cfg(feature = "egui")]
 pub mod widgets;
 
-pub use art::{badge, bubble, hero, hero_with, Shape};
+pub use art::{badge, bubble, hero, hero_with, object, Shape};
 pub use backdrop::{backdrop, backdrop_colors, halo_color, halo_strength, TURN_SECONDS};
 pub use canvas::Image;
 pub use icon::Icon;

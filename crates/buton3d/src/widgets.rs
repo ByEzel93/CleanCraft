@@ -43,7 +43,7 @@ fn faded(image: egui::TextureId, area: Rect, from: f32, to: f32) -> egui::Shape 
     egui::Shape::mesh(mesh)
 }
 
-fn texture(ui: &Ui, id: Id, key: String, make: impl FnOnce() -> Image) -> TextureHandle {
+pub(crate) fn texture(ui: &Ui, id: Id, key: String, make: impl FnOnce() -> Image) -> TextureHandle {
     let old = ui.ctx().data(|d| d.get_temp::<Cached>(id));
     match old {
         Some(c) if c.key == key => c.texture,
@@ -67,6 +67,9 @@ fn texture(ui: &Ui, id: Id, key: String, make: impl FnOnce() -> Image) -> Textur
 /// Süs hareketlerinin saati (zeminin dönüşü, düğmenin ışığı). Pencere öndeyken
 /// saniyede 30 kare ister; arkadayken durur ki boşta duran uygulama iş yapmasın.
 pub(crate) fn drift(ctx: &egui::Context) -> f64 {
+    if STILL.load(std::sync::atomic::Ordering::Relaxed) {
+        return 0.0;
+    }
     let id = Id::new("buton3d-saat");
     let (now, front) = ctx.input(|i| (i.time, i.focused));
     let (mut t, last) = ctx.data(|d| d.get_temp::<(f64, f64)>(id)).unwrap_or((0.0, now));
@@ -79,6 +82,13 @@ pub(crate) fn drift(ctx: &egui::Context) -> f64 {
     t
 }
 
+static STILL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Renkler kaymasın: hareketi azaltmak isteyenler için, pili de korur.
+pub fn still(on: bool) {
+    STILL.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 #[derive(Clone, Copy)]
 struct Motion {
     from: f32,
@@ -88,14 +98,20 @@ struct Motion {
 
 /// Hedef değişince eğriyle yeni değere kayar.
 fn move_to(ui: &Ui, id: Id, target: f32) -> f32 {
+    glide(ui, id, target, MOVE_SECONDS)
+}
+
+/// Aynısı, istenen sürede. Hareketsizlik isteyene hemen varır.
+pub(crate) fn glide(ui: &Ui, id: Id, target: f32, seconds: f32) -> f32 {
+    let seconds = if STILL.load(std::sync::atomic::Ordering::Relaxed) { 0.001 } else { seconds };
     let now = ui.input(|i| i.time);
     let mut m = ui.ctx().data(|d| d.get_temp::<Motion>(id)).unwrap_or(Motion { from: target, to: target, start: now - 10.0 });
-    let value = |m: &Motion| m.from + (m.to - m.from) * ease(((now - m.start) as f32 / MOVE_SECONDS).min(1.0));
+    let value = |m: &Motion| m.from + (m.to - m.from) * ease(((now - m.start) as f32 / seconds).min(1.0));
     if m.to != target {
         m = Motion { from: value(&m), to: target, start: now };
     }
     ui.ctx().data_mut(|d| d.insert_temp(id, m));
-    if now - m.start < MOVE_SECONDS as f64 {
+    if now - m.start < seconds as f64 {
         ui.ctx().request_repaint();
     }
     value(&m)
@@ -314,11 +330,12 @@ pub struct SidebarButton<'a> {
     selected: bool,
     size: Vec2,
     font: FontId,
+    slim: f32,
 }
 
 impl<'a> SidebarButton<'a> {
     pub fn new(theme: &'a Theme, label: &'a str, selected: bool) -> Self {
-        Self { theme, label, selected, size: Vec2::new(220.0, 50.0), font: FontId::proportional(14.0) }
+        Self { theme, label, selected, size: Vec2::new(220.0, 50.0), font: FontId::proportional(14.0), slim: 0.0 }
     }
     pub fn size(mut self, s: Vec2) -> Self {
         self.size = s;
@@ -326,6 +343,11 @@ impl<'a> SidebarButton<'a> {
     }
     pub fn font(mut self, f: FontId) -> Self {
         self.font = f;
+        self
+    }
+    /// 1 ise yalnızca simge kalır; adı, üstünde bekleyince çıkar.
+    pub fn slim(mut self, slim: f32) -> Self {
+        self.slim = slim;
         self
     }
 }
@@ -341,13 +363,22 @@ impl Widget for SidebarButton<'_> {
             draw(ui, r.id.with("bg"), format!("{on}{look:?}{scale}{:?}", self.size), rect, || crate::sidebar(self.size.x, self.size.y, scale, on, look));
         }
         let tint = self.selected.then_some(self.theme.accent);
-        let mid = Pos2::new(rect.left() + 32.0, rect.center().y);
+        let mid = Pos2::new(rect.left() + 32.0 - 6.0 * self.slim, rect.center().y);
         draw(ui, r.id.with("i"), format!("{:?}{tint:?}{scale}", self.theme.icon), Rect::from_center_size(mid, Vec2::splat(25.0)), || {
             crate::icon_only(self.theme.icon, 25.0, scale, tint)
         });
-        ui.painter().text(Pos2::new(rect.left() + 62.0, rect.center().y), Align2::LEFT_CENTER, self.label, self.font, Color32::WHITE);
+        // Menü daralırken yazı önce söner.
+        let ink = Color32::WHITE.gamma_multiply((1.0 - 2.0 * self.slim).max(0.0));
+        if ink != Color32::TRANSPARENT {
+            ui.painter().text(Pos2::new(rect.left() + 62.0, rect.center().y), Align2::LEFT_CENTER, self.label, self.font, ink);
+        }
         focus_ring(ui, &r, rect.shrink(3.0), 13.0);
-        r.on_hover_cursor(egui::CursorIcon::PointingHand)
+        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if self.slim < 1.0 {
+            r
+        } else {
+            r.on_hover_text(self.label)
+        }
     }
 }
 

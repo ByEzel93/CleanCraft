@@ -1,4 +1,6 @@
 use super::*;
+use cleancraft_core::protection::Depth;
+use cleancraft_engine::Look;
 use egui::{Event as Input, Key, PointerButton, Pos2};
 use std::time::Duration;
 
@@ -104,20 +106,31 @@ fn pages_stop_drawing_in_the_background() {
 }
 
 #[test]
-fn a_scan_fills_both_pages_and_cleaning_asks_first() {
+fn a_scan_fills_only_its_own_page_and_cleaning_asks_first() {
     let mut r = Robot::new();
     r.click(100.0, 152.0);
     assert_eq!(r.shell.page, Page::Cleanup);
     r.round();
     r.work();
+    assert_eq!((r.stage(Page::Cleanup), r.stage(Page::SmartCare)), (Stage::Results, Stage::Intro));
+    r.shell.open(Page::SmartCare);
+    r.round();
+    r.work();
     assert_eq!((r.stage(Page::Cleanup), r.stage(Page::SmartCare)), (Stage::Results, Stage::Results));
-    let picked = |r: &mut Robot, page| r.shell.flow(page).unwrap().targets().len();
-    assert_eq!((picked(&mut r, Page::Cleanup), picked(&mut r, Page::SmartCare)), (3, 3));
+    // Smart Care's first card says the same about the junk as the page it stands for.
+    let sums = |r: &mut Robot, page, cards: usize| {
+        let groups = &r.shell.flow(page).unwrap().section.groups;
+        groups.iter().take(cards).fold([0; 3], |[n, all, picked], g| [n + g.picked().count() as u64, all + g.bytes(), picked + g.picked_bytes()])
+    };
+    let junk = sums(&mut r, Page::Cleanup, usize::MAX);
+    assert_eq!((junk[0], junk), (4, sums(&mut r, Page::SmartCare, 1)));
 
     // Review everything, then ask to clean: a question comes up and Esc drops it.
-    r.click(725.0, 157.0);
+    r.shell.open(Page::Cleanup);
+    r.wait(0.5);
+    r.click(640.0, 184.0);
     assert_eq!(r.stage(Page::Cleanup), Stage::Review(0));
-    r.click(1140.0, 668.0);
+    r.click(1140.0, 686.0);
     assert_eq!(r.stage(Page::Cleanup), Stage::Review(0));
     r.key(Key::Escape);
     assert_eq!(r.stage(Page::Cleanup), Stage::Review(0));
@@ -136,12 +149,12 @@ fn smart_care_shows_extra_copies() {
     r.round();
     r.work();
     let rows = |r: &mut Robot, page| -> Vec<_> { r.shell.flow(page).unwrap().section.groups.iter().map(|g| g.items.len()).collect() };
-    assert_eq!(rows(&mut r, Page::SmartCare), [3, 0, 1, 0, 1]);
-    assert_eq!(rows(&mut r, Page::Cleanup).iter().sum::<usize>(), 4);
+    assert_eq!(rows(&mut r, Page::SmartCare), [4, 0, 2, 0, 1]);
+    assert_eq!(r.stage(Page::Cleanup), Stage::Intro);
     let row = r.shell.flow(Page::SmartCare).unwrap().section.groups[4].items[0].clone();
     assert!(row.picked && row.name == "bill (1).pdf" && row.tip.contains("bill.pdf"), "{row:?}");
     // The card's own button opens the list.
-    r.click(1116.0, 543.0);
+    r.click(1124.0, 608.0);
     assert_eq!(r.stage(Page::SmartCare), Stage::Review(4));
 }
 
@@ -183,23 +196,82 @@ fn my_clutter_shows_what_stays_next_to_what_goes() {
     let row = |name: &str, detail: &str, picked, locked, picture| (name.to_owned(), detail.to_owned(), picked, locked, picture);
     assert_eq!(rows(&mut r, 0), [row("Movies.mov", "today", false, false, false)]);
     assert_eq!(rows(&mut r, 1), []);
-    assert_eq!(rows(&mut r, 2), [row("view.bmp", "Stays · Downloads", false, true, true), row("view small.bmp", "Documents", false, false, true)]);
+    assert_eq!(rows(&mut r, 3), [row("view.bmp", "Stays · Downloads", false, true, true), row("view small.bmp", "Documents", false, false, true)]);
     let copies = [
         row("bill.pdf", "Stays · Documents", false, true, false),
         row("bill (1).pdf", "Downloads", true, false, false),
         row("bill.pdf", "Downloads", true, false, false),
     ];
-    assert_eq!(rows(&mut r, 3), copies);
-    let stays = r.shell.flow(Page::Clutter).unwrap().section.groups[3].items[0].tag;
+    assert_eq!(rows(&mut r, 4), copies);
+    let stays = r.shell.flow(Page::Clutter).unwrap().section.groups[4].items[0].tag;
     assert_eq!(r.shell.path(Page::Clutter, stays), Some(home.join("Documents/bill.pdf")));
+
+    // "The newest" go: the one that is oldest by now stays, wherever it lies.
+    let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+    std::fs::File::options().write(true).open(home.join("Downloads/bill (1).pdf")).unwrap().set_modified(old).unwrap();
+    r.shell.react(Page::Clutter, Event::Side(4, 1));
+    let copies = [
+        row("bill (1).pdf", "Stays · Downloads", false, true, false),
+        row("bill.pdf", "Documents", true, false, false),
+        row("bill.pdf", "Downloads", true, false, false),
+    ];
+    assert_eq!(rows(&mut r, 4), copies);
+    assert_eq!(r.shell.flow(Page::Clutter).unwrap().section.groups[4].side, Some(1));
 
     // The one that stays goes with the last of the others.
     let flow = r.shell.flow(Page::Clutter).unwrap();
-    let extra: HashSet<usize> = flow.section.groups[3].items[1..].iter().map(|i| i.tag).collect();
+    let extra: HashSet<usize> = flow.section.groups[4].items[1..].iter().map(|i| i.tag).collect();
     flow.stage = Stage::Results;
     settle(flow, &extra, &HashMap::new(), false);
-    assert_eq!(rows(&mut r, 3), []);
-    assert_eq!(rows(&mut r, 2).len(), 2);
+    assert_eq!(rows(&mut r, 4), []);
+    assert_eq!(rows(&mut r, 3).len(), 2);
+}
+
+/// The arrow of a folder puts what lies in it into the list, and takes it back.
+#[test]
+fn a_folder_opens_in_the_list() {
+    let mut r = Robot::new();
+    let cache = r.shell.session.home().join("Library/Caches/com.example.big");
+    std::fs::create_dir_all(cache.join("deep/er")).unwrap();
+    std::fs::write(cache.join("deep/er/x"), vec![1; 90_000]).unwrap();
+    std::fs::write(cache.join("deep/y"), vec![1; 9_000]).unwrap();
+    std::fs::write(cache.join("z"), vec![1; 5_000]).unwrap();
+    r.click(100.0, 152.0);
+    r.round();
+    r.work();
+    let list = |r: &mut Robot| r.shell.flow(Page::Cleanup).unwrap().section.groups[0].items.clone();
+    let rows = |r: &mut Robot| list(r).into_iter().filter(|i| i.set > 0).map(|i| (i.name, i.depth, i.picked, i.inside)).collect::<Vec<_>>();
+    let sums = |r: &mut Robot| r.shell.flow(Page::Cleanup).unwrap().section.groups.iter().map(|g| (g.bytes(), g.picked_bytes())).collect::<Vec<_>>();
+    let (before, all) = (sums(&mut r), list(&mut r).len());
+    let press = |r: &mut Robot, name: &str| {
+        let tag = list(r).iter().find(|i| i.name == name).unwrap().tag;
+        r.shell.react(Page::Cleanup, Event::Inside(tag));
+        let end = Instant::now() + Duration::from_secs(20);
+        while list(r).iter().any(|i| i.detail.starts_with("Looking")) {
+            assert!(Instant::now() < end, "it never opened");
+            r.shell.follow_work();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    press(&mut r, "com.example.big");
+    let row = |name: &str, depth, picked, inside| (name.to_owned(), depth, picked, inside);
+    let open = [row("com.example.big", 0, false, Some(true)), row("deep", 1, true, Some(false)), row("z", 1, true, None)];
+    assert_eq!((rows(&mut r), sums(&mut r)), (open.to_vec(), before.clone()));
+    press(&mut r, "deep");
+    let deeper = [open[0].clone(), row("deep", 1, false, Some(true)), row("er", 2, true, None), row("y", 2, true, None), open[2].clone()];
+    assert_eq!((rows(&mut r), sums(&mut r)), (deeper.to_vec(), before.clone()));
+    // Each row still knows its file.
+    let tag = list(&mut r).iter().find(|i| i.name == "er").unwrap().tag;
+    assert_eq!(r.shell.path(Page::Cleanup, tag), Some(cache.join("deep/er")));
+    assert!(r.shell.session.report(Part::Cleanup).items.iter().any(|i| i.path == cache.join("deep/er")));
+
+    // Closing the outer one closes all.
+    press(&mut r, "com.example.big");
+    assert_eq!((list(&mut r).len(), rows(&mut r), sums(&mut r)), (all, Vec::new(), before));
+    assert!(r.shell.session.report(Part::Cleanup).items.iter().all(|i| i.path == cache || !i.path.starts_with(&cache)));
+    press(&mut r, "com.example.big");
+    press(&mut r, "deep");
+    assert_eq!(rows(&mut r), deeper);
 }
 
 /// The picker's choice counts from the next scan, and a scan waits for the one before it.
@@ -217,15 +289,41 @@ fn parts_scan_one_after_the_other() {
     r.shell.react(Page::Cleanup, Event::ScanStarted);
     r.shell.react(Page::Clutter, Event::ScanStarted);
     r.shell.react(Page::Clutter, Event::ScanStarted);
-    assert_eq!((r.stage(Page::SmartCare), r.stage(Page::Clutter), r.shell.waiting.len()), (Stage::Scanning, Stage::Scanning, 1));
+    assert_eq!((r.stage(Page::Cleanup), r.stage(Page::Clutter), r.shell.waiting.len()), (Stage::Scanning, Stage::Scanning, 1));
     // Stopping the one that waits leaves the other alone.
     r.shell.react(Page::Clutter, Event::ScanStopped);
     assert_eq!((r.stage(Page::Clutter), r.shell.waiting.len()), (Stage::Intro, 0));
     r.shell.react(Page::Clutter, Event::ScanStarted);
     r.work();
-    assert_eq!((r.stage(Page::SmartCare), r.stage(Page::Clutter)), (Stage::Results, Stage::Results));
+    assert_eq!((r.stage(Page::Cleanup), r.stage(Page::Clutter)), (Stage::Results, Stage::Results));
     let large: Vec<_> = r.shell.session.report(Part::Clutter).items.iter().map(|i| i.path.clone()).collect();
     assert_eq!(large, [r.shell.session.home().join("Downloads/film.mov")]);
+}
+
+/// Only the Trash of this test's own home folder is emptied.
+#[test]
+fn the_trash_goes_for_good_after_a_clear_question() {
+    let mut r = Robot::new();
+    let thrown = r.shell.session.home().join(".Trash/thrown");
+    r.click(100.0, 152.0);
+    r.round();
+    r.work();
+    let flow = r.shell.flow(Page::Cleanup).unwrap();
+    for item in flow.section.groups.iter_mut().flat_map(|g| &mut g.items) {
+        item.picked = item.forever;
+    }
+    assert_eq!(flow.targets().len(), 1);
+    flow.stage = Stage::Cleaning;
+    assert!(thrown.exists());
+    r.shell.react(Page::Cleanup, Event::CleanStarted);
+    r.work();
+    assert!(!thrown.exists() && r.shell.session.home().join("Library/Logs/old.log").exists());
+    let last = r.shell.session.last_clean().unwrap();
+    assert!(last.erased > 0 && last.erased == last.bytes);
+    // It was counted when it was moved there.
+    assert_eq!(r.shell.activity.month_bytes, 0);
+    assert_eq!(super::pages::outcome(0, 5), "deleted for good. That much space is free now.");
+    assert_eq!(super::pages::outcome(5_000_000, 5), "cleaned up. 5 MB of it waits in the Trash.");
 }
 
 /// The files vanish between the scan and the cleanup, so nothing reaches the real Trash.
@@ -235,7 +333,7 @@ fn a_failed_cleanup_says_why_and_counts_nothing() {
     r.click(100.0, 152.0);
     r.round();
     r.work();
-    for folder in ["Library/Caches", "Library/Logs"] {
+    for folder in ["Library/Caches", "Library/Logs", ".Trash"] {
         std::fs::remove_dir_all(r.shell.session.home().join(folder)).unwrap();
     }
     let flow = r.shell.flow(Page::Cleanup).unwrap();
@@ -291,7 +389,7 @@ fn unbuilt_pages_offer_nothing_to_press() {
         r.click(780.0, 506.0);
         r.click(850.0, 535.0);
         assert_eq!(r.stage(page), Stage::Intro, "{page:?}");
-        assert_eq!(r.shell.phase(), Phase::Idle);
+        assert_eq!(r.shell.session.phase(), Phase::Idle);
     }
 }
 
@@ -300,19 +398,30 @@ fn tools_and_side_pages_answer() {
     let mut r = Robot::new();
     r.click(100.0, 614.0);
     assert_eq!(r.shell.page, Page::Tools);
-    // The browser's tour: the last step has nothing to start.
+    // The browser's tour leads to its page. No real browser is asked from here.
     r.click(515.0, 399.0);
     assert_eq!(r.shell.page, Page::Browser);
-    for _ in 0..5 {
+    for _ in 0..4 {
         r.round();
     }
-    assert_eq!(r.shell.page, Page::Browser);
+    assert!(r.shell.toured && r.stage(Page::Browser) == Stage::Intro);
+    r.round();
+    r.work();
+    assert!(r.shell.session.tabs().tabs.is_empty());
+    assert!(r.shell.flow(Page::Browser).unwrap().section.empty_note.starts_with("Open Safari"));
     r.click(300.0, 35.0);
     assert_eq!(r.shell.page, Page::Tools);
     r.click(822.0, 399.0);
-    assert!(r.shell.wipe.is_some());
+    assert!(r.shell.is_wiping());
+    // A touch of the cloth, on a key or on the touchpad, changes nothing.
     r.key(Key::Escape);
-    assert!(r.shell.wipe.is_none());
+    r.frame(vec![Input::Key { key: Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
+    r.click(600.0, 400.0);
+    assert!(r.shell.is_wiping());
+    r.key(Key::Escape);
+    r.wait(1.5);
+    assert!(!r.shell.is_wiping());
+    r.frame(vec![Input::Key { key: Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
     r.click(1090.0, 399.0);
     assert_eq!(r.shell.page, Page::Mail);
     r.click(288.0, 35.0);
@@ -352,9 +461,9 @@ fn applications_list_apps_with_their_files() {
     r.work();
     assert_eq!(r.stage(Page::Applications), Stage::Results);
     let groups = &r.shell.flow(Page::Applications).unwrap().section.groups;
-    assert_eq!(groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [0, 1, 0, 1, 1]);
-    assert!(groups[2].opens && groups.iter().all(|g| g.picked().count() == 0));
-    let (paint, left) = (&groups[1].items[0], &groups[3].items[0]);
+    assert_eq!(groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [0, 1, 0, 0, 1, 0, 1]);
+    assert!(groups[3].opens && groups.iter().all(|g| g.picked().count() == 0));
+    let (paint, left) = (&groups[1].items[0], &groups[4].items[0]);
     assert!(paint.name == "Paint" && paint.tip.contains("~/Library/Preferences/com.maker.paint.plist"), "{}", paint.tip);
     assert_eq!((left.name.as_str(), left.detail.as_str()), ("org.gone.writer", tr("App data")));
 
@@ -363,9 +472,9 @@ fn applications_list_apps_with_their_files() {
     put("Applications/Paint.app/Contents/Info.plist", info);
     r.shell.show_list(2);
     r.wait(0.3);
-    r.click(586.0, 275.0);
+    r.click(800.0, 215.0);
     assert_eq!(r.shell.flow(Page::Applications).unwrap().targets().len(), 1);
-    r.click(1130.0, 668.0);
+    r.click(1130.0, 686.0);
     // The question's button.
     r.click(775.0, 411.0);
     r.work();
@@ -489,9 +598,9 @@ fn performance_lists_tasks_and_background_items() {
     r.work();
     assert_eq!(r.stage(Page::Performance), Stage::Results);
     let flow = r.shell.flow(Page::Performance).unwrap();
-    assert_eq!(flow.section.found, "One suggested task is ready");
-    assert_eq!(flow.section.groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [3, 0, 1, 0]);
-    assert_eq!(flow.targets().iter().map(|(_, i)| i.name.as_str()).collect::<Vec<_>>(), ["Forget remembered web addresses"]);
+    assert_eq!(flow.section.found, "2 suggested tasks are ready");
+    assert_eq!(flow.section.groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [5, 0, 1, 0, 0]);
+    assert_eq!(flow.targets().iter().map(|(_, i)| i.name.as_str()).collect::<Vec<_>>(), ["Forget remembered web addresses", "Free up purgeable space"]);
     let row = flow.section.groups[2].items[0].clone();
     assert_eq!((row.name.as_str(), row.detail.as_str(), row.picked), ("com.me.backup", "Starts at login", false));
     assert_eq!(r.shell.path(Page::Performance, row.tag), Some(agents.join("com.me.backup.plist")));
@@ -509,7 +618,7 @@ fn performance_lists_tasks_and_background_items() {
     let rows = &r.shell.flow(Page::Performance).unwrap().section.groups;
     assert_eq!(rows[0].items[0].detail, "only for your own home folder");
     assert_eq!(rows[2].items[0].detail, "changed since the scan");
-    assert_eq!(r.shell.note.as_ref().unwrap().0, "4 tasks weren't done");
+    assert_eq!(r.shell.note.as_ref().unwrap().0, "6 tasks weren't done");
     assert!(agents.join("com.me.backup.plist").exists() && r.shell.tally.rows == 0);
 }
 
@@ -521,20 +630,68 @@ fn smart_care_asks_before_it_runs_tasks() {
     r.work();
     let flow = r.shell.flow(Page::SmartCare).unwrap();
     let card = &flow.section.groups[2];
-    assert_eq!((card.items.len(), card.on, card.soon), (1, false, false));
-    assert_eq!(flow.targets().len(), 3, "the card that needs the password is off");
-    flow.section.groups[2].on = true;
+    assert_eq!((card.items.len(), card.on, card.soon), (2, true, false));
+    // Before it starts, the question says that macOS may ask for the password.
+    assert_eq!(flow.targets().len(), 6);
+    assert_eq!(flow.targets().iter().filter(|(_, i)| i.forever).count(), 1, "what lies in the Trash");
+    assert!(flow.targets().iter().filter(|(_, i)| i.warns).count() == 2 && flow.section.warning.contains("password"));
     flow.stage = Stage::Cleaning;
-    for folder in ["Library/Caches", "Library/Logs"] {
+    for folder in ["Library/Caches", "Library/Logs", ".Trash"] {
         std::fs::remove_dir_all(r.shell.session.home().join(folder)).unwrap();
     }
     r.shell.react(Page::SmartCare, Event::CleanStarted);
-    assert_eq!((r.shell.waiting.len(), matches!(r.shell.running, Some(Running::Clean(Page::SmartCare, 3)))), (1, true));
+    assert_eq!((r.shell.waiting.len(), matches!(r.shell.running, Some(Running::Clean(Page::SmartCare, 4)))), (1, true));
     r.work();
     assert_eq!(r.stage(Page::SmartCare), Stage::Results);
     let groups = &r.shell.flow(Page::SmartCare).unwrap().section.groups;
     assert_eq!((groups[0].items[0].detail.as_str(), groups[2].items[0].detail.as_str()), ("no longer there", "only for your own home folder"));
     assert!(r.shell.flow(Page::SmartCare).unwrap().targets().is_empty());
+}
+
+/// Results that miss something say so themselves, with a way to change it.
+#[test]
+fn a_page_says_that_it_may_not_look_everywhere() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut r = Robot::new();
+    let trash = r.shell.session.home().join(".Trash");
+    let allow = |mode| std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    r.round();
+    r.work();
+    allow(0o755);
+    let hint = |r: &mut Robot| r.shell.flow(Page::SmartCare).unwrap().section.hint.clone();
+    assert_eq!(hint(&mut r).unwrap(), ["Without Full Disk Access, 1 folders stayed unseen.", "Give Access"]);
+    assert!(r.shell.note.is_none());
+    r.shell.ask_for_scan(Part::Care);
+    r.work();
+    assert_eq!(hint(&mut r), None);
+}
+
+#[test]
+fn a_card_stays_large_for_a_moment() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let hold = Duration::from_millis(700);
+    let mut pace = super::Pace { turn: 0, since: start };
+    let mut follow = |real, ms| {
+        pace.follow(real, hold, at(ms), |nth| nth == 1);
+        pace.turn
+    };
+    // The first card waits for the scan, the second is left out, and the quick ones have their moment.
+    assert_eq!([(0, 5000), (2, 5100), (5, 5200), (5, 5799), (5, 5800), (5, 5900), (5, 6500)].map(|(real, ms)| follow(real, ms)), [0, 2, 2, 2, 3, 3, 4]);
+    assert!(shares(0, 0.0) == 0.0 && shares(1, 0.0) == shares(0, 1.0) && (shares(4, 1.0) - 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn macos_asks_for_the_password_once() {
+    let run = |task| Work::Run(task);
+    let file = |name: &str| Step::Clean(vec![name.into()], Vec::new());
+    let steps = with_one_password(vec![file("a"), Step::Tune(vec![run(Task::FlushDns), run(Task::FreePurgeable)]), file("b")]);
+    let [Step::Clean(paths, tasks), Step::Tune(works)] = &steps[..] else { panic!("files first, then the rest") };
+    assert_eq!((paths.len(), &tasks[..], works.len()), (2, &[Task::FlushDns][..], 2));
+    // Without files the tasks ask for themselves.
+    assert!(matches!(&with_one_password(vec![Step::Tune(vec![run(Task::FlushDns)])])[..], [Step::Tune(works)] if works.len() == 1));
+    assert!(matches!(&with_one_password(vec![Step::Clean(Vec::new(), Vec::new())])[..], [Step::Clean(paths, _)] if paths.is_empty()));
 }
 
 /// A task that ran on one page is gone from the other one too, and the last step ends the work.
@@ -586,11 +743,20 @@ fn protection_leaves_every_choice_to_the_person() {
     r.shell.open(Page::Protection);
     // The scan's options reach the session.
     if let Some(Control::Options { rows, .. }) = r.shell.flow(Page::Protection).unwrap().section.control.as_mut() {
-        assert_eq!(rows.iter().map(|r| r.2).collect::<Vec<_>>(), [false, true, false]);
+        assert_eq!(rows.iter().map(|r| r.2).collect::<Vec<_>>(), [false, false, true, false, true, true]);
+        rows[1].2 = true;
+    }
+    r.shell.react(Page::Protection, Event::ControlChanged);
+    assert_eq!(r.shell.session.look(), Look { depth: Depth::Deep, mail: true, disks: false, archives: true, images: true });
+    // One of the two excludes the other.
+    if let Some(Control::Options { rows, .. }) = r.shell.flow(Page::Protection).unwrap().section.control.as_mut() {
         rows[0].2 = true;
     }
     r.shell.react(Page::Protection, Event::ControlChanged);
-    assert_eq!(r.shell.session.look(), Look { deep: true, mail: true, disks: false });
+    let Some(Control::Options { rows, .. }) = &r.shell.flow(Page::Protection).unwrap().section.control else { panic!() };
+    assert_eq!([rows[0].2, rows[1].2], [true, false]);
+    let look = Look { depth: Depth::Deep, ..r.shell.session.look() };
+    r.shell.dispatch(Command::LookFor(look));
 
     r.round();
     r.work();
@@ -648,7 +814,7 @@ fn threats_and_open_doors_come_forward() {
     let cards = results::protection(&report, &found, std::path::Path::new("/home"));
     assert_eq!(results::protection_title(&report, &found), "2 threats found");
     let rows: Vec<_> = cards[0].items.iter().map(|i| (i.detail.as_str(), i.picked, i.locked)).collect();
-    assert_eq!(rows, [("MACOS.TEST", true, false), ("MACOS.TEST · Remove in Finder", false, true)]);
+    assert_eq!(rows, [("MACOS.TEST", true, false), ("MACOS.TEST · Asks for your password", true, false)]);
     assert_eq!(cards[0].bytes(), 0, "a threat is counted, not weighed");
     // Recent items can't be put back, so nobody chooses them but the person.
     assert!(!cards[3].items[0].picked);
@@ -730,4 +896,132 @@ fn cloud_files_and_copies_are_told_apart() {
     let freed = |drive: &str, bytes| Freed { time: 0, drive: drive.into(), bytes };
     let shares = results::clouds(&[freed("Dropbox", 5), freed("Box", 9), freed("Dropbox", 6)]);
     assert_eq!(shares.iter().map(|s| (s.name.as_str(), s.bytes)).collect::<Vec<_>>(), [("Dropbox", 11), ("Box", 9)]);
+}
+
+/// A hidden row leaves every page, stays away after the next scan and comes back when it is wanted.
+#[test]
+fn hidden_rows_stay_away_until_they_are_put_back() {
+    let mut r = Robot::new();
+    let old = r.shell.session.home().join("Library/Logs/old.log");
+    let names = |r: &mut Robot, page| -> Vec<String> {
+        r.shell.flow(page).unwrap().section.groups.iter().flat_map(|g| &g.items).map(|i| i.name.clone()).filter(|n| n == "old.log").collect()
+    };
+    r.round();
+    r.work();
+    r.shell.open(Page::Cleanup);
+    r.shell.scan();
+    r.work();
+    let tag = |r: &Robot, part| r.shell.paths[&part].iter().position(|p| *p == old).unwrap();
+    let there = tag(&r, Part::Care);
+    r.shell.ignore(Page::SmartCare, there);
+    assert_eq!((names(&mut r, Page::SmartCare).len(), names(&mut r, Page::Cleanup).len()), (0, 0));
+    r.shell.put_back();
+    assert_eq!((names(&mut r, Page::SmartCare).len(), names(&mut r, Page::Cleanup).len()), (1, 1));
+    let here = tag(&r, Part::Cleanup);
+    r.shell.ignore(Page::Cleanup, here);
+    r.shell.scan();
+    r.work();
+    assert!(names(&mut r, Page::Cleanup).is_empty() && r.on_disk());
+
+    // The settings list it, and its button brings it back.
+    r.shell.toggle_settings();
+    r.wait(0.3);
+    let entries = |r: &Robot| r.shell.deeds.iter().flatten().filter(|d| matches!(d, settings::Deed::Unignore(..))).count();
+    assert_eq!((r.shell.page, entries(&r)), (Page::Settings, 1));
+    r.shell.settings.at = 4;
+    r.wait(0.2);
+    r.click(1100.0, 138.0 + 44.0 + 48.0 + 54.0 + 27.0);
+    assert_eq!(entries(&r), 0);
+    r.shell.toggle_settings();
+    r.shell.scan();
+    r.work();
+    assert_eq!(names(&mut r, Page::Cleanup).len(), 1);
+}
+
+/// What is switched off in the settings isn't looked for, and the settings survive a new start.
+#[test]
+fn settings_change_what_a_scan_looks_for() {
+    let mut r = Robot::new();
+    r.shell.toggle_settings();
+    r.shell.settings.at = 1;
+    r.wait(0.3);
+    let line = |r: &Robot, deed: settings::Deed| r.shell.deeds[1].iter().position(|d| *d == deed).unwrap();
+    for deed in [settings::Deed::Skip(Category::Logs), settings::Deed::Leave(cleancraft_engine::Care::Applications)] {
+        let nth = line(&r, deed);
+        let y: f32 = r.shell.settings.tabs[1].lines[..nth]
+            .iter()
+            .map(|l| {
+                if matches!(l, buton3d::pages::Line::Head(_)) {
+                    44.0
+                } else if matches!(l, buton3d::pages::Line::Note(_)) {
+                    48.0
+                } else {
+                    40.0
+                }
+            })
+            .sum();
+        r.click(800.0, 138.0 + y + 20.0);
+    }
+    let home = r.shell.session.home().to_path_buf();
+    let kept = cleancraft_engine::Prefs::load(&home);
+    assert_eq!((kept.skip.len(), kept.leave.len()), (1, 1));
+    r.shell.toggle_settings();
+    r.round();
+    r.work();
+    let found = &r.shell.session.report(Part::Care).items;
+    assert!(!found.is_empty() && found.iter().all(|i| i.category != Category::Logs));
+    let note = |r: &mut Robot, nth: usize| r.shell.flow(Page::SmartCare).unwrap().section.groups[nth].headline.quiet.clone();
+    assert_eq!([note(&mut r, 3), note(&mut r, 4)], ["in Settings", "your Downloads folder is tidy"]);
+}
+
+/// Sorting and filtering change what is seen, and the buttons above the list only touch that.
+#[test]
+fn a_filtered_list_only_selects_what_it_shows() {
+    let mut r = Robot::new();
+    let home = r.shell.session.home().to_path_buf();
+    for (n, name) in ["film.mov", "disk.zip"].iter().enumerate() {
+        std::fs::write(home.join(name), vec![n as u8 + 1; 60_000_000]).unwrap();
+    }
+    r.click(100.0, 392.0);
+    r.round();
+    r.work();
+    r.shell.show_list(1);
+    r.wait(0.3);
+    // "Show", then "Videos": two lines without a title, the title "Kind", and the second kind.
+    r.click(1140.0, 172.0);
+    let picked = |r: &mut Robot| -> Vec<String> { r.shell.flow(Page::Clutter).unwrap().section.groups[0].picked().map(|i| i.name.clone()).collect() };
+    r.click(1000.0, 190.0 + 6.0 + 32.0 * 2.0 + 26.0 + 32.0 + 16.0);
+    // "Select", then "All".
+    r.click(390.0, 172.0);
+    r.click(400.0, 190.0 + 6.0 + 32.0 + 16.0);
+    assert_eq!(picked(&mut r), ["film.mov"]);
+}
+
+/// A tool leads to its own list, and one with a star waits at the top, also after a new start.
+#[test]
+fn tools_open_their_list_and_keep_their_star() {
+    let mut r = Robot::new();
+    r.shell.open(Page::Tools);
+    r.wait(0.5);
+    // The fifth: System Junk.
+    r.click(822.0, 656.0);
+    assert_eq!((r.shell.page, r.stage(Page::Cleanup)), (Page::Cleanup, Stage::Scanning));
+    r.work();
+    assert_eq!(r.stage(Page::Cleanup), Stage::Review(0));
+    // What was found is shown again without another scan. The third in the second row has nothing.
+    r.shell.open(Page::Tools);
+    r.wait(0.5);
+    r.click(1090.0, 656.0);
+    assert!(r.shell.running.is_none() && r.shell.page == Page::Cleanup);
+
+    r.shell.open(Page::Tools);
+    r.wait(0.5);
+    r.click(840.0, 226.0);
+    let stars = |shell: &Shell| shell.tools.tools.iter().map(|t| t.starred).collect::<Vec<_>>();
+    assert_eq!(stars(&r.shell).iter().filter(|s| **s).count(), 1);
+    let again = Shell::new(&r.ctx, r.shell.session.home().to_path_buf());
+    assert_eq!(stars(&again), stars(&r.shell));
+    // It is the first now, below the heading of the favourites.
+    r.click(551.0, 264.0);
+    assert!(!stars(&r.shell).contains(&true));
 }

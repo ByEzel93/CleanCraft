@@ -98,6 +98,16 @@ impl Watch {
     }
 }
 
+/// Writes a whole file so that it is never seen half done.
+pub(crate) fn replace(path: &Path, text: &str) -> io::Result<()> {
+    let new = path.with_extension("new");
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(&new, text)?;
+    fs::rename(new, path)
+}
+
 fn append(path: &Path, text: &str) -> io::Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;

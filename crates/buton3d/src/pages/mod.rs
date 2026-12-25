@@ -23,21 +23,30 @@
 #![allow(deprecated)]
 
 mod activity;
+mod ask;
+mod cards;
 mod data;
 mod flow;
 mod kit;
+mod manager;
 mod map;
+mod settings;
+mod sheet;
 mod slot;
 mod tools;
 
 pub use activity::{thousands, Activity, Slice};
-pub use data::{decimal_comma, size_text, Control, Group, Item, Node, Section};
+pub use ask::{dialog, Answer, Opener, Quitting};
+pub use data::{decimal_comma, size_text, Control, Family, Group, Headline, Item, Node, Section, Shelf};
 pub use flow::{Event, Flow, Stage};
-pub use kit::{backdrop, backdrop_rounded, dialog, popover, sidebar, Row, Style, Words};
+pub use kit::{backdrop, backdrop_rounded, popover, sidebar, Entry, Row, Style, Words};
+pub use settings::{Change, Line, Settings, Tab};
 pub use slot::{Face, Place, Slot, EDGE, ROUND};
-pub use tools::{Carousel, Slide, Tool, Tools};
+pub use tools::{Carousel, Pick, Slide, Tool, Tools};
 
 /// Sayfaların çizildiği temel ölçü (genişlik, yükseklik).
 pub const PAGE: [f32; 2] = [1200.0, 720.0];
 /// Sol menünün genişliği.
 pub const SIDEBAR: f32 = 251.0;
+/// Yalnızca simgeleri kalan sol menünün genişliği.
+pub const SLIM: f32 = 80.0;
