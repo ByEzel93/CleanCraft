@@ -12,8 +12,8 @@ use cleancraft_core::startup::{Starts, Task};
 use cleancraft_core::tabs::{Fate, host};
 use cleancraft_core::{Category, Safety};
 use cleancraft_engine::{
-    About, Agent, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape, Startup, Tab, Tabs,
-    Take, Update, Work, is_in_photos,
+    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape, Startup, Tab,
+    Tabs, Take, Update, Work, is_in_photos,
 };
 use egui::load::SizedTexture;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -115,8 +115,8 @@ fn clutter_kinds() -> [Kind; 5] {
 /// In the order of [`Category::ALL`], which is also the order they are cleaned in.
 pub(crate) fn kinds() -> [Kind; 6] {
     use Category::{
-        AiModels, AiTools, AppCaches, AppExtras, BrokenAgents, BrokenPreferences, DeletedUsers, DevTools, DiskImages, Logs, MailDownloads, OldBackups,
-        SystemCaches, SystemLogs, Trash, Xcode,
+        AiModels, AiTools, AppCaches, AppExtras, BrokenAgents, BrokenPreferences, DeletedUsers, DevTools, DiskImages, HalfDownloads, Logs, MailDownloads,
+        OldBackups, OldVersions, SystemCaches, SystemLogs, Trash, Xcode,
     };
     let kind = |icon, name, note, holds, found| Kind { icon, name, note, holds, found };
     [
@@ -124,7 +124,20 @@ pub(crate) fn kinds() -> [Kind; 6] {
             Icon::Trash,
             tr("System Junk"),
             tr("Caches, logs, damaged settings and old backups. Apps rebuild the caches they need."),
-            &[AppCaches, SystemCaches, Logs, SystemLogs, BrokenAgents, BrokenPreferences, OldBackups, DeletedUsers, AppExtras, Xcode],
+            &[
+                AppCaches,
+                SystemCaches,
+                Logs,
+                SystemLogs,
+                BrokenAgents,
+                BrokenPreferences,
+                OldBackups,
+                DeletedUsers,
+                AppExtras,
+                OldVersions,
+                HalfDownloads,
+                Xcode,
+            ],
             tr("{} of System Junk Found"),
         ),
         kind(
@@ -668,6 +681,13 @@ pub(crate) fn chore(chore: &Chore, tag: usize, now: i64) -> Item {
             tr("Free up purgeable space"),
             tr("Asks macOS to give up files it can do without, like copies of what is in iCloud. They don't pass through the Trash."),
         ),
+        Task::RefreshPreviews => (
+            tr("Refresh the previews of files"),
+            tr("For when Finder shows a wrong or an empty preview. The small pictures come back as you open your folders."),
+        ),
+        Task::TidyOpenWith => {
+            (tr("Tidy up the “Open With” menu"), tr("For when it lists apps twice, or apps that are gone. Your choices of what opens a file stay."))
+        }
     };
     let password = chore.task.needs_password().then(|| tr("Asks for your password").to_owned());
     let last = chore.last.map(|last| fill("Last run: {}", &[&ago(now - last)]));
@@ -690,6 +710,8 @@ pub(crate) fn chore(chore: &Chore, tag: usize, now: i64) -> Item {
         Task::FreeMemory => Icon::Chip,
         Task::RepairHome => Icon::Lock,
         Task::FreePurgeable => Icon::Disk,
+        Task::RefreshPreviews => Icon::Photo,
+        Task::TidyOpenWith => Icon::Apps,
     });
     row
 }
@@ -703,7 +725,14 @@ fn running(memory: Option<u64>, idle: &str) -> String {
     }
 }
 
-/// The Performance page's cards. A row's tag is its place among the tasks, login items, agents, disk images and services.
+/// "82% of a core · 3,4 GB of memory"
+fn hunger(busy: &Busy) -> String {
+    let memory = fill("{} of memory", &[&buton3d::pages::size_text(busy.memory)]);
+    // Less than this is nothing to talk about.
+    if busy.load < 10.0 { memory } else { format!("{} · {memory}", fill("{}% of a core", &[&format!("{:.0}", busy.load)])) }
+}
+
+/// The Performance page's cards. A row's tag is its place among the tasks, login items, agents, disk images, busy apps and services.
 pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
     let mut tags = 0..;
     let mut tag = || tags.next().unwrap_or_default();
@@ -733,6 +762,12 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         row
     };
     let images = found.images.iter().map(image).collect();
+    let app = |b: &Busy| {
+        let mut row = row(&b.app.name, hunger(b), tip(&b.app.path, home, ""));
+        row.ignorable = false;
+        row
+    };
+    let busy = found.busy.iter().map(app).collect();
     let mut service = |s: &Service| {
         let files: String = s.paths.iter().skip(1).map(|p| format!("{}\n", short(p, home))).collect();
         let first = s.paths.first().map(PathBuf::as_path).unwrap_or(home);
@@ -764,6 +799,15 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         Group::new(Icon::Disk, tr("Open Disk Images"), tr("Installers that are still open. Ejecting one deletes nothing."), tr("Eject"), images)
             .unit(tr("disk images"))
             .counted(tr("{} Open Disk Image"), tr("{} Open Disk Images")),
+        Group::new(
+            Icon::Chip,
+            tr("Busy Apps"),
+            tr("These open apps keep your Mac busy right now. They are asked to quit, so you can save your work first."),
+            tr("Quit"),
+            busy,
+        )
+        .unit(tr("apps"))
+        .counted(tr("{} Busy App"), tr("{} Busy Apps")),
         Group::new(Icon::Lock, tr("In System Settings"), settings, tr("Open"), services)
             .unit(tr("programs"))
             .counted(tr("{} Item in System Settings"), tr("{} Items in System Settings"))
@@ -788,10 +832,12 @@ pub fn works(found: &Startup) -> (Vec<Work>, Vec<PathBuf>) {
     let (everyones, services): (Vec<&Service>, Vec<&Service>) = found.services.iter().partition(|s| s.can_stop());
     let everyones = everyones.into_iter().filter_map(|s| s.paths.first().cloned()).map(Work::StopService);
     let images = found.images.iter().map(|i| Work::Eject(i.volume.clone()));
-    let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(everyones).collect();
+    let busy = found.busy.iter().map(|b| Work::Quit(b.app.process));
+    let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(busy).chain(everyones).collect();
     let file = |w: &Work| match w {
         Work::Run(_) | Work::Revoke(..) | Work::Forget(..) | Work::Update(_) | Work::CloseTab(_) | Work::Erase(..) | Work::ForgetNetwork(_) => PathBuf::new(),
         Work::StopLogin(path) | Work::StopAgent(path) | Work::StopService(path) => path.clone(),
+        Work::Quit(process) => found.busy.iter().find(|b| b.app.process == *process).map(|b| b.app.path.clone()).unwrap_or_default(),
         Work::Eject(volume) => found.images.iter().find(|i| i.volume == *volume).map(|i| i.file.clone()).unwrap_or_default(),
     };
     let services = services.into_iter().map(|s| s.paths.first().cloned().unwrap_or_default());
@@ -1163,6 +1209,33 @@ pub fn cleaned(history: &[Cleaned], now: u64) -> (Vec<Slice>, u64, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A row of the Performance page finds its work and its file by its tag alone.
+    #[test]
+    fn a_busy_app_is_quit_and_nothing_else() {
+        let app = |process, name: &str| cleancraft_engine::OpenApp {
+            process,
+            name: name.into(),
+            id: format!("com.maker.{name}"),
+            path: format!("/Applications/{name}.app").into(),
+        };
+        let chore = Chore { task: Task::FlushDns, last: None, due: true, busy: false, room: None };
+        let found = Startup {
+            chores: vec![chore],
+            busy: vec![Busy { app: app(7, "Hard"), load: 182.4, memory: 2_000_000_000 }, Busy { app: app(9, "Large"), load: 1.0, memory: 9_000_000_000 }],
+            ..Startup::default()
+        };
+        let (cards, (works, paths)) = (startup(&found, Path::new("/Users/me"), 0), works(&found));
+        let card = cards.iter().find(|c| c.icon == Icon::Chip).unwrap();
+        let rows: Vec<_> = card.items.iter().map(|i| (i.detail.as_str(), i.picked, works[i.tag].clone(), paths[i.tag].to_str().unwrap())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("182% of a core · 2 GB of memory", false, Work::Quit(7), "/Applications/Hard.app"),
+                ("9 GB of memory", false, Work::Quit(9), "/Applications/Large.app"),
+            ]
+        );
+    }
 
     #[test]
     fn cards_cover_every_category_in_cleaning_order() {

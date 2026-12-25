@@ -77,10 +77,12 @@ CleanCraft does:
 | Settings files | selected when macOS can't read them | shown, "Check first"; our reader and `plutil` must both fail |
 | iPhone backups | selects all but the newest of each device, and folders without a device name | shows only those with a newer, finished one, "Check first" |
 | Xcode | selects DerivedData except the two shared caches, and simulators without a system | the same DerivedData; the simulators are "Check first". The systems they run are listed, never selected, and deleted for good with `simctl runtime delete` as in CleanMyMac; while a simulator is open they are locked |
-| Developer tools | Homebrew, npm, pip, Go and others | the same selected ones; Bun, Cargo's sources, Gradle's old versions, VS Code's downloads, the extensions it wrote off itself (`.obsolete`) and old Homebrew versions are listed too, never selected |
+| Developer tools | Homebrew, npm, pip, Go and others | the same selected ones; Bun, Cargo's sources, Gradle's old versions, VS Code's downloads, the extensions it wrote off itself (`.obsolete`), old Homebrew versions, what `npx`, Maven, NuGet, Conda, Selenium and others fetched, and the saved memory of Android's emulators are listed too, never selected |
 | Homes of deleted users | disk images in `/Users/Deleted Users`, never selected | the same |
 | AI tools | caches, logs and old versions; left out of Smart Care | the same, listed everywhere and selected nowhere, but `~/.gemini/tmp` and Claude's statistics are not touched: they hold chats and history |
 | Local models | never selected | never selected |
+| Old versions of apps | – | engines a browser keeps after an update, going by its own `Current` link, and JetBrains settings with a newer version of the same tool beside them; never selected. An idea from Mole |
+| Unfinished downloads | – | what browsers and download tools left half done (`.crdownload`, `.part` and others) and nobody touched for a week; never selected. An idea from Mole |
 | Mail attachments | selected when never changed after they were saved | the same |
 | Installers | `.dmg` and packages in Downloads and on the Desktop | the same, never selected; mounted images count as in use |
 | Copies in Downloads | see [Extra copies](#extra-copies) | only whole things lying directly in Downloads |
@@ -95,6 +97,10 @@ Not taken over:
 - The Trash of a cloud: emptying it takes the files from all devices, and frees next to nothing on this Mac.
 - The Trash of network disks. The list of disks comes from what macOS already knows (`getfsstat`), so one that is gone
   can't hold up a scan.
+- From Mole: old Rust toolchains (a project may ask for exactly that one), Docker's data and Cursor's snapshots (they can't
+  be fetched again), and packing the databases of Safari and Messages (they hold what people wrote and visited).
+- A film of the wallpaper is only listed when macOS's own settings name another one. Often they just say "default", and
+  then nobody can tell.
 - Media that WeChat, QQ, Youku and Telegram keep: it could not be checked on a real installation.
 
 ## Extra copies
@@ -238,15 +244,20 @@ at login in `crates/engine/src/lists.rs`. What is said about CleanMyMac is concl
 | Web addresses (DNS) | empties the cache, also in Smart Care | the same: selected in Smart Care every time, on the Performance page after a day |
 | Mail | packs the index of Mail | the same with macOS's `sqlite3`, only from 20 MB on and while Mail is closed |
 | Search index, home folder's rights | part of the weekly set | there, but never ticked: they are for when something is wrong. A new index takes hours, and macOS forgets when apps were last opened |
-| Memory | only on Intel Macs | left out: macOS fills free memory on purpose |
+| Memory | only on Intel Macs | there, and suggested only while memory is short: macOS fills free memory on purpose |
 | Periodic scripts | only before macOS 14 | left out: macOS no longer has them |
 | Purgeable space | asks macOS to give it up, also in Smart Care | the same, through the same documented function (`CSDiskSpaceStartRecovery`), but in the mode that leaves out whatever macOS would have to ask about. macOS picks what goes, and nothing of it passes through the Trash; the question before says so |
 | Time Machine snapshots | thins them | left out: they are backups and can't be put back |
 | Login items | takes them off the list | the same |
-| Background items | removes the file, with a helper that runs as administrator for those of the whole Mac | moves the file to the Trash if it is in the home folder; the others are listed, with a button to System Settings |
+| Background items | removes the file, with a helper that runs as administrator for those of the whole Mac | moves the file to the Trash; for what starts for everyone macOS asks for the password. What starts from inside an app is listed, with a button to System Settings |
 | Open disk images | – | lists installers that are still open and ejects them, never by force; the file stays. An idea from Mole |
-| Selected | none of the login and background items | the same |
+| Previews of files, the "Open With" menu | – | throws away Finder's small pictures (`qlmanage -r`), and reads the installed apps in again (`lsregister`). Neither needs a password, and neither is ever ticked: they are for when something is wrong. Ideas from Mole |
+| Busy apps | – | open apps that take half a processor core or a tenth of the memory (`crates/engine/src/busy.rs`). They are asked to quit as with ⌘Q, never forced |
+| Selected | none of the login and background items | the same; no busy app either |
 
+- **Not taken over from Mole:** checking the startup disk. Mole itself switched it off, because `diskutil verifyVolume` can
+  freeze a Mac whose disk has faults; Disk Utility does it with a warning. Thinning Time Machine's snapshots and resetting
+  the network aren't here either.
 - **The password.** CleanCraft installs no helper. When a task needs an administrator, one script runs all of them and
   macOS asks once, in its own window; the password never reaches CleanCraft. Whoever cancels gets the other tasks done.
 - **What stopping means.** The app itself stays. A login item is only taken off macOS's list. The file of a background item
@@ -313,6 +324,8 @@ its texts and measures.
 | Free space, size of the Trash | a word below or above a size that can be chosen | the same |
 | Connected disks | a word when one is connected or nearly full | the same; the first is off until somebody wants it, and disks of Time Machine may be full |
 | Devices running empty, apps that take much memory | a word | the same: below 15%, above a third of the memory |
+| Apps that keep the processor busy | – | a word when an app that isn't in front takes a whole core or more at two looks, ten minutes apart |
+| Settings of macOS | – | Touch ID for `sudo` in the terminal, and no `.DS_Store` files on network and USB disks (`crates/engine/src/tweaks.rs`). Ideas from Mole |
 | Apps that hang | a word, with a button to end them | left out: macOS tells only its own programs which apps hang |
 | Junk on a disk that is ejected | can be deleted without a question | left out: nothing is removed here before somebody looked at it |
 | Analytics, updates, assistant | tabs or options | none |
@@ -320,6 +333,8 @@ its texts and measures.
 - **When it speaks** (`crates/core/src/alerts.rs`, `crates/engine/src/sentry.rs`). Only while the menu is in the menu bar.
   A warning about the same thing comes once a day at most; a full Trash, a full connected disk and the reminder once a week.
 - **The daily look.** Once a day two threads take a quick look for threats, only while the Mac is plugged in.
+- **Touch ID for `sudo`** adds one line to `/etc/pam.d/sudo_local`, Apple's own place for that, and keeps every other line.
+  It is offered only when this Mac knows a finger and no other tool looks after the file. The password always works too.
 - **The Dock.** The icon can leave it while the window is closed. It comes back with the window.
 
 ## Cloud

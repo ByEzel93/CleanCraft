@@ -18,6 +18,10 @@ pub enum Task {
     FreeMemory,
     /// Asks macOS to give up the room it calls purgeable. macOS picks what goes, and backups stay.
     FreePurgeable,
+    /// Throws away the small pictures Finder keeps of files, and starts what makes them anew.
+    RefreshPreviews,
+    /// Takes apps that are gone out of the list behind "Open With", and reads the others in again.
+    TidyOpenWith,
 }
 
 /// Tasks that do some good now and then are suggested again after this many seconds.
@@ -28,7 +32,16 @@ const HOUR: i64 = 60 * 60;
 const DAY: i64 = 24 * HOUR;
 
 impl Task {
-    pub const ALL: [Self; 6] = [Self::FlushDns, Self::SpeedUpMail, Self::ReindexSpotlight, Self::RepairHome, Self::FreeMemory, Self::FreePurgeable];
+    pub const ALL: [Self; 8] = [
+        Self::FlushDns,
+        Self::SpeedUpMail,
+        Self::ReindexSpotlight,
+        Self::RepairHome,
+        Self::FreeMemory,
+        Self::FreePurgeable,
+        Self::RefreshPreviews,
+        Self::TidyOpenWith,
+    ];
 
     /// The name in the file that remembers when it ran.
     pub fn key(self) -> &'static str {
@@ -39,12 +52,14 @@ impl Task {
             Self::RepairHome => "repair-home",
             Self::FreeMemory => "free-memory",
             Self::FreePurgeable => "free-purgeable",
+            Self::RefreshPreviews => "refresh-previews",
+            Self::TidyOpenWith => "tidy-open-with",
         }
     }
 
     /// Whether macOS asks for an administrator's password.
     pub fn needs_password(self) -> bool {
-        !matches!(self, Self::SpeedUpMail | Self::FreePurgeable)
+        !matches!(self, Self::SpeedUpMail | Self::FreePurgeable | Self::RefreshPreviews | Self::TidyOpenWith)
     }
 
     /// Whether Smart Care lists it each time. The others only come up when they are due.
@@ -52,14 +67,14 @@ impl Task {
         matches!(self, Self::FlushDns | Self::FreePurgeable)
     }
 
-    /// Whether to suggest it. Two are for when something is wrong: they take long and gain nothing otherwise. Freeing
+    /// Whether to suggest it. Four are for when something is wrong: they gain nothing otherwise. Freeing
     /// memory only helps while it is short, which nobody can tell from here.
     pub fn is_due(self, last: Option<i64>, now: i64) -> bool {
         let pause = match self {
             Self::FlushDns | Self::FreePurgeable => DAY,
             Self::SpeedUpMail => WEEK,
             Self::FreeMemory => HOUR,
-            Self::ReindexSpotlight | Self::RepairHome => return false,
+            Self::ReindexSpotlight | Self::RepairHome | Self::RefreshPreviews | Self::TidyOpenWith => return false,
         };
         last.is_none_or(|last| now - last >= pause)
     }
@@ -105,6 +120,8 @@ mod tests {
             (Task::SpeedUpMail, None, true),
             (Task::ReindexSpotlight, None, false),
             (Task::RepairHome, None, false),
+            (Task::RefreshPreviews, None, false),
+            (Task::TidyOpenWith, None, false),
             (Task::FreeMemory, Some(107 * day - 60), false),
             (Task::FreeMemory, Some(106 * day), true),
         ] {
