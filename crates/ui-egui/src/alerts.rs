@@ -19,6 +19,14 @@ pub fn text(alert: &Alert) -> [String; 2] {
         Alert::AppInTrash(name) => {
             [fill("{} left files behind", &[name]), tr("The app is in the Trash, but its files are still here. See what can go with it.").to_owned()]
         }
+        Alert::DeviceBattery(name, charge) => [fill("{} is running empty", &[name]), fill("{}% are left. Charge it soon.", &[&charge.to_string()])],
+        Alert::NewDrive(name) => [fill("{} is connected", &[name]), tr("See what is on it with the Disk Map.").to_owned()],
+        Alert::FullDrive(name, free) => {
+            [fill("{} is almost full", &[name]), fill("Only {} are left on it. The Disk Map shows what is large.", &[&size_text(*free)])]
+        }
+        Alert::GreedyApp(name, memory) => {
+            [fill("{} takes a lot of memory", &[name]), fill("It holds {}. Quitting it or opening it again frees that.", &[&size_text(*memory)])]
+        }
         Alert::Threat(name, file) => {
             let file = file.file_name().unwrap_or_default().to_string_lossy();
             [tr("Malware found!").to_owned(), fill("{} is known as {}. Don't open it. Protection removes it.", &[&file, name])]
@@ -31,9 +39,10 @@ pub fn page(alert: &Alert) -> Page {
     match alert {
         Alert::Reminder(_) => Page::SmartCare,
         Alert::Wipe => Page::Tools,
+        Alert::DeviceBattery(..) => Page::SmartCare,
         Alert::LowDisk(_) | Alert::FullTrash(_) => Page::Cleanup,
-        Alert::FailingDisk => Page::DiskMap,
-        Alert::ShortMemory => Page::Performance,
+        Alert::FailingDisk | Alert::NewDrive(_) | Alert::FullDrive(..) => Page::DiskMap,
+        Alert::ShortMemory | Alert::GreedyApp(..) => Page::Performance,
         Alert::AppInTrash(_) => Page::Applications,
         Alert::Threat(..) => Page::Protection,
     }

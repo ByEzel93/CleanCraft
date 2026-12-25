@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Shelf {
     Files(Category),
+    /// Chosen by hand in the settings.
+    Other,
     /// An app whose updates nobody wants to hear about.
     Updates,
     /// Something that starts by itself.
@@ -22,6 +24,7 @@ impl Shelf {
     fn key(self) -> &'static str {
         match self {
             Self::Files(category) => category.key(),
+            Self::Other => "other",
             Self::Updates => "updates",
             Self::Startup => "startup",
         }
@@ -29,6 +32,7 @@ impl Shelf {
 
     fn of(key: &str) -> Option<Self> {
         match key {
+            "other" => Some(Self::Other),
             "updates" => Some(Self::Updates),
             "startup" => Some(Self::Startup),
             _ => Category::ALL.into_iter().find(|c| c.key() == key).map(Self::Files),
@@ -76,14 +80,16 @@ impl Ignored {
     }
 
     /// Takes out what was hidden. A file stays hidden from every list, whichever would show it, and so does what is in a
-    /// hidden folder. A threat is only hidden if it was hidden as one.
+    /// hidden folder. A threat is only hidden if it, or a folder it lies in, was hidden as one.
     pub fn hide(&self, report: &mut Report) {
         if self.0.is_empty() {
             return;
         }
-        let files: Vec<&Path> = self.iter().filter(|(s, _)| matches!(s, Shelf::Files(c) if *c != Category::Threats)).map(|(_, p)| p).collect();
+        let threats = Shelf::Files(Category::Threats);
+        let files: Vec<&Path> = self.iter().filter(|(s, _)| *s == Shelf::Other || (matches!(s, Shelf::Files(_)) && *s != threats)).map(|(_, p)| p).collect();
+        let known: Vec<&Path> = self.iter().filter(|(s, _)| *s == threats).map(|(_, p)| p).collect();
         report.items.retain(|i| match i.category {
-            Category::Threats => !self.holds(Shelf::Files(Category::Threats), &i.path),
+            Category::Threats => !known.iter().any(|f| i.path.starts_with(f)),
             _ => !files.iter().any(|f| i.path.starts_with(f)),
         });
         for item in &mut report.items {
@@ -113,8 +119,8 @@ mod tests {
     fn hidden_things_stay_hidden() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().canonicalize().unwrap();
-        for name in ["a", "b", "c/inner"] {
-            let path = home.join("Library/Logs").join(name);
+        for name in ["Logs/a", "Logs/b", "Logs/c/inner", "Caches/com.example.a/x"] {
+            let path = home.join("Library").join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, [1; 9000]).unwrap();
         }
@@ -125,12 +131,15 @@ mod tests {
         assert!(ignored.add(Shelf::Files(Category::LargeFiles), home.join("Library/Logs/c/inner")));
         assert!(!ignored.add(logs, home.join("two\nlines")));
         assert!(ignored.add(Shelf::Updates, home.join("Library/Logs/b")));
+        assert!(ignored.add(Shelf::Other, home.join("Library/Caches")));
         ignored.save(&home).unwrap();
         assert_eq!(Ignored::load(&home), ignored);
 
         let places = Places { home: home.clone(), user_cache: None };
         let mut report = scan(&places, &Machine::default(), &Walker::default(), &Prefs::default());
+        assert!(report.items.iter().any(|i| i.category == Category::AppCaches));
         ignored.hide(&mut report);
+        assert!(!report.items.iter().any(|i| i.category == Category::AppCaches));
         let logs: Vec<_> = report.items.iter().filter(|i| i.category == Category::Logs).map(|i| (i.label.as_str(), i.safety)).collect();
         assert_eq!(logs, [("b", Safety::Safe), ("c", Safety::Review)]);
         ignored.clear();
