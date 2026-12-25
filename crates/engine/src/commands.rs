@@ -20,6 +20,7 @@ use crate::remove::RemoveError;
 use crate::startup::{self, Startup, Tuned, Work};
 use crate::tabs::{self, Tabs};
 use crate::threats::Look;
+use crate::tweaks::{self, Tweak, Tweaks};
 use crate::walk::{Usage, Walker};
 use cleancraft_core::protection::Weak;
 use cleancraft_core::startup::Task;
@@ -112,6 +113,8 @@ pub enum Command {
     Take(PathBuf, Take),
     /// Whether CleanCraft waits in the menu bar from the login on.
     StartAtLogin(bool),
+    /// Changes a setting of macOS. The text is what macOS says if it has to ask for the password.
+    Tweak(Tweak, String),
     /// Opens the page of System Settings where people allow one app to remove others.
     OpenAppManagement,
     OpenPhotosAccess,
@@ -563,6 +566,7 @@ impl Session {
                 }
             }
             Command::StartAtLogin(on) => self.start_at_login(on),
+            Command::Tweak(tweak, question) => self.tweak(tweak, question),
             Command::Prefer(prefs) => self.prefer(prefs),
             Command::Ignore(shelf, path) => {
                 if self.ignored.add(shelf, path) {
@@ -719,6 +723,20 @@ impl Session {
         autostart::program().map(|_| autostart::is_on(&self.home))
     }
 
+    /// How the settings of macOS stand that CleanCraft can change.
+    pub fn tweaks(&self) -> Tweaks {
+        Tweaks::now(&Places::of(self.home.clone()))
+    }
+
+    /// Beside the window, which goes on while macOS asks for the password. Who looks at [`Self::tweaks`] sees the end.
+    fn tweak(&mut self, tweak: Tweak, question: String) {
+        let (places, wake) = (Places::of(self.home.clone()), Arc::clone(&self.wake));
+        std::thread::spawn(move || {
+            tweaks::apply(tweak, &places, &question);
+            wake();
+        });
+    }
+
     fn start_at_login(&mut self, on: bool) {
         let done = match autostart::program() {
             Some(program) if on => autostart::turn_on(&self.home, &program).is_ok(),
@@ -809,6 +827,7 @@ impl Session {
                 self.startup.agents.retain(|a| !stopped(&a.path));
                 self.startup.services.retain(|s| !s.paths.first().is_some_and(stopped));
                 self.startup.images.retain(|i| !tuned.done.contains(&Work::Eject(i.volume.clone())));
+                self.startup.busy.retain(|b| !tuned.done.contains(&Work::Quit(b.app.process)));
                 self.protection.grants.retain(|g| !tuned.done.iter().any(|w| matches!(w, Work::Revoke(client, _) if *client == g.client)));
                 self.protection.scraps.retain(|s| !tuned.done.contains(&Work::Erase(s.browser.id, s.trace)));
                 self.protection.networks.retain(|n| !tuned.done.contains(&Work::ForgetNetwork(n.clone())));

@@ -77,7 +77,7 @@ impl Item {
     pub fn removable(&self) -> bool {
         match self.category {
             _ if self.goes_for_good() => !self.in_use,
-            Category::BrowserData | Category::LocalCopies | Category::AppExtras | Category::Projects => !self.in_use,
+            Category::BrowserData | Category::LocalCopies | Category::AppExtras | Category::OldVersions | Category::Projects => !self.in_use,
             // It is stopped first.
             Category::Threats => true,
             Category::CloudFiles => !self.is_guarded(),
@@ -213,7 +213,12 @@ fn wanted(pick: Pick, e: &Entry<'_>) -> bool {
             e.kind == Kind::File && e.name.to_str().and_then(|n| n.split_once(".log.")).is_some_and(|(_, end)| end.starts_with(|c: char| c.is_ascii_digit()))
         }
         Pick::DeadAgents | Pick::BrokenPreferences => e.kind == Kind::File && has_ext(&["plist"]),
-        Pick::OldBackups | Pick::DeadSimulators | Pick::OldKegs | Pick::WrittenOff => e.kind == Kind::Dir,
+        Pick::SpareFilms => e.kind == Kind::File && has_ext(&["mov"]),
+        // Safari's is a folder.
+        Pick::Unfinished => solid && has_ext(&["crdownload", "part", "partial", "opdownload", "aria2", "download"]),
+        Pick::OldBackups | Pick::DeadSimulators | Pick::OldKegs | Pick::WrittenOff | Pick::OldEngines | Pick::Superseded | Pick::NpxTools => {
+            e.kind == Kind::Dir
+        }
     };
     fits && !e.is_mount && !named(&[".DS_Store", ".localized"])
 }
@@ -227,7 +232,14 @@ fn judge(root: &Root, path: &Path, home: &Path, machine: &Machine) -> Option<Str
         Pick::OldVersions(link) => judge::is_old_version(path, &home.join(link)),
         Pick::OldKegs => judge::is_old_keg(path),
         Pick::WrittenOff => judge::is_written_off(path),
+        Pick::OldEngines => judge::is_old_engine(path),
+        Pick::Superseded => judge::is_superseded(path),
+        Pick::Unfinished => judge::is_given_up(path, crate::history::now()),
         Pick::OldBackups => return judge::old_backup(path),
+        Pick::SpareFilms => {
+            return judge::spare_film(path).filter(|_| !machine.uses(path)).map(|film| format!("{} · {film}", root.rule.app.unwrap_or_default()));
+        }
+        Pick::NpxTools => return Some(format!("npx · {}", judge::npx_tool(path).unwrap_or_else(|| name.into_owned()))),
         Pick::DeadSimulators => {
             let dead = machine.dead_simulators.contains(name.as_ref());
             return dead.then(|| judge::simulator_name(path).unwrap_or_else(|| name.into_owned()));
@@ -260,7 +272,7 @@ fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Wal
         return None;
     }
     let name = path.file_name()?.to_string_lossy();
-    let everyones = matches!(rule.base, Base::Shared | Base::SystemLog | Base::Users);
+    let everyones = matches!(rule.base, Base::Shared | Base::SystemLog | Base::Users | Base::Apps);
     // The pictures of all icons, and what macOS notes about itself, are its own business.
     let own = name == "com.apple.iconservices.store" || (is_apple(&name) && rule.category != Category::SystemCaches);
     if everyones && (usage.bytes == 0 || own) {
@@ -339,22 +351,25 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
     let mut found: Vec<(Root, Vec<PathBuf>)> = Vec::new();
 
     for rule in RULES.iter().filter(|r| of(r.category)) {
-        let base = match rule.base {
-            Base::Home => places.home.as_path(),
-            Base::Shared if places.is_real() => Path::new("/Library"),
-            Base::SystemLog if places.is_real() => Path::new("/private/var/log"),
-            Base::Users if places.is_real() => Path::new("/Users"),
-            Base::Homebrew if places.is_real() => match ["/opt/homebrew", "/usr/local"].map(Path::new).into_iter().find(|p| p.join("Cellar").is_dir()) {
-                Some(folder) => folder,
-                None => continue,
-            },
-            Base::Shared | Base::SystemLog | Base::Users | Base::Homebrew => continue,
-            Base::UserCache => match &places.user_cache {
-                Some(cache) => cache,
-                None => continue,
-            },
+        let bases = match rule.base {
+            Base::Home => vec![places.home.clone()],
+            Base::Apps => places.app_folders(),
+            Base::Shared if places.is_real() => vec![PathBuf::from("/Library")],
+            Base::SystemLog if places.is_real() => vec![PathBuf::from("/private/var/log")],
+            Base::Users if places.is_real() => vec![PathBuf::from("/Users")],
+            Base::Homebrew if places.is_real() => {
+                ["/opt/homebrew", "/usr/local"].map(PathBuf::from).into_iter().find(|p| p.join("Cellar").is_dir()).into_iter().collect()
+            }
+            Base::Shared | Base::SystemLog | Base::Users | Base::Homebrew => Vec::new(),
+            Base::UserCache => places.user_cache.iter().cloned().collect(),
         };
-        for (path, app) in roots(rule, base, blocked) {
+        for (base, (path, app)) in bases.iter().flat_map(|base| roots(rule, base, blocked).into_iter().map(move |root| (base, root))).collect::<Vec<_>>() {
+            // The last `*` stood for the engine; its app is what somebody knows.
+            let app = if rule.base == Base::Apps {
+                path.strip_prefix(base).ok().and_then(|p| Path::new(p.iter().next()?).file_stem()?.to_str().map(str::to_owned))
+            } else {
+                app
+            };
             claimed.insert(path.clone());
             if matches!(rule.pick, Pick::Chromium) && !judge::is_chromium(&path) {
                 continue;

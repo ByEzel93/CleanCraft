@@ -1,5 +1,7 @@
 //! Whether one candidate really is junk. When something can't be read the answer is no.
 use crate::machine::ask;
+use cleancraft_core::versions::compare;
+use std::cmp::Ordering;
 use std::fs;
 use std::io::ErrorKind;
 use std::os::macos::fs::MetadataExt;
@@ -59,6 +61,87 @@ pub fn is_written_off(path: &Path) -> bool {
     let list = || fs::read(path.parent()?.join(".obsolete")).ok();
     let list: Option<serde_json::Value> = list().and_then(|text| serde_json::from_slice(&text).ok());
     path.file_name().and_then(|n| n.to_str()).zip(list).is_some_and(|(name, list)| list.get(name).and_then(serde_json::Value::as_bool) == Some(true))
+}
+
+/// Whether the browser around it says that it uses a newer one, which is there too. An updated browser that is still
+/// open works with the old one, so somebody has to look at that as well.
+pub fn is_old_engine(path: &Path) -> bool {
+    let own = || {
+        // Some.app/Contents/Frameworks/Some.framework/Versions/1.2.3
+        let info = plist::Value::from_file(path.ancestors().nth(4)?.join("Info.plist")).ok()?.into_dictionary()?;
+        let name = path.file_name()?.to_str()?;
+        // Browsers disagree about which of the two holds the full version.
+        let says = ["CFBundleShortVersionString", "CFBundleVersion"].into_iter().filter_map(|key| info.get(key)?.as_string());
+        let current = says.into_iter().find(|v| path.with_file_name(v).is_dir())?;
+        Some(name.starts_with(|c: char| c.is_ascii_digit()) && compare(name, current) == Ordering::Less)
+    };
+    own() == Some(true)
+}
+
+/// `WebStorm` and `2025.2` of `WebStorm2025.2`.
+fn name_and_version(name: &str) -> Option<(&str, &str)> {
+    name.split_at_checked(name.find(|c: char| c.is_ascii_digit())?)
+}
+
+/// Whether a folder beside it has the same name with a newer version.
+pub fn is_superseded(path: &Path) -> bool {
+    let newer = || {
+        let (name, version) = name_and_version(path.file_name()?.to_str()?)?;
+        let mut others = fs::read_dir(path.parent()?).ok()?.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir()));
+        Some(others.any(|e| e.file_name().to_str().and_then(name_and_version).is_some_and(|(n, v)| n == name && compare(v, version) == Ordering::Greater)))
+    };
+    newer() == Some(true)
+}
+
+/// Whether nothing was added to a download for a week. `now` in Unix seconds.
+pub fn is_given_up(path: &Path, now: u64) -> bool {
+    const WEEK: i64 = 7 * 24 * 60 * 60;
+    let changed = |p: &Path| p.symlink_metadata().map(|m| m.st_mtime());
+    let Ok(own) = changed(path) else { return false };
+    let inside = fs::read_dir(path).into_iter().flatten().flatten().filter_map(|e| changed(&e.path()).ok());
+    inside.chain([own]).all(|time| time + WEEK <= now as i64)
+}
+
+/// Every text in a property list and in the lists packed inside it.
+fn texts(value: &plist::Value, all: &mut Vec<String>) {
+    match value {
+        plist::Value::String(text) => all.push(text.to_lowercase()),
+        plist::Value::Array(values) => values.iter().for_each(|v| texts(v, all)),
+        plist::Value::Dictionary(values) => values.values().for_each(|v| texts(v, all)),
+        plist::Value::Data(bytes) => {
+            if let Ok(inner) = plist::Value::from_reader(std::io::Cursor::new(bytes)) {
+                texts(&inner, all);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What Apple calls this film. `None` while the desktop picture or the screen saver may show it, or when nobody can tell.
+pub fn spare_film(path: &Path) -> Option<String> {
+    let id = path.file_stem()?.to_str()?;
+    // com.apple.wallpaper/aerials/videos/<id>.mov
+    let (films, all) = (path.ancestors().nth(2)?, path.ancestors().nth(3)?);
+    let mut choices = plist::Value::from_file(all.join("Store/Index.plist")).ok()?.into_dictionary()?;
+    // What a new screen starts with. A film that is missing then is fetched again.
+    choices.remove("SystemDefault");
+    let mut chosen = Vec::new();
+    texts(&plist::Value::Dictionary(choices), &mut chosen);
+    let known: serde_json::Value = serde_json::from_slice(&fs::read(films.join("manifest/entries.json")).ok()?).ok()?;
+    let entry = known.get("assets")?.as_array()?.iter().find(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(id))?;
+    // Somebody may have picked a whole group of films, shown in turn.
+    let groups = ["categories", "subcategories"].into_iter().filter_map(|key| entry.get(key)?.as_array()).flatten().filter_map(serde_json::Value::as_str);
+    let may_show = |name: &str| chosen.iter().any(|c| c.contains(&name.to_lowercase()));
+    // macOS doesn't say which film its own choice is.
+    let by_macos = chosen.is_empty() || chosen.iter().any(|c| c == "default");
+    (!by_macos && !may_show(id) && !groups.into_iter().any(may_show)).then(|| entry.get("accessibilityLabel").and_then(|l| l.as_str()).unwrap_or(id).to_owned())
+}
+
+/// What somebody typed after `npx`. The folder itself is named by a number.
+pub fn npx_tool(folder: &Path) -> Option<String> {
+    let about: serde_json::Value = serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()?;
+    let names: Vec<&str> = about.get("dependencies")?.as_object()?.keys().map(String::as_str).collect();
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 struct Backup {
@@ -131,6 +214,88 @@ mod tests {
         assert_eq!(gone(), [true, false, false]);
         fs::write(extensions.join(".obsolete"), "{\"maker.tool-1.0\": tr").unwrap();
         assert_eq!(gone(), [false; 3], "a torn list says nothing");
+    }
+
+    #[test]
+    fn a_browser_keeps_the_engine_it_uses() {
+        let dir = tempfile::tempdir().unwrap();
+        let contents = dir.path().join("Browser.app/Contents");
+        let versions = contents.join("Frameworks/Browser Framework.framework/Versions");
+        let engines = ["9.0.1", "10.0.2", "10.0.3", "Current"].map(|v| versions.join(v));
+        engines.iter().for_each(|e| fs::create_dir_all(e).unwrap());
+        let old = || engines.iter().map(|e| is_old_engine(e)).collect::<Vec<_>>();
+        assert_eq!(old(), [false; 4], "nobody knows which one is needed");
+        let says = |short: &str, long: &str| {
+            let info = plist::Dictionary::from_iter([("CFBundleShortVersionString", short), ("CFBundleVersion", long)]);
+            plist::Value::Dictionary(info).to_file_xml(contents.join("Info.plist")).unwrap();
+        };
+        says("10.0", "10.0.2");
+        assert_eq!(old(), [true, false, false, false], "a newer one waits for the next start");
+        says("10.0.3", "77");
+        assert_eq!(old(), [true, true, false, false]);
+        says("11.0", "11.0.1");
+        assert_eq!(old(), [false; 4], "its own engine isn't here");
+    }
+
+    #[test]
+    fn only_a_newer_version_of_the_same_supersedes() {
+        let dir = tempfile::tempdir().unwrap();
+        let all = ["WebStorm2025.2", "WebStorm2025.10", "PhpStorm2025.1", "Toolbox", "2.1.9", "2.1.10"].map(|n| dir.path().join(n));
+        all.iter().for_each(|p| fs::create_dir(p).unwrap());
+        fs::write(dir.path().join("PhpStorm2026.1"), "not a folder").unwrap();
+        assert_eq!(all.iter().map(|p| is_superseded(p)).collect::<Vec<_>>(), [true, false, false, false, true, false]);
+    }
+
+    #[test]
+    fn a_download_is_given_up_after_a_week() {
+        let dir = tempfile::tempdir().unwrap();
+        let (file, folder) = (dir.path().join("film.crdownload"), dir.path().join("film.download"));
+        fs::write(&file, "half").unwrap();
+        fs::create_dir(&folder).unwrap();
+        let day = |n: u64| crate::history::now() + n * 24 * 60 * 60;
+        assert_eq!([0, 6, 8].map(|n| is_given_up(&file, day(n))), [false, false, true]);
+        assert!(is_given_up(&folder, day(8)));
+        fs::write(folder.join("film"), "still coming").unwrap();
+        fs::File::open(folder.join("film")).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(5 * 24 * 60 * 60)).unwrap();
+        assert!(!is_given_up(&folder, day(8)));
+    }
+
+    #[test]
+    fn a_film_that_may_be_shown_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (films, store) = (dir.path().join("aerials"), dir.path().join("Store"));
+        let names = || ["AB-1", "CD-2", "EF-3"].map(|id| spare_film(&films.join("videos").join(id).with_extension("mov")));
+        fs::create_dir_all(films.join("manifest")).unwrap();
+        fs::create_dir_all(&store).unwrap();
+        fs::write(
+            films.join("manifest/entries.json"),
+            r#"{"assets": [{"id": "AB-1", "accessibilityLabel": "Desert", "categories": ["LAND"]}, {"id": "CD-2", "accessibilityLabel": "Golden Gate", "categories": ["CITY"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(names(), [None, None, None], "nobody knows what is chosen");
+        let choose = |provider: &str, name: &str| {
+            let mut packed = Vec::new();
+            plist::Value::Dictionary(plist::Dictionary::from_iter([("assetID", name)])).to_writer_binary(&mut packed).unwrap();
+            let choice = plist::Dictionary::from_iter([("Provider", plist::Value::from(provider)), ("Configuration", plist::Value::Data(packed))]);
+            let by_macos = plist::Dictionary::from_iter([("Provider", "default")]);
+            let all = plist::Dictionary::from_iter([("Displays", plist::Value::Array(vec![choice.into()])), ("SystemDefault", by_macos.into())]);
+            plist::Value::Dictionary(all).to_file_binary(store.join("Index.plist")).unwrap();
+        };
+        let (desert, gate) = (Some("Desert".to_owned()), Some("Golden Gate".to_owned()));
+        choose("com.apple.wallpaper.choice.aerials", "ab-1");
+        assert_eq!(names(), [None, gate, None]);
+        choose("com.apple.wallpaper.choice.aerials", "CITY");
+        assert_eq!(names(), [desert, None, None], "one of a group is shown after the other");
+        choose("default", "");
+        assert_eq!(names(), [None, None, None], "macOS chose one itself");
+    }
+
+    #[test]
+    fn npx_folders_go_by_their_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(npx_tool(dir.path()), None);
+        fs::write(dir.path().join("package.json"), r#"{"dependencies": {"cowsay": "^1.6.0"}}"#).unwrap();
+        assert_eq!(npx_tool(dir.path()).as_deref(), Some("cowsay"));
     }
 
     #[test]
