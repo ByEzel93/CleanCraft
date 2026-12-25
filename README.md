@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/images/banner.png" alt="CleanCraft: see what takes up space on your Mac, and clear it safely. Open source, written from scratch in Rust. The app icon, a purple glass button with a star, beside labels like 2.4 GB Library/Caches and 870 MB node_modules.">
+<img src="docs/images/banner.png" alt="CleanCraft: see what takes up space on your Mac, and clear it safely. Open source, written from scratch in Rust. An engraved raccoon on violet, beside labels like 2.4 GB Library/Caches and 870 MB node_modules.">
 
 <br>
 
