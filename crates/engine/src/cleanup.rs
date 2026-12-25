@@ -1,4 +1,5 @@
 //! Module 1, Cleanup: finds removable files. Scanning never changes anything on disk.
+use crate::album;
 use crate::apps::{self, Parts, Piece, Take};
 use crate::browsers;
 use crate::icons;
@@ -8,7 +9,9 @@ use crate::photos::Picture;
 use crate::prefs::{Care, Prefs};
 use crate::progress::Progress;
 use crate::protection::{Malware, malware};
-use crate::remove::{FileId, Handover, RemoveError, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash};
+use crate::remove::{
+    FileId, Handover, RemoveError, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash,
+};
 use crate::startup::{self, Chore, Tuned};
 use crate::thin;
 use crate::threats::{self, Look};
@@ -32,13 +35,15 @@ pub struct Kept {
     pub picture: Option<Arc<Picture>>,
     /// Whether it could go as well, if the extra one stayed.
     pub free: bool,
+    /// Of a picture in the Photos app, which has no file to look at.
+    pub usage: Option<Usage>,
 }
 
 impl Kept {
     /// Whether `item` still has its other one: an equal one for a copy, the same file as before for a picture.
     fn still_stands_for(&self, item: &Item, progress: &Progress) -> bool {
         match item.category {
-            Category::SimilarPhotos => FileId::of(&self.path).is_ok_and(|id| id == self.id),
+            Category::SimilarPhotos => album::identity(&self.path) == Some(self.id),
             _ => twins::same(&item.path, &self.path, progress),
         }
     }
@@ -104,6 +109,10 @@ impl Item {
         let own = if parts.take == Take::OnlyFiles { 0 } else { self.usage.bytes.saturating_sub(all) };
         own + parts.with.iter().filter(|p| parts.takes(p)).map(|p| p.bytes).sum::<u64>()
     }
+    /// A picture in the Photos app, which only that app can delete.
+    pub fn is_in_photos(&self) -> bool {
+        album::is_in_photos(&self.path)
+    }
     /// The note of Homebrew about an app that is gone.
     pub fn is_cask(&self) -> bool {
         self.category == Category::AppLeftovers && crate::casks::is_room(&self.root)
@@ -142,6 +151,8 @@ pub struct Report {
     pub chores: Vec<Chore>,
     /// This Mac has no malware rules that can be read, so nobody looked for any.
     pub unchecked: bool,
+    /// Whether the pictures in the Photos app were looked at.
+    pub photos: album::Access,
 }
 
 impl Report {
@@ -312,7 +323,7 @@ fn extras(places: &Places, machine: &Machine, walker: &Walker, blocked: &mut Vec
             in_use: machine.uses(&path),
             usage,
             id: FileId::of(&path).ok()?,
-            kept: Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: None, free: kept_free }),
+            kept: Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: None, free: kept_free, usage: None }),
             last_used: None,
             picture: None,
             parts: None,
@@ -532,7 +543,8 @@ pub(crate) fn clean_and_run(mut items: Vec<Item>, tasks: &[Task], machine: &Mach
     items.sort_by_key(|i| i.category);
     // Items that need the password themselves, and files for everyone of an item that is already gone.
     let (mut guarded, mut shared): (Vec<Item>, Vec<(Item, Piece)>) = Default::default();
-    for item in items.into_iter().filter(Item::removable) {
+    let (pictures, files): (Vec<Item>, Vec<Item>) = items.into_iter().filter(Item::removable).partition(Item::is_in_photos);
+    for item in files {
         if progress.is_stopped() {
             break;
         }
@@ -589,8 +601,35 @@ pub(crate) fn clean_and_run(mut items: Vec<Item>, tasks: &[Task], machine: &Mach
     }
     if !progress.is_stopped() {
         with_password(guarded, shared, tasks, question, progress, &mut out);
+        from_photos(pictures, progress, &mut out);
     }
     out
+}
+
+/// Photos deletes all of them at once, because macOS asks the person each time.
+fn from_photos(pictures: Vec<Item>, progress: &Progress, out: &mut Outcome) {
+    let mut ready = Vec::new();
+    for item in pictures {
+        let why = match album::identity(&item.path) {
+            None => Some(RemoveError::Gone),
+            Some(id) if id != item.id => Some(RemoveError::Changed),
+            Some(_) => item.kept.as_ref().is_some_and(|kept| !kept.still_stands_for(&item, progress)).then_some(RemoveError::LastCopy),
+        };
+        match why {
+            Some(why) => out.failed.push((item, why)),
+            None => ready.push(item),
+        }
+    }
+    let end = if ready.is_empty() { Ok(()) } else { delete_from_photos(&ready.iter().map(|i| i.path.as_path()).collect::<Vec<_>>()) };
+    for item in ready {
+        match &end {
+            // Photos may have kept one of them.
+            Ok(()) if album::identity(&item.path).is_none() => out.moved.push(item),
+            Ok(()) => out.failed.push((item, RemoveError::StillHere)),
+            Err(why) => out.failed.push((item, why.clone())),
+        }
+        progress.step();
+    }
 }
 
 fn delete(item: &Item, machine: &Machine, progress: &Progress) -> Result<(), RemoveError> {

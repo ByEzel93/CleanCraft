@@ -1,0 +1,3 @@
+/* What macOS shows when it asks for a permission. English is in Info.plist. */
+"NSAppleEventsUsageDescription" = "CleanCraft bu uygulamanın açık sekmelerini listeler ve seçtiklerini kapatır.";
+"NSPhotoLibraryUsageDescription" = "CleanCraft arşivindeki benzer resimleri arar, sadece bu Mac'te. Silmeden önce Fotoğraflar sana sorar.";

@@ -1,4 +1,5 @@
 //! L1: scanning, removal and the commands every front end uses.
+mod album;
 mod apps;
 mod autostart;
 mod browsers;
@@ -38,6 +39,7 @@ mod vitals;
 mod walk;
 mod wrapped;
 
+pub use album::{Access, is_in_photos};
 pub use apps::{Made, Online, Parts, Piece, Take, scan as scan_apps};
 pub use browsers::Scrap;
 pub use cleanup::{Item, Kept, Outcome, Report, clean, scan};

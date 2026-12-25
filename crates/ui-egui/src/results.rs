@@ -13,7 +13,7 @@ use cleancraft_core::tabs::{Fate, host};
 use cleancraft_core::{Category, Safety};
 use cleancraft_engine::{
     About, Agent, Chore, Cleaned, Drive, Flaw, Freed, Grant, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape, Startup, Tab, Tabs, Take,
-    Update, Work,
+    Update, Work, is_in_photos,
 };
 use egui::load::SizedTexture;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -98,7 +98,7 @@ fn clutter_kinds() -> [Kind; 5] {
         Kind {
             icon: Icon::Photo,
             name: tr("Similar Photos"),
-            note: tr("Pictures that look alike. The sharpest one with the most detail stays."),
+            note: tr("Pictures that look alike, also in the Photos app. The sharpest one with the most detail stays."),
             holds: &[Category::SimilarPhotos],
             found: tr("{} of Similar Photos Found"),
         },
@@ -394,15 +394,23 @@ fn belongings(parts: &Parts, home: &Path) -> String {
 
 /// A path as people write it.
 pub fn short(path: &Path, home: &Path) -> String {
+    if is_in_photos(path) {
+        return fill("{} in the Photos app", &[&path.file_name().unwrap_or_default().to_string_lossy()]);
+    }
     path.strip_prefix(home).map_or_else(|_| path.display().to_string(), |p| format!("~/{}", p.display()))
 }
 
 fn tip(path: &Path, home: &Path, more: &str) -> String {
-    format!("{}\n{more}{}", short(path, home), tr("Right-click to show it in Finder."))
+    let last =
+        if is_in_photos(path) { tr("Photos asks once more and keeps it for 30 days under Recently Deleted.") } else { tr("Right-click to show it in Finder.") };
+    format!("{}\n{more}{last}", short(path, home))
 }
 
 /// The folder a file lies in, to tell files with one name apart. The main folders have the name Finder gives them.
 fn folder(path: &Path, home: &Path) -> String {
+    if is_in_photos(path) {
+        return tr("Photos app").to_owned();
+    }
     let parent = path.parent().unwrap_or(home);
     if parent == home {
         return tr("Home Folder").to_owned();
@@ -490,6 +498,7 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
         for (tag, item) in report.items.iter().enumerate().filter(|(_, i)| kind.holds.contains(&i.category)) {
             let mut row = row(tag, item, home);
             row.picture = item.picture.as_ref().map(&mut picture);
+            row.no_file = item.is_in_photos();
             row.fits = fits(&item.path.file_name().unwrap_or_default().to_string_lossy(), item.usage.bytes, item.last_used, now);
             if let Some(kept) = &item.kept {
                 let next = sets.len() + 1;
@@ -500,6 +509,7 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
                     let place = format!("{} · {}", tr("Stays"), folder(&kept.path, home));
                     let mut stays = Item::new(kept.path.file_name().unwrap_or_default().to_string_lossy(), place, 0).locked();
                     stays.tip = tip(&kept.path, home, "");
+                    stays.no_file = is_in_photos(&kept.path);
                     stays.tag = report.items.len() + tag;
                     stays.set = set;
                     stays.picture = kept.picture.as_ref().map(&mut picture);
@@ -537,7 +547,11 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
         card.filters = filters();
         // In the order of `Favour::ALL`.
         card.sides = match kind.holds {
-            [Category::SimilarPhotos] => vec![tr("The oldest"), tr("The newest"), tr("The smallest"), tr("The largest")],
+            [Category::SimilarPhotos] => {
+                let kept = |i: &cleancraft_engine::Item| i.kept.as_ref().is_some_and(|k| is_in_photos(&k.path));
+                let outside = report.items.iter().any(|i| i.is_in_photos() || kept(i)).then(|| tr("Those Photos has too"));
+                [tr("The oldest"), tr("The newest"), tr("The smallest"), tr("The largest")].into_iter().chain(outside).collect()
+            }
             // Copies are equally large.
             [Category::Duplicates] => vec![tr("The oldest"), tr("The newest")],
             _ => Vec::new(),
