@@ -502,7 +502,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
             Work::StopLogin(path) if lists::remove_login(path) => Ok(()),
             Work::StopLogin(_) => Err(WorkError::File(RemoveError::NotAllowed)),
             Work::Revoke(client, rights) => rights::revoke(client, rights, places).then_some(()).ok_or(WorkError::StillAllowed),
-            Work::Forget(list) => lists::clear(*list).then_some(()).ok_or(WorkError::Unfinished),
+            Work::Forget(list) => lists::clear(*list, &places.home).then_some(()).ok_or(WorkError::Unfinished),
             Work::Eject(volume) => images::eject(volume, &found.images, progress).then_some(()).ok_or(WorkError::ImageInUse),
             Work::StopAgent(path) => match found.agents.iter().find(|a| a.path == *path) {
                 Some(agent) => stop_agent(agent, &places.home, places.is_real()),

@@ -1,5 +1,6 @@
 //! What earlier cleanups moved to the Trash. One line per kind of file and cleanup:
 //! Unix seconds, the category's key and bytes, parted by tabs.
+use crate::cleanup::Item;
 use cleancraft_core::Category;
 use std::fs;
 use std::io::{self, Write};
@@ -118,6 +119,19 @@ fn append(path: &Path, text: &str) -> io::Result<()> {
 /// Lines that can't be read are skipped.
 pub fn load(home: &Path) -> Vec<Cleaned> {
     fs::read_to_string(file(home)).map(|text| text.lines().filter_map(parse).collect()).unwrap_or_default()
+}
+
+/// What a cleanup adds. What was only in a cloud took no room here. What lay in the Trash was counted when it was moved
+/// there.
+pub(crate) fn entries(moved: &[Item], time: u64) -> Vec<Cleaned> {
+    let sum = |c: Category| moved.iter().filter(|i| i.category == c).map(|i| i.usage.bytes).sum();
+    let here = Category::ALL.into_iter().filter(|c| !matches!(c, Category::CloudFiles | Category::Trash));
+    here.map(|c| Cleaned { time, category: c, bytes: sum(c) }).filter(|e| e.bytes > 0).collect()
+}
+
+/// Adds a cleanup that was done without a window.
+pub fn remember(home: &Path, moved: &[Item]) -> io::Result<()> {
+    add(home, &entries(moved, now()))
 }
 
 pub fn add(home: &Path, entries: &[Cleaned]) -> io::Result<()> {

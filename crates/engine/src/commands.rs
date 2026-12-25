@@ -828,10 +828,7 @@ impl Session {
 
     fn remember(&mut self, moved: &[Item]) {
         let time = history::now();
-        let sum = |c: Category| moved.iter().filter(|i| i.category == c).map(|i| i.usage.bytes).sum();
-        // What was only in a cloud took no room here. What lay in the Trash was counted when it was moved there.
-        let here = Category::ALL.into_iter().filter(|c| !matches!(c, Category::CloudFiles | Category::Trash));
-        let entries: Vec<_> = here.map(|c| Cleaned { time, category: c, bytes: sum(c) }).filter(|e| e.bytes > 0).collect();
+        let entries = history::entries(moved, time);
         if !entries.is_empty() && history::add(&self.home, &entries).is_err() {
             self.error = Some("This cleanup couldn't be added to your activity.".into());
         }

@@ -130,7 +130,7 @@ fn weak() -> Vec<Weak> {
 /// Scanning only looks. A folder that merely looks like a home has nothing to do with how this Mac is set up.
 pub fn scan(places: &Places, machine: &Machine, walker: &Walker, look: Look) -> (Report, Protection) {
     let real = places.is_real();
-    let count = |kind: Recent| Some((kind, lists::count(kind))).filter(|(_, n)| *n > 0);
+    let count = |kind: Recent| lists::count(kind, &places.home).filter(|n| *n > 0).map(|n| (kind, n));
     std::thread::scope(|s| {
         // These mostly wait for macOS.
         let recents = Recent::ALL.map(|kind| s.spawn(move || if real { count(kind) } else { None }));

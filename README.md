@@ -133,7 +133,8 @@ cleancraft-cli clean --yes                # move it
 cleancraft-cli clean --empty-trash --yes  # and delete for good what already lies in the Trash
 ```
 
-`cleancraft-cli --help` lists everything.
+`scan`, `clutter`, `apps` and `history` also write JSON for other programs with `--json`. `cleancraft-cli --help` lists
+everything.
 
 ## Build from source
 

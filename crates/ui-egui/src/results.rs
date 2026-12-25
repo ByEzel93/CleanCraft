@@ -957,15 +957,20 @@ pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group
             Recent::Documents => tr("Recent documents"),
             Recent::Apps => tr("Recent apps"),
             Recent::Servers => tr("Recent servers"),
+            Recent::Downloads => tr("Download history"),
         };
         let mut row = Item::new(name, fill("{} entries", &[&count.to_string()]), 0).unpicked();
-        row.tip = tr("Empties the list in the Apple menu. The files and apps themselves stay.").to_owned();
+        row.tip = match list {
+            Recent::Downloads => tr("macOS notes where every download came from, even when the file is long gone. The files themselves stay."),
+            _ => tr("Empties the list in the Apple menu. The files and apps themselves stay."),
+        }
+        .to_owned();
         row.no_file = true;
         row.tag = tag();
         row
     };
     let recents = found.recents.iter().map(recent).collect();
-    let note = tr("Clear the traces of the documents and apps you opened last.");
+    let note = tr("Clear the traces of what you opened last and where you downloaded from.");
     cards.push(
         Group::new(Icon::Clock, tr("Recent Items"), note, tr("Clear"), recents)
             .unit(tr("lists"))

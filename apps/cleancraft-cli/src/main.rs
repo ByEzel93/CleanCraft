@@ -3,9 +3,10 @@ use cleancraft_core::protection::Depth;
 use cleancraft_core::tabs::Fate;
 use cleancraft_core::{Category, human_size as human};
 use cleancraft_engine::{
-    About, Ignored, Item, Look, Machine, Node, Online, Places, Prefs, Progress, Protection, Report, Shape, Startup, Walker, clean, find_drives, now, scan,
-    scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, vitals,
+    About, Cleaned, Ignored, Item, Look, Machine, Node, Online, Places, Prefs, Progress, Protection, Report, Shape, Startup, Walker, clean, find_drives,
+    load_history, now, remember, scan, scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, vitals,
 };
+use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -23,6 +24,9 @@ enum Command {
         /// Items to show in each category
         #[arg(long, default_value_t = 3)]
         top: usize,
+        /// Write everything as JSON, for other programs
+        #[arg(long)]
+        json: bool,
     },
     /// List large files, copies, similar pictures and old downloads; changes nothing
     Clutter {
@@ -31,6 +35,9 @@ enum Command {
         /// Items to show in each category
         #[arg(long, default_value_t = 3)]
         top: usize,
+        /// Write everything as JSON, for other programs
+        #[arg(long)]
+        json: bool,
     },
     /// List apps with the files that go with them, and what removed apps left; changes nothing
     Apps {
@@ -40,6 +47,15 @@ enum Command {
         /// Items to show in each category
         #[arg(long, default_value_t = 3)]
         top: usize,
+        /// Write everything as JSON, for other programs
+        #[arg(long)]
+        json: bool,
+    },
+    /// List what earlier cleanups moved to the Trash
+    History {
+        /// Write everything as JSON, for other programs
+        #[arg(long)]
+        json: bool,
     },
     /// List maintenance tasks and what starts by itself; changes nothing
     Startup,
@@ -101,6 +117,49 @@ enum Command {
     },
     /// Measure the space a folder takes on disk
     Size { path: PathBuf },
+}
+
+/// Sizes are bytes and times Unix seconds.
+fn as_json(report: &Report, categories: &[Category]) -> Value {
+    let item = |i: &Item| {
+        let with: Vec<Value> = i.with().iter().map(|p| json!({ "path": p.path, "bytes": p.bytes })).collect();
+        json!({
+            "category": i.category.key(),
+            "name": i.label,
+            "path": i.path,
+            "bytes": i.usage.bytes,
+            "recommended": i.selected_by_default(),
+            "in_use": i.in_use,
+            "deleted_for_good": i.goes_for_good(),
+            "last_used": i.last_used,
+            "copy_of": i.kept.as_ref().map(|k| &k.path),
+            "with": with,
+        })
+    };
+    let update = |u: &cleancraft_engine::Update| json!({ "name": u.name, "from": u.from, "to": u.to });
+    json!({
+        "items": report.items.iter().filter(|i| categories.contains(&i.category)).map(item).collect::<Vec<_>>(),
+        "updates": report.updates.iter().map(update).collect::<Vec<_>>(),
+        "no_access": report.blocked,
+    })
+}
+
+fn history(home: &std::path::Path, json: bool) {
+    let all = load_history(home);
+    if json {
+        let entry = |e: &Cleaned| json!({ "time": e.time, "category": e.category.key(), "bytes": e.bytes });
+        println!("{:#}", Value::Array(all.iter().map(entry).collect()));
+        return;
+    }
+    let mut last = None;
+    for e in &all {
+        // Everything one cleanup moved has the same time.
+        if last.replace(e.time) != Some(e.time) {
+            println!("{} days ago", now().saturating_sub(e.time) / 86_400);
+        }
+        println!("   {:>9}  {}", human(e.bytes), e.category.title());
+    }
+    println!("{} in all", human(all.iter().map(|e| e.bytes).sum()));
 }
 
 fn list(report: &Report, categories: &[Category], top: usize) {
@@ -208,28 +267,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("took {:.2?}", start.elapsed());
         return Ok(());
     }
+    if let Command::History { json } = args.command {
+        history(&home, json);
+        return Ok(());
+    }
     let machine = Machine::now(&places);
     let (prefs, ignored) = (Prefs::load(&places.home), Ignored::load(&places.home));
     match args.command {
-        Command::Scan { top } => {
+        Command::Scan { top, json } => {
             let mut report = scan(&places, &machine, &walker, &prefs);
             ignored.hide(&mut report);
             let own = [Category::LargeFiles, Category::OldDownloads, Category::Projects, Category::DiskMap, Category::SimilarPhotos];
-            list(&report, &Category::ALL.into_iter().filter(|c| !own.contains(c)).collect::<Vec<_>>(), top);
+            let here: Vec<_> = Category::ALL.into_iter().filter(|c| !own.contains(c)).collect();
+            if json {
+                println!("{:#}", as_json(&report, &here));
+                return Ok(());
+            }
+            list(&report, &here, top);
             println!("{} files, {:.2?}", walker.files_done(), start.elapsed());
         }
-        Command::Clutter { folder, top } => {
+        Command::Clutter { folder, top, json } => {
             let folder = folder.map_or(Ok(home), |f| f.canonicalize())?;
             let mut report = scan_clutter(&places, &folder, &machine, &walker);
             ignored.hide(&mut report);
-            list(&report, &[Category::LargeFiles, Category::OldDownloads, Category::Projects, Category::SimilarPhotos, Category::Duplicates], top);
+            let here = [Category::LargeFiles, Category::OldDownloads, Category::Projects, Category::SimilarPhotos, Category::Duplicates];
+            if json {
+                println!("{:#}", as_json(&report, &here));
+                return Ok(());
+            }
+            list(&report, &here, top);
             println!("took {:.2?}", start.elapsed());
         }
-        Command::Apps { updates, top } => {
+        Command::Apps { updates, top, json } => {
             let online = if updates { Online::Updates } else { Online::No };
             let mut report = scan_apps(&places, &machine, &walker, now() as i64, online);
             ignored.hide(&mut report);
-            list(&report, &[Category::UnusedApps, Category::Apps, Category::AppLeftovers, Category::PlugIns, Category::DiskImages], top);
+            let here = [Category::UnusedApps, Category::Apps, Category::AppLeftovers, Category::PlugIns, Category::DiskImages];
+            if json {
+                println!("{:#}", as_json(&report, &here));
+                return Ok(());
+            }
+            list(&report, &here, top);
             for u in &report.updates {
                 let how = if u.system {
                     " (System Settings)"
@@ -302,6 +380,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             let out = clean(chosen, &Machine::now(&places), "CleanCraft wants to move what was found to the Trash.", &Progress::default());
+            if remember(&places.home, &out.moved).is_err() {
+                eprintln!("this cleanup couldn't be added to your activity");
+            }
             let [moved, gone] = sums(&out.moved);
             println!("{} items moved to the Trash", moved.0);
             if gone.0 > 0 {
@@ -311,7 +392,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("skipped: {} ({why})", item.path.display());
             }
         }
-        Command::Size { .. } | Command::Map { .. } => unreachable!(),
+        Command::Size { .. } | Command::Map { .. } | Command::History { .. } => unreachable!(),
     }
     Ok(())
 }
