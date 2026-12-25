@@ -1,8 +1,10 @@
 //! The pages of the window and everything written on them.
-use crate::i18n::tr;
-use buton3d::pages::{Activity, Carousel, Control, Section, Slide, Tool, Tools};
+use crate::i18n::{fill, tr};
+use buton3d::pages::{Activity, Carousel, Control, Section, Slide, Tool, Tools, size_text};
 use buton3d::{Icon, Theme};
+use cleancraft_core::protection::Depth;
 use cleancraft_engine::{Cloud, Look, Part};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -21,6 +23,8 @@ pub enum Page {
     /// Reached from My Tools.
     Mail,
     Browser,
+    /// Behind the button next to the bell.
+    Settings,
 }
 
 impl Page {
@@ -37,8 +41,18 @@ impl Page {
         Self::Activity,
     ];
     /// Pages that run from a start page to a finished one.
-    pub const FLOWS: [Self; 9] =
-        [Self::SmartCare, Self::Cleanup, Self::Protection, Self::Performance, Self::Applications, Self::Clutter, Self::DiskMap, Self::Cloud, Self::Mail];
+    pub const FLOWS: [Self; 10] = [
+        Self::SmartCare,
+        Self::Cleanup,
+        Self::Protection,
+        Self::Performance,
+        Self::Applications,
+        Self::Clutter,
+        Self::DiskMap,
+        Self::Cloud,
+        Self::Mail,
+        Self::Browser,
+    ];
 
     pub fn theme(self) -> Theme {
         match self {
@@ -53,6 +67,7 @@ impl Page {
             Self::Tools => Theme { icon: Icon::Layers, ..Theme::PLUM },
             Self::Activity => Theme { icon: Icon::Chart, ..Theme::PLUM },
             Self::Mail => Theme { name: "Mail", icon: Icon::Mail, ..Theme::SKY },
+            Self::Settings => Theme { icon: Icon::Nut, ..Theme::PLUM },
         }
     }
 
@@ -70,25 +85,40 @@ impl Page {
             Self::Activity => tr("My Activity"),
             Self::Mail => tr("Mail Cleanup"),
             Self::Browser => tr("Browser Care"),
+            Self::Settings => tr("Settings"),
+        }
+    }
+
+    /// The title of its lists.
+    pub fn manager(self) -> &'static str {
+        match self {
+            Self::Cleanup => tr("Cleanup Manager"),
+            Self::Protection => tr("Protection Manager"),
+            Self::Performance => tr("Performance Manager"),
+            Self::Applications => tr("Applications Manager"),
+            Self::Clutter => tr("My Clutter Manager"),
+            _ => self.label(),
         }
     }
 
     /// Whether the work behind the page exists. The others show what is coming and offer nothing to press.
     pub fn ready(self) -> bool {
-        !matches!(self, Self::Mail | Self::Browser)
+        self != Self::Mail
     }
 
     /// Whose scan the page shows. The others have none.
     pub fn part(self) -> Option<Part> {
         match self {
-            Self::SmartCare | Self::Cleanup => Some(Part::Cleanup),
+            Self::SmartCare => Some(Part::Care),
+            Self::Cleanup => Some(Part::Cleanup),
             Self::Clutter => Some(Part::Clutter),
             Self::DiskMap => Some(Part::Map),
             Self::Applications => Some(Part::Apps),
             Self::Performance => Some(Part::Startup),
             Self::Protection => Some(Part::Protection),
             Self::Cloud => Some(Part::Cloud),
-            Self::Mail | Self::Tools | Self::Activity | Self::Browser => None,
+            Self::Browser => Some(Part::Tabs),
+            Self::Mail | Self::Tools | Self::Activity | Self::Settings => None,
         }
     }
 }
@@ -107,11 +137,40 @@ fn picker(options: [(Icon, &str); 3]) -> Option<Control> {
 }
 
 /// `look` is how the Protection page starts out.
+/// The options of a scan for threats, in the order of [`look_rows`].
+fn look_names() -> [(&'static str, &'static str); 6] {
+    [
+        (tr("Quick scan"), tr("Only what runs or starts by itself.")),
+        (tr("Deep scan"), tr("Takes longer, looks in every folder.")),
+        (tr("Look at mail attachments"), tr("What came with your mails is checked too.")),
+        (tr("Look at connected disks"), tr("External disks and memory sticks.")),
+        (tr("Look into archives"), tr("What is packed in ZIP files and the like.")),
+        (tr("Look into disk images"), tr("DMG files are opened for a moment, without a window.")),
+    ]
+}
+
+pub fn look_rows(look: Look) -> [bool; 6] {
+    [look.depth == Depth::Quick, look.depth == Depth::Deep, look.mail, look.disks, look.archives, look.images]
+}
+
+/// What the rows say after a click. Only one of the first two can be on: the one that wasn't before.
+pub fn look_of(rows: &[(String, String, bool)], before: Look) -> Look {
+    let on = |nth: usize| rows.get(nth).is_some_and(|r| r.2);
+    let depth = match (on(0), on(1)) {
+        (true, true) if before.depth == Depth::Quick => Depth::Deep,
+        (true, _) => Depth::Quick,
+        (false, true) => Depth::Deep,
+        (false, false) => Depth::Balanced,
+    };
+    Look { depth, mail: on(2), disks: on(3), archives: on(4), images: on(5) }
+}
+
 pub fn section(page: Page, look: Look) -> Section {
     let start = |line: &str, features: &[(Icon, &str)]| {
         let mut s = Section::new(page.theme(), page.label(), line);
         s.features = features.iter().map(|(icon, name)| (*icon, (*name).to_owned())).collect();
         s.soon = !page.ready();
+        page.manager().clone_into(&mut s.manager);
         s
     };
     match page {
@@ -119,10 +178,22 @@ pub fn section(page: Page, look: Look) -> Section {
             let features = [(Icon::Search, tr("Quick Scan")), (Icon::Code, tr("Developer Leftovers")), (Icon::Shield, tr("Trash first, always"))];
             Section {
                 scan_title: tr("Looking at your Mac…").into(),
+                scan_note: tr("A scan only looks. Nothing moves until you choose it, and only the question about app updates goes online.").into(),
                 found: tr("Ready. Here is what we found:").into(),
                 clean_title: tr("Taking care of it…").into(),
                 done_title: tr("All taken care of!").into(),
                 summary: true,
+                confirm: Some([
+                    tr("Do what is selected?").into(),
+                    tr("{} selected. Files go to the Trash, and you can put them back until you empty it.").into(),
+                ]),
+                warning: tr("macOS may ask for your password. Files wait in the Trash, but purgeable space doesn't come back.").into(),
+                forever: Some([
+                    tr("Do what is selected?").into(),
+                    tr("What you chose is deleted for good. You can't get it back.").into(),
+                    tr("{} of it is deleted for good, like purgeable space. The rest waits in the Trash.").into(),
+                ]),
+                verb: tr("Run").into(),
                 ..cleaning(start(tr("Quick maintenance that takes care of the essentials."), &features))
             }
         }
@@ -134,13 +205,7 @@ pub fn section(page: Page, look: Look) -> Section {
         Page::Protection => Section {
             control: Some(Control::Options {
                 label: tr("Set Up the Scan").into(),
-                rows: [
-                    (tr("Deep scan"), tr("Takes longer, looks in every folder."), look.deep),
-                    (tr("Look at mail attachments"), tr("What came with your mails is checked too."), look.mail),
-                    (tr("Look at connected disks"), tr("External disks and memory sticks."), look.disks),
-                ]
-                .map(|(name, note, on)| (name.to_owned(), note.to_owned(), on))
-                .into(),
+                rows: look_names().into_iter().zip(look_rows(look)).map(|((name, note), on)| (name.to_owned(), note.to_owned(), on)).collect(),
             }),
             scan_title: tr("Looking for threats…").into(),
             scan_note: tr("Your programs are compared with the malware rules of macOS. Nothing leaves your Mac.").into(),
@@ -218,6 +283,7 @@ pub fn section(page: Page, look: Look) -> Section {
             done_title: tr("Moved out of the way!").into(),
             empty_title: tr("Nothing to show").into(),
             empty_note: tr("Nothing in this folder takes up space.").into(),
+            warning: tr("Some of it is in a cloud. It goes to the Trash of this Mac, and disappears from the cloud and all your other devices.").into(),
             verb: tr("Move to Trash").into(),
             ..cleaning(start(
                 tr("See what takes the most space on the disk and free some quickly."),
@@ -241,7 +307,23 @@ pub fn section(page: Page, look: Look) -> Section {
             ]),
             ..start(tr("Tidy your cloud files, free space and keep your storage in check."), &[])
         },
-        Page::Mail | Page::Tools | Page::Activity | Page::Browser => start(
+        Page::Browser => Section {
+            scan_title: tr("Looking at your tabs…").into(),
+            scan_note: tr("macOS may ask whether CleanCraft may talk to your browser. Private windows are left out.").into(),
+            review_all: tr("See All Tabs").into(),
+            clean_title: tr("Closing your choices…").into(),
+            done_title: tr("Lighter already!").into(),
+            done_note: done_note(false).into(),
+            empty_title: tr("No tabs to show").into(),
+            verb: tr("Close").into(),
+            unit: tr("tabs").into(),
+            confirm: Some([tr("Close {}?").into(), tr("You can open them again in the browser with Shift-Command-T.").into()]),
+            ..start(
+                tr("Find old and duplicate tabs and close them in one go."),
+                &[(Icon::Copy, tr("Duplicate Tabs")), (Icon::Layers, tr("Old Tabs")), (Icon::Browser, tr("Safari, Chrome and more"))],
+            )
+        },
+        Page::Mail | Page::Tools | Page::Activity | Page::Settings => start(
             tr("Empty your inbox and leave the newsletters you don't want."),
             &[(Icon::Mail, tr("Promotions")), (Icon::Bell, tr("Newsletters")), (Icon::Trash, tr("Old Mail"))],
         ),
@@ -280,8 +362,26 @@ pub fn cloud_note(removed: bool, left: bool) -> &'static str {
 }
 
 /// What the finished page says about the amount above it.
+/// What to say when there are no tabs, for the browsers that may not be asked.
+pub fn no_tabs(refused: &[&str]) -> String {
+    if refused.is_empty() {
+        tr("Open Safari, Chrome, Edge, Brave, Vivaldi, Opera or Arc and try again. Firefox doesn't let other apps see its tabs.").to_owned()
+    } else {
+        fill("Allow CleanCraft to control {} under Privacy & Security, Automation in System Settings.", &[&refused.join(", ")])
+    }
+}
+
 pub fn done_note(moved: bool) -> &'static str {
     if moved { tr("moved to the Trash. Empty it to free the space.") } else { tr("finished without a problem") }
+}
+
+/// The same after a cleanup, which may have deleted some or all of it for good.
+pub fn outcome(moved: u64, erased: u64) -> String {
+    match (moved, erased) {
+        (_, 0) => done_note(moved > 0).to_owned(),
+        (0, _) => tr("deleted for good. That much space is free now.").to_owned(),
+        _ => fill("cleaned up. {} of it waits in the Trash.", &[&size_text(moved)]),
+    }
 }
 
 /// The words for a scan that ends in moving things to the Trash.
@@ -289,7 +389,8 @@ fn cleaning(start: Section) -> Section {
     Section {
         scan_title: tr("Looking for junk…").into(),
         scan_note: tr("A scan only looks. Nothing moves until you choose it.").into(),
-        found: tr("{} of unneeded files found").into(),
+        found: tr("{} of junk files on your Mac").into(),
+        ready: tr("{} is selected. The rest is up to you.").into(),
         review_all: tr("Review All Junk").into(),
         clean_title: tr("Clearing the junk…").into(),
         done_title: tr("Cleanup finished!").into(),
@@ -299,6 +400,12 @@ fn cleaning(start: Section) -> Section {
         verb: tr("Clean Up").into(),
         unit: tr("items").into(),
         confirm: Some([tr("Move {} to the Trash?").into(), tr("You can put items back from the Trash until you empty it.").into()]),
+        warning: tr("macOS asks for your password. You can put items back from the Trash until you empty it.").into(),
+        forever: Some([
+            tr("Clean up {}?").into(),
+            tr("What you chose is deleted for good. You can't get it back.").into(),
+            tr("{} of it is deleted for good. You can put the rest back from the Trash until you empty it.").into(),
+        ]),
         ..start
     }
 }
@@ -306,117 +413,145 @@ fn cleaning(start: Section) -> Section {
 /// Where a tool's button leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Goal {
-    Scan(Page),
+    /// A page's scan, and then the list with this name.
+    Scan(Page, &'static str),
     Open(Page),
     /// The black screen for wiping the display.
     Wipe,
 }
 
-pub fn tools() -> (Tools, Vec<Goal>) {
-    let list = [
-        (
-            Page::Browser.theme(),
-            Icon::Browser,
-            tr("Browser Care"),
-            tr("Manage tabs, cut memory use and keep your browser quick."),
-            tr("Learn More"),
-            true,
-            Goal::Open(Page::Browser),
-        ),
-        (
-            Theme::VIOLET,
-            Icon::Brush,
-            tr("Screen Wipe Mode"),
-            tr("Turns the whole screen black, so you can wipe it without pressing anything by mistake."),
-            tr("Open"),
-            true,
-            Goal::Wipe,
-        ),
-        (
-            Page::Mail.theme(),
-            Icon::Mail,
-            tr("Mail Cleanup"),
-            tr("Empty your inbox and leave the newsletters you don't want."),
-            tr("Learn More"),
-            true,
-            Goal::Open(Page::Mail),
-        ),
-        (
-            Theme::GREEN,
-            Icon::Spark,
-            tr("AI Leftovers"),
-            tr("Find what AI tools left behind and the models they downloaded."),
-            tr("Scan"),
-            true,
-            Goal::Scan(Page::Cleanup),
-        ),
-        (
-            Theme::BLUE,
-            Icon::Puzzle,
-            tr("App Leftovers"),
-            tr("Find and remove files left by apps you uninstalled."),
-            tr("Scan"),
-            false,
-            Goal::Scan(Page::Applications),
-        ),
-        (Theme::BLUE, Icon::Up, tr("App Updates"), tr("Keep up with the newest versions of your apps."), tr("Scan"), false, Goal::Scan(Page::Applications)),
-        (Theme::TEAL, Icon::Copy, tr("Duplicate Finder"), tr("Find extra copies of the same file."), tr("Scan"), false, Goal::Scan(Page::Clutter)),
-        (
-            Theme::TEAL,
-            Icon::Photo,
-            tr("Similar Photos"),
-            tr("See nearly identical shots side by side and remove the extras."),
-            tr("Scan"),
-            false,
-            Goal::Scan(Page::Clutter),
-        ),
-        (Theme::MAGENTA, Icon::Bug, tr("Malware Finder"), tr("Look for threats hiding on your Mac."), tr("Scan"), false, Goal::Scan(Page::Protection)),
-        (
-            Theme::MAGENTA,
-            Icon::Lock,
-            tr("App Permissions"),
-            tr("Go over who can use the camera, microphone and files."),
-            tr("Scan"),
-            false,
-            Goal::Scan(Page::Protection),
-        ),
-        (
-            Theme::ORANGE,
-            Icon::Wrench,
-            tr("Maintenance Tasks"),
-            tr("Run the suggested maintenance in one go."),
-            tr("Scan"),
-            false,
-            Goal::Scan(Page::Performance),
-        ),
-        (Theme::INDIGO, Icon::Disk, tr("Disk Map"), tr("See what takes up the disk, drawn as bubbles."), tr("Scan"), false, Goal::Scan(Page::DiskMap)),
-    ];
+/// The tools with their goals and the names they are remembered by.
+pub fn tools(stars: &BTreeSet<String>) -> (Tools, Vec<(&'static str, Goal)>) {
     let mut goals = Vec::new();
     let mut tools = Vec::new();
-    for (theme, icon, name, note, button, new, goal) in list {
-        let soon = matches!(goal, Goal::Scan(page) if !page.ready());
-        tools.push(Tool { theme, icon, name: name.into(), note: note.into(), button: button.into(), new, soon });
-        goals.push(goal);
-    }
+    let mut add = |key, theme, icon, [name, note]: [&str; 2], goal| {
+        let button = if matches!(goal, Goal::Scan(..)) { tr("Scan") } else { tr("Open") };
+        let soon = matches!(goal, Goal::Scan(page, _) | Goal::Open(page) if !page.ready());
+        let button = if soon { tr("Learn More") } else { button };
+        let new = matches!(goal, Goal::Open(_) | Goal::Wipe) || key == "ai";
+        // What isn't ready has a page that says so.
+        let soon = soon && matches!(goal, Goal::Scan(..));
+        tools.push(Tool { theme, icon, name: name.into(), note: note.into(), button: button.into(), new, soon, starred: stars.contains(key) });
+        goals.push((key, goal));
+    };
+    let scan = Goal::Scan;
+    add(
+        "browser",
+        Page::Browser.theme(),
+        Icon::Browser,
+        [tr("Browser Care"), tr("Manage tabs, cut memory use and keep your browser quick.")],
+        Goal::Open(Page::Browser),
+    );
+    add(
+        "wipe",
+        Theme::VIOLET,
+        Icon::Brush,
+        [tr("Screen Wipe Mode"), tr("Turns the screen black and locks the keyboard, so you can wipe both without pressing anything by mistake.")],
+        Goal::Wipe,
+    );
+    add("mail", Page::Mail.theme(), Icon::Mail, [tr("Mail Cleanup"), tr("Empty your inbox and leave the newsletters you don't want.")], Goal::Open(Page::Mail));
+    add(
+        "ai",
+        Theme::GREEN,
+        Icon::Spark,
+        [tr("AI Leftovers"), tr("Find what AI tools left behind and the models they downloaded.")],
+        scan(Page::Cleanup, tr("AI Leftovers")),
+    );
+    add("junk", Theme::GREEN, Icon::Trash, [tr("System Junk"), tr("Clear caches, logs and broken settings.")], scan(Page::Cleanup, tr("System Junk")));
+    add(
+        "code",
+        Theme::GREEN,
+        Icon::Code,
+        [tr("Developer Leftovers"), tr("Clear what Xcode, package managers and builds left behind.")],
+        scan(Page::Cleanup, tr("Developer Leftovers")),
+    );
+    add(
+        "attachments",
+        Theme::GREEN,
+        Icon::Mail,
+        [tr("Mail Attachments"), tr("Find attachments that Mail saved to the disk.")],
+        scan(Page::Cleanup, tr("Mail Attachments")),
+    );
+    add("trash", Theme::GREEN, Icon::Crate, [tr("Trash Bins"), tr("See how much waits in the Trash.")], scan(Page::Cleanup, tr("Trash Bins")));
+    add(
+        "uninstall",
+        Theme::BLUE,
+        Icon::Apps,
+        [tr("App Uninstaller"), tr("Remove apps together with everything they saved.")],
+        scan(Page::Applications, tr("Other Apps")),
+    );
+    add(
+        "leftovers",
+        Theme::BLUE,
+        Icon::Puzzle,
+        [tr("App Leftovers"), tr("Find and remove files left by apps you uninstalled.")],
+        scan(Page::Applications, tr("Left Behind")),
+    );
+    add("updates", Theme::BLUE, Icon::Up, [tr("App Updates"), tr("Keep up with the newest versions of your apps.")], scan(Page::Applications, tr("Updates")));
+    add("large", Theme::TEAL, Icon::Folder, [tr("Large Files"), tr("Find the big files nobody has used for long.")], scan(Page::Clutter, tr("Large Files")));
+    add(
+        "downloads",
+        Theme::TEAL,
+        Icon::Down,
+        [tr("Downloads"), tr("Go through your downloads by the app they came with.")],
+        scan(Page::Clutter, tr("Downloads")),
+    );
+    add("copies", Theme::TEAL, Icon::Copy, [tr("Duplicate Finder"), tr("Find extra copies of the same file.")], scan(Page::Clutter, tr("Duplicates")));
+    add(
+        "photos",
+        Theme::TEAL,
+        Icon::Photo,
+        [tr("Similar Photos"), tr("See nearly identical shots side by side and remove the extras.")],
+        scan(Page::Clutter, tr("Similar Photos")),
+    );
+    add("malware", Theme::MAGENTA, Icon::Bug, [tr("Malware Finder"), tr("Look for threats hiding on your Mac.")], scan(Page::Protection, tr("Malware")));
+    add(
+        "traces",
+        Theme::MAGENTA,
+        Icon::Browser,
+        [tr("Browser Data"), tr("Delete history, cookies and what else browsers remember.")],
+        scan(Page::Protection, tr("Browser Data")),
+    );
+    add(
+        "rights",
+        Theme::MAGENTA,
+        Icon::Lock,
+        [tr("App Permissions"), tr("Go over who can use the camera, microphone and files.")],
+        scan(Page::Protection, tr("App Permissions")),
+    );
+    add(
+        "maintenance",
+        Theme::ORANGE,
+        Icon::Wrench,
+        [tr("Maintenance Tasks"), tr("Run the suggested maintenance in one go.")],
+        scan(Page::Performance, tr("Weekly Maintenance")),
+    );
+    add("login", Theme::ORANGE, Icon::Power, [tr("Login Items"), tr("Choose which apps open when you log in.")], scan(Page::Performance, tr("Login Items")));
+    add(
+        "background",
+        Theme::ORANGE,
+        Icon::Rocket,
+        [tr("Background Items"), tr("Stop helpers that work without a window.")],
+        scan(Page::Performance, tr("Background Items")),
+    );
+    add("map", Theme::INDIGO, Icon::Disk, [tr("Disk Map"), tr("See what takes up the disk, drawn as bubbles.")], scan(Page::DiskMap, ""));
     let line = tr("Small tools for a single job: clean, protect, and maintain in a few clicks.");
     (Tools::new(Page::Tools.theme(), Page::Tools.label(), line, tools), goals)
 }
 
 pub fn browser() -> Carousel {
     let slide = |icon, title: &str, note: &str| Slide { icon, title: title.into(), note: note.into() };
-    let mut carousel = Carousel::new(
+    Carousel::new(
         Page::Browser.theme(),
         tr("Next"),
         tr("Start"),
         vec![
-            slide(Icon::Chart, tr("See what slows your browser down"), tr("How much memory and processor each tab uses, side by side.")),
+            slide(Icon::Chart, tr("See what slows your browser down"), tr("How much memory each browser takes, and how many tabs it has open.")),
             slide(Icon::Copy, tr("Close old and duplicate tabs"), tr("Tabs you haven't looked at for a long time are put away in one click.")),
             slide(Icon::Apps, tr("All tabs in one place"), tr("Search, sort and find the one you want right away.")),
             slide(Icon::Shield, tr("You stay in control"), tr("It only makes suggestions and closes nothing without your say.")),
         ],
-    );
-    carousel.soon = !Page::Browser.ready();
-    carousel
+    )
 }
 
 /// My Activity without its numbers.

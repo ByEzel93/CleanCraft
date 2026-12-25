@@ -107,8 +107,10 @@ pub fn icon_only(icon: Icon, size: f32, scale: f32, tint: Option<Rgb>) -> Image 
         None => ([0.93, 0.92, 0.95], [0.53, 0.50, 0.65]),
     };
     // İnce çizgili simgelerde alt dudak çift çizgi gibi durur.
-    let thin =
-        matches!(icon, Icon::Search | Icon::Back | Icon::Close | Icon::Check | Icon::Up | Icon::Down | Icon::More | Icon::Ring | Icon::Power | Icon::Code);
+    let thin = matches!(
+        icon,
+        Icon::Search | Icon::Back | Icon::Close | Icon::Check | Icon::Up | Icon::Down | Icon::More | Icon::Ring | Icon::Power | Icon::Code | Icon::Restart
+    );
     let y = if thin { size * 0.066 } else { 0.0 };
     icon::draw(&mut c, icon, 0.0, y, size, top, if thin { mix(top, bottom, 0.4) } else { bottom }, !thin, 1.0);
     c.finish()

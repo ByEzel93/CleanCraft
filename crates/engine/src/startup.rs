@@ -1,13 +1,18 @@
 //! The Performance page: maintenance tasks, and what starts by itself.
-use crate::apps::{self, Brief};
+use crate::apps::{self, Brief, Piece};
+use crate::browsers;
+use crate::images::{self, Image};
 use crate::lists;
-use crate::machine::{Machine, Places, ask, ask_long, opened};
+use crate::machine::{Machine, Places, ask, ask_as_administrator, ask_long, opened};
 use crate::progress::Progress;
-use crate::remove::{FileId, RemoveError, move_to_trash};
+use crate::protection::{forget_script, networks};
+use crate::remove::{FileId, Handover, RemoveError, free_purgeable, move_to_trash, purgeable};
 use crate::rights;
+use crate::tabs::{self, TabKey};
+use cleancraft_core::apps::Holds;
 use cleancraft_core::apps::maker;
 use cleancraft_core::is_apple;
-use cleancraft_core::protection::{Recent, Right};
+use cleancraft_core::protection::{BROWSERS, Recent, Right, Trace};
 use cleancraft_core::startup::{LARGE_INDEX, Starts, Task};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
@@ -23,6 +28,8 @@ pub struct Chore {
     pub due: bool,
     /// It would disturb an open app.
     pub busy: bool,
+    /// How much room it makes at most, if that is known beforehand.
+    pub room: Option<u64>,
 }
 
 /// An app that opens at login.
@@ -30,6 +37,13 @@ pub struct Chore {
 pub struct Login {
     pub name: String,
     pub path: PathBuf,
+}
+
+impl Service {
+    /// Whether a password is enough to stop it for good.
+    pub fn can_stop(&self) -> bool {
+        !self.files.is_empty()
+    }
 }
 
 /// Something in the background that belongs to the person, so they can stop it for good.
@@ -52,6 +66,8 @@ pub struct Service {
     pub name: String,
     /// The app, or the files that make macOS start it.
     pub paths: Vec<PathBuf>,
+    /// The same files, when all of them can go to the Trash with an administrator's password. Else empty.
+    files: Vec<Piece>,
     /// The memory its running parts take, in bytes.
     pub running: Option<u64>,
 }
@@ -62,6 +78,7 @@ pub struct Startup {
     pub logins: Vec<Login>,
     pub agents: Vec<Agent>,
     pub services: Vec<Service>,
+    pub images: Vec<Image>,
 }
 
 /// One thing to do that isn't moving a file to the Trash, on the Performance and Protection pages.
@@ -72,10 +89,21 @@ pub enum Work {
     StopLogin(PathBuf),
     /// Moves the file that starts an agent to the Trash and stops what it started.
     StopAgent(PathBuf),
+    /// The same for something that starts for everyone, by its first file. macOS asks for the password.
+    StopService(PathBuf),
     /// Takes these rights back from an app, which then has to ask again.
     Revoke(String, Vec<Right>),
     /// Empties a list of recent items.
     Forget(Recent),
+    /// Takes one kind of trace out of the databases of the browser with this id.
+    Erase(&'static str, Trace),
+    /// Lets this Mac no longer join a wireless network by itself. macOS asks for the password.
+    ForgetNetwork(String),
+    /// Puts the newer version of this app in its place.
+    Update(PathBuf),
+    CloseTab(TabKey),
+    /// Closes the disk image that is open at this place. Its file stays.
+    Eject(PathBuf),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -86,6 +114,16 @@ pub enum WorkError {
     /// Tasks are for the Mac and its owner, not for a folder that merely looks like a home.
     OtherHome,
     Unfinished,
+    /// macOS had nothing it could do without.
+    NothingFreed,
+    AppIsOpen,
+    /// Something in the disk image is open, or it is gone already.
+    ImageInUse,
+    NoDownload,
+    /// The new version isn't surely from the maker of the old one.
+    NotTrusted,
+    /// Another page is in it now, or it is closed.
+    TabChanged,
     /// macOS didn't take the rights back.
     StillAllowed,
     File(RemoveError),
@@ -98,6 +136,12 @@ impl fmt::Display for WorkError {
             Self::MailIsOpen => f.write_str("quit Mail first"),
             Self::OtherHome => f.write_str("only for your own home folder"),
             Self::Unfinished => f.write_str("didn't finish"),
+            Self::NothingFreed => f.write_str("macOS had nothing to give up"),
+            Self::AppIsOpen => f.write_str("quit the app first"),
+            Self::ImageInUse => f.write_str("something in it is open"),
+            Self::NoDownload => f.write_str("couldn't be downloaded"),
+            Self::NotTrusted => f.write_str("the new version couldn't be verified"),
+            Self::TabChanged => f.write_str("changed or closed by now"),
             Self::StillAllowed => f.write_str("only in System Settings"),
             Self::File(e) => e.fmt(f),
         }
@@ -141,6 +185,16 @@ fn mail_index(home: &Path) -> Option<(PathBuf, u64)> {
     Some((index, size))
 }
 
+/// Whether macOS itself says that memory is short.
+pub(crate) fn memory_is_short() -> bool {
+    let (mut level, mut size) = (0_i32, size_of::<i32>());
+    // SAFETY: the name is a constant with a zero at its end, `level` has room for the `size` bytes that are written.
+    let answered =
+        unsafe { libc::sysctlbyname(c"kern.memorystatus_vm_pressure_level".as_ptr(), (&raw mut level).cast(), &raw mut size, std::ptr::null_mut(), 0) };
+    // 1 is normal, 2 a warning, 4 critical.
+    answered == 0 && level > 1
+}
+
 /// The tasks that make sense on this Mac.
 pub(crate) fn chores(places: &Places, machine: &Machine, now: i64) -> Vec<Chore> {
     let last = last_runs(&places.home);
@@ -148,7 +202,9 @@ pub(crate) fn chores(places: &Places, machine: &Machine, now: i64) -> Vec<Chore>
     let chore = |task: Task| {
         let last = last.get(task.key()).copied();
         let busy = task == Task::SpeedUpMail && machine.uses(&index.as_ref()?.0);
-        Some(Chore { task, last, due: task.is_due(last, now), busy })
+        let room = (task == Task::FreePurgeable && places.is_real()).then(purgeable);
+        let needed = room != Some(0) && (task != Task::FreeMemory || (places.is_real() && memory_is_short()));
+        Some(Chore { task, last, due: needed && task.is_due(last, now), busy, room })
     };
     Task::ALL.into_iter().filter_map(chore).collect()
 }
@@ -255,7 +311,7 @@ fn agents(home: &Path, apps: &[Brief], loaded: &Loaded, memory: &HashMap<u32, u6
 fn services(apps: &[Brief], loaded: &Loaded, memory: &HashMap<u32, u64>) -> Vec<Service> {
     let mut all: BTreeMap<String, Service> = BTreeMap::new();
     let mut add = |name: String, path: &Path, label: &str| {
-        let service = all.entry(name.to_lowercase()).or_insert_with(|| Service { name, paths: Vec::new(), running: None });
+        let service = all.entry(name.to_lowercase()).or_insert_with(|| Service { name, paths: Vec::new(), files: Vec::new(), running: None });
         if !service.paths.iter().any(|p| p == path) {
             service.paths.push(path.to_path_buf());
         }
@@ -280,6 +336,13 @@ fn services(apps: &[Brief], loaded: &Loaded, memory: &HashMap<u32, u64>) -> Vec<
             add(app.name.clone(), &app.path, &label);
         }
     }
+    for service in all.values_mut() {
+        let file = |path: &PathBuf| {
+            Some(Piece { path: path.clone(), root: path.parent()?.to_path_buf(), id: FileId::of(path).ok()?, bytes: 0, holds: Holds::Settings })
+        };
+        let own = service.paths.iter().all(|p| p.extension().is_some_and(|x| x == "plist"));
+        service.files = service.paths.iter().filter(|_| own).filter_map(file).collect();
+    }
     all.into_values().collect()
 }
 
@@ -294,7 +357,8 @@ pub fn scan(places: &Places, machine: &Machine, progress: &Progress, now: i64) -
     let paths = if places.is_real() { lists::logins() } else { Vec::new() };
     let mut logins: Vec<Login> = paths.into_iter().filter_map(|path| Some(Login { name: path.file_stem()?.to_string_lossy().into_owned(), path })).collect();
     logins.sort_by_key(|l| l.name.to_lowercase());
-    let found = Startup { chores: chores(places, machine, now), logins, agents: agents(&places.home, &apps, &loaded, &memory), services };
+    let images = images::scan(places, machine);
+    let found = Startup { chores: chores(places, machine, now), logins, agents: agents(&places.home, &apps, &loaded, &memory), services, images };
     progress.step();
     found
 }
@@ -307,36 +371,37 @@ fn command(task: Task, user: u32) -> Option<String> {
         Task::FlushDns => Some("/usr/bin/dscacheutil -flushcache && /usr/bin/killall -HUP mDNSResponder".into()),
         Task::ReindexSpotlight => Some("/usr/bin/mdutil -E /".into()),
         Task::RepairHome => Some(format!("/usr/sbin/diskutil resetUserPermissions / {user}")),
-        Task::SpeedUpMail => None,
+        Task::FreeMemory => Some("/usr/sbin/purge".into()),
+        Task::SpeedUpMail | Task::FreePurgeable => None,
     }
 }
 
 /// One script for all of them, so that macOS asks once. It says how each one ended.
-fn script(tasks: &[Task], user: u32) -> String {
-    let line = |t: &Task| command(*t, user).map(|c| format!("{{ {c}; }} >/dev/null 2>&1; echo \"{} $?\"\n", t.key()));
+pub(crate) fn script(tasks: &[Task]) -> String {
+    let line = |t: &Task| command(*t, user()).map(|c| format!("{{ {c}; }} >/dev/null 2>&1; echo \"{} $?\"\n", t.key()));
     tasks.iter().filter_map(line).collect()
 }
 
-/// macOS asks for the password itself; CleanCraft never sees it.
-const AS_ADMINISTRATOR: &str =
-    "on run argv\ndo shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges without altering line endings\nend run";
-
-/// Runs them with the rights of an administrator. `question` is what macOS says when it asks.
-fn run_as_administrator(tasks: &[Task], user: u32, question: &str, progress: &Progress) -> Vec<Result<(), WorkError>> {
-    let args = ["-e", AS_ADMINISTRATOR, &script(tasks, user), question];
-    let answer = ask_long("/usr/bin/osascript", &args, Duration::from_secs(30 * 60), progress);
-    endings(tasks, answer)
+/// -128 is "User canceled.".
+fn is_declined(answer: Option<&(bool, String)>) -> bool {
+    answer.is_some_and(|(well, text)| !well && text.contains("(-128)"))
 }
 
-fn endings(tasks: &[Task], answer: Option<(bool, String)>) -> Vec<Result<(), WorkError>> {
-    let text = match answer {
-        Some((true, text)) => text,
-        // -128 is "User canceled.".
-        Some((false, text)) if text.contains("(-128)") => return tasks.iter().map(|_| Err(WorkError::NoPassword)).collect(),
-        _ => String::new(),
-    };
+pub(crate) fn endings(tasks: &[Task], answer: Option<&(bool, String)>) -> Tuned {
+    let text = answer.filter(|a| a.0).map_or("", |a| a.1.as_str());
     let went_well = |t: &Task| text.lines().any(|l| l.split_once(' ') == Some((t.key(), "0")));
-    tasks.iter().map(|t| if went_well(t) { Ok(()) } else { Err(WorkError::Unfinished) }).collect()
+    let (done, failed): (Vec<Task>, Vec<Task>) = tasks.iter().partition(|t| went_well(t));
+    let why = || if is_declined(answer) { WorkError::NoPassword } else { WorkError::Unfinished };
+    Tuned { done: done.into_iter().map(Work::Run).collect(), failed: failed.into_iter().map(|t| (Work::Run(t), why())).collect() }
+}
+
+/// Writes down which tasks ran.
+pub(crate) fn note(home: &Path, ran: &Tuned, now: i64) {
+    for work in &ran.done {
+        if let Work::Run(task) = work {
+            remember(home, *task, now);
+        }
+    }
 }
 
 /// SQLite's own way of packing a database. It works on a copy and only then replaces the old one.
@@ -371,6 +436,8 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
     progress.expect(works.len());
     let mut out = Tuned::default();
     let (tasks, others): (Vec<Work>, Vec<Work>) = works.into_iter().partition(|w| matches!(w, Work::Run(t) if t.needs_password()));
+    let (services, others): (Vec<Work>, Vec<Work>) = others.into_iter().partition(|w| matches!(w, Work::StopService(_)));
+    let (nets, others): (Vec<Work>, Vec<Work>) = others.into_iter().partition(|w| matches!(w, Work::ForgetNetwork(_)));
     let mut end = |work: Work, result: Result<(), WorkError>| {
         match (result, &work) {
             (Ok(()), Work::Run(task)) => {
@@ -383,22 +450,60 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
         progress.step();
     };
     let names: Vec<Task> = tasks.iter().filter_map(|w| if let Work::Run(t) = w { Some(*t) } else { None }).collect();
-    if !names.is_empty() {
-        let results =
-            if places.is_real() { run_as_administrator(&names, user(), question, progress) } else { names.iter().map(|_| Err(WorkError::OtherHome)).collect() };
-        tasks.into_iter().zip(results).for_each(|(work, result)| end(work, result));
+    if !places.is_real() {
+        tasks.into_iter().chain(services).chain(nets).for_each(|work| end(work, Err(WorkError::OtherHome)));
+    } else if !names.is_empty() || !services.is_empty() || !nets.is_empty() {
+        let named: Vec<&str> = nets.iter().filter_map(|w| if let Work::ForgetNetwork(n) = w { Some(n.as_str()) } else { None }).collect();
+        let files = |w: &Work| found.services.iter().find(|s| matches!(w, Work::StopService(p) if s.paths.first() == Some(p))).map_or(&[][..], |s| &s.files);
+        let things: Vec<_> = services.iter().flat_map(files).map(|f| (f.path.as_path(), f.root.as_path(), f.id)).collect();
+        let plan = Handover::new(&things, &places.home.join(".Trash"));
+        let script = script(&names) + &forget_script(&named) + &plan.script;
+        let answer = if script.is_empty() { None } else { ask_as_administrator(&script, question, progress) };
+        let Tuned { done, failed } = endings(&names, answer.as_ref());
+        let mut moved = plan.end(answer.as_ref()).into_iter();
+        done.into_iter().for_each(|work| end(work, Ok(())));
+        failed.into_iter().for_each(|(work, why)| end(work, Err(why)));
+        let still = if nets.is_empty() { Vec::new() } else { networks() };
+        for work in nets {
+            let stays = matches!(&work, Work::ForgetNetwork(name) if still.contains(name));
+            let why = if is_declined(answer.as_ref()) { WorkError::NoPassword } else { WorkError::StillAllowed };
+            end(work, if stays { Err(why) } else { Ok(()) });
+        }
+        for work in services {
+            let all: Vec<_> = moved.by_ref().take(files(&work).len()).collect();
+            let known = !all.is_empty();
+            let result = all.into_iter().collect::<Result<(), _>>().map_err(WorkError::File);
+            end(work, if known { result } else { Err(WorkError::File(RemoveError::Gone)) });
+        }
+    }
+    let (tabs, others): (Vec<Work>, Vec<Work>) = others.into_iter().partition(|w| matches!(w, Work::CloseTab(_)));
+    let keys: Vec<TabKey> = tabs.iter().filter_map(|w| if let Work::CloseTab(key) = w { Some(key.clone()) } else { None }).collect();
+    if !keys.is_empty() {
+        let results = if places.is_real() { tabs::close(&keys, progress) } else { keys.iter().map(|_| Err(WorkError::OtherHome)).collect() };
+        tabs.into_iter().zip(results).for_each(|(work, result)| end(work, result));
     }
     for work in others {
         if progress.is_stopped() {
             break;
         }
         let result = match &work {
+            Work::Run(Task::FreePurgeable) if places.is_real() => match free_purgeable(progress) {
+                0 => Err(WorkError::NothingFreed),
+                _ => Ok(()),
+            },
+            Work::Run(Task::FreePurgeable) => Err(WorkError::OtherHome),
             Work::Run(_) => pack_index(&places.home, machine, progress),
             Work::StopLogin(_) | Work::Revoke(..) | Work::Forget(_) if !places.is_real() => Err(WorkError::OtherHome),
+            Work::StopService(_) | Work::Update(_) | Work::CloseTab(_) | Work::ForgetNetwork(_) => Err(WorkError::Unfinished),
+            Work::Erase(id, trace) => match BROWSERS.iter().find(|b| b.id == *id) {
+                Some(browser) => browsers::erase(browser, *trace, places, machine, progress),
+                None => Err(WorkError::Unfinished),
+            },
             Work::StopLogin(path) if lists::remove_login(path) => Ok(()),
             Work::StopLogin(_) => Err(WorkError::File(RemoveError::NotAllowed)),
             Work::Revoke(client, rights) => rights::revoke(client, rights, places).then_some(()).ok_or(WorkError::StillAllowed),
-            Work::Forget(list) => lists::clear(*list).then_some(()).ok_or(WorkError::Unfinished),
+            Work::Forget(list) => lists::clear(*list, &places.home).then_some(()).ok_or(WorkError::Unfinished),
+            Work::Eject(volume) => images::eject(volume, &found.images, progress).then_some(()).ok_or(WorkError::ImageInUse),
             Work::StopAgent(path) => match found.agents.iter().find(|a| a.path == *path) {
                 Some(agent) => stop_agent(agent, &places.home, places.is_real()),
                 None => Err(WorkError::File(RemoveError::Gone)),
@@ -510,7 +615,7 @@ mod tests {
         let before = size();
         assert!(before > LARGE_INDEX, "{before}");
         let mail = |found: &Startup| found.chores.iter().find(|c| c.task == Task::SpeedUpMail).copied();
-        let chore = Chore { task: Task::SpeedUpMail, last: None, due: true, busy: false };
+        let chore = Chore { task: Task::SpeedUpMail, last: None, due: true, busy: false, room: None };
         assert_eq!(mail(&h.scan()), Some(chore));
 
         let run = |machine: &Machine| tune(vec![Work::Run(Task::SpeedUpMail)], &h.scan(), &h.0, machine, "", &Progress::default(), 999_999_999);
@@ -528,14 +633,19 @@ mod tests {
     #[test]
     fn one_script_tells_how_each_task_ended() {
         let tasks = [Task::FlushDns, Task::RepairHome, Task::ReindexSpotlight];
-        let text = script(&tasks, 501);
+        let text = script(&tasks);
         assert_eq!(text.lines().count(), 3);
-        assert!(text.contains("resetUserPermissions / 501"));
-        let ended = |answer| endings(&tasks, answer);
+        assert!(text.contains(&format!("resetUserPermissions / {}", user())));
+        let ended = |answer: Option<(bool, String)>| endings(&tasks, answer.as_ref());
         let mixed = ended(Some((true, "flush-dns 0\nrepair-home 1\nreindex-spotlight 0\n".into())));
-        assert_eq!(mixed, [Ok(()), Err(WorkError::Unfinished), Ok(())]);
-        assert!(ended(Some((false, "execution error: User canceled. (-128)".into()))).iter().all(|e| *e == Err(WorkError::NoPassword)));
-        assert!(ended(None).iter().all(|e| *e == Err(WorkError::Unfinished)));
+        assert_eq!(mixed.done, [Work::Run(Task::FlushDns), Work::Run(Task::ReindexSpotlight)]);
+        assert_eq!(mixed.failed, [(Work::Run(Task::RepairHome), WorkError::Unfinished)]);
+        let all = |answer, why: WorkError| {
+            let Tuned { done, failed } = ended(answer);
+            done.is_empty() && failed.len() == 3 && failed.iter().all(|f| f.1 == why)
+        };
+        assert!(all(Some((false, "execution error: User canceled. (-128)".into())), WorkError::NoPassword));
+        assert!(all(None, WorkError::Unfinished));
         // The shell understands it; the tools themselves aren't run here.
         assert!(ask("/bin/sh", &["-n", "-c", &text]).unwrap().0);
         let harmless = "{ true; } >/dev/null 2>&1; echo \"flush-dns $?\"\n{ false; } >/dev/null 2>&1; echo \"repair-home $?\"\n";

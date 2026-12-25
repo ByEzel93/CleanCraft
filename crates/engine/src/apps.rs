@@ -1,31 +1,37 @@
 //! The installed apps with the files that go with them, what removed apps left behind, and newer versions.
 //! Scanning only looks.
+use crate::casks::{self, Cask};
 use crate::cleanup::{self, Item, Report};
 use crate::machine::{Machine, Noted, Places, app_dates, ask_all, opened};
+use crate::plugins;
+use crate::progress::Progress;
 use crate::protection::About;
 use crate::remove::FileId;
-use crate::updates::{self, Answers, Candidate};
+use crate::updates::{self, Answers, Candidate, Update};
 use crate::walk::{Kind, Usage, Walker, list_dir};
 use cleancraft_core::apps::{
     Anchor, Claims, Holds, Known, Owners, SHARED, SHELVES, Shelf, UNUSED, app_of_group, families, id_in, is_app_id, is_maker_entry, last_used, maker_folder,
 };
+use cleancraft_core::origin::{Chip, Store, chip, maker};
 use cleancraft_core::{Category, Safety, is_apple};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::NSString;
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// Something that goes to the Trash together with an item.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
     pub path: PathBuf,
     /// The folder it must stay inside when it is removed.
     pub root: PathBuf,
     pub id: FileId,
     pub bytes: u64,
+    /// What is lost with it.
+    pub holds: Holds,
 }
 
 /// What an app, what is left of one, a threat or a browser's memory consists of besides the item's own path.
@@ -33,14 +39,61 @@ pub struct Piece {
 pub struct Parts {
     /// Largest first.
     pub with: Vec<Piece>,
-    /// Belongs to it but stays: only an administrator can remove these.
-    pub stays: Vec<PathBuf>,
-    /// The app itself can only be removed by an administrator.
+    /// Belongs to it too, in the folders for everyone. It goes with an administrator's password.
+    pub shared: Vec<Piece>,
+    /// The item itself needs that password. A cloud file can't go at all.
     pub guarded: bool,
     /// The most that is lost with it.
     pub holds: Holds,
     /// For items of the Protection and the Cloud page.
     pub about: Option<About>,
+    /// Of an app: which of it goes.
+    pub take: Take,
+    pub made: Option<Made>,
+}
+
+/// What of an app somebody wants gone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Take {
+    #[default]
+    Everything,
+    /// The app stays and starts anew, as on the first day.
+    OnlyFiles,
+    /// What a person made with it stays.
+    KeepData,
+}
+
+impl Parts {
+    /// Whether this piece goes along.
+    pub(crate) fn takes(&self, piece: &Piece) -> bool {
+        match self.take {
+            Take::Everything => true,
+            // While the app is there, Homebrew has to know about it.
+            Take::OnlyFiles => !casks::is_room(&piece.root),
+            Take::KeepData => piece.holds != Holds::Data,
+        }
+    }
+}
+
+/// What is known about an app itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Made {
+    pub store: Store,
+    pub chip: Option<Chip>,
+    pub maker: Option<String>,
+}
+
+/// Reads the first bytes of the app's program. An app for the iPhone has none in the usual place, but runs.
+fn made(path: &Path, info: &plist::Dictionary) -> Made {
+    let id = text(info, "CFBundleIdentifier").unwrap_or_default();
+    let program = path.join("Contents/MacOS").join(text(info, "CFBundleExecutable").unwrap_or_default());
+    let head = std::fs::File::open(program).ok().and_then(|file| {
+        let mut head = Vec::new();
+        file.take(512).read_to_end(&mut head).ok().map(|_| head)
+    });
+    let folder = path.parent().unwrap_or(path).to_string_lossy();
+    let receipt = path.join("Contents/_MASReceipt/receipt").exists() || path.join("Wrapper").exists();
+    Made { store: Store::of(&id, &folder, receipt), chip: head.and_then(|h| chip(&h, cfg!(target_arch = "aarch64"))), maker: maker(&id) }
 }
 
 /// What of the scan is wanted.
@@ -60,6 +113,7 @@ struct App {
     /// It has no window of its own that somebody could open: a helper or a menu bar app.
     hidden: bool,
     update: Option<Candidate>,
+    made: Made,
 }
 
 /// Something found on a shelf.
@@ -148,7 +202,7 @@ fn read_app(path: PathBuf, root: &Path) -> Option<App> {
     let update = updates::source(&path, &info).filter(|_| !version.is_empty());
     let update = update.map(|source| Candidate { path: path.clone(), name: name.clone(), version, build, source });
     let hidden = ["LSUIElement", "LSBackgroundOnly"].iter().filter_map(|key| info.get(key)).any(|v| v.as_boolean() == Some(true) || v.as_string() == Some("1"));
-    Some(App { root: path.parent().unwrap_or(root).to_path_buf(), path, name, claims, hidden, update })
+    Some(App { root: path.parent().unwrap_or(root).to_path_buf(), made: made(&path, &info), path, name, claims, hidden, update })
 }
 
 /// Every app and the folder it was found in.
@@ -282,6 +336,15 @@ fn is_registered(id: &str) -> bool {
     place.and_then(|u| u.path()).map(|p| PathBuf::from(p.to_string())).is_some_and(|p| p.exists() && !in_trash(&p))
 }
 
+/// Whether an app with this id is on this Mac, other than in the Trash.
+pub(crate) fn has_app(id: &str, places: &Places) -> bool {
+    let is_it = |app: &Path| {
+        let info = plist::Value::from_file(app.join("Contents/Info.plist")).ok();
+        info.is_some_and(|i| i.as_dictionary().and_then(|d| d.get("CFBundleIdentifier")?.as_string()) == Some(id))
+    };
+    (places.is_real() && is_registered(id)) || app_paths(places).iter().any(|(app, _)| is_it(app))
+}
+
 struct Scan<'a> {
     places: &'a Places,
     machine: &'a Machine,
@@ -292,7 +355,7 @@ impl Scan<'_> {
     fn piece(&self, found: &Found) -> Option<(Piece, Usage)> {
         let meta = found.path.symlink_metadata().ok()?;
         let usage = cleanup::usage(&found.path, &meta, self.walker);
-        Some((Piece { path: found.path.clone(), root: found.root.clone(), id: FileId::of(&found.path).ok()?, bytes: usage.bytes }, usage))
+        Some((Piece { path: found.path.clone(), root: found.root.clone(), id: FileId::of(&found.path).ok()?, bytes: usage.bytes, holds: found.holds }, usage))
     }
 
     /// Measured, largest first.
@@ -314,9 +377,12 @@ impl Scan<'_> {
         // An app writes files when it is open, whoever opened it.
         let last_used = last_used(noted.opened, noted.added, pieces.iter().filter_map(|(p, u)| written(p, u)).max());
         let in_use = self.is_open(app);
-        let unused = !in_use && !app.hidden && last_used.is_some_and(|used| now - used > UNUSED);
+        // An app that can't be opened any more is of no use either.
+        let unused = !in_use && (app.made.chip == Some(Chip::Gone) || (!app.hidden && last_used.is_some_and(|used| now - used > UNUSED)));
         let usage = sum(&pieces).merge(own);
         let with = pieces.into_iter().map(|(p, _)| p).collect();
+        let everyones = |path: PathBuf| self.piece(&Found { root: path.parent()?.to_path_buf(), path, holds: Holds::Data }).map(|p| p.0);
+        let shared = stays.into_iter().filter_map(everyones).collect();
         Some(Item {
             path: app.path.clone(),
             root: app.root.clone(),
@@ -329,7 +395,7 @@ impl Scan<'_> {
             kept: None,
             last_used,
             picture: None,
-            parts: Some(Box::new(Parts { with, stays, guarded: !can_move(&app.path), ..Parts::default() })),
+            parts: Some(Box::new(Parts { with, shared, guarded: !can_move(&app.path), made: Some(app.made.clone()), ..Parts::default() })),
         })
     }
 
@@ -405,7 +471,7 @@ fn written(piece: &Piece, usage: &Usage) -> Option<i64> {
         let name = piece.path.file_name()?.to_str()?;
         return Some(piece.path.join(format!("Data/Library/Preferences/{name}.plist")).symlink_metadata().ok()?.mtime());
     }
-    let shared = piece.root.ends_with("Library/Group Containers") || piece.root.ends_with("Library/Application Scripts");
+    let shared = casks::is_room(&piece.root) || piece.root.ends_with("Library/Group Containers") || piece.root.ends_with("Library/Application Scripts");
     Some(usage.newest).filter(|newest| !shared && *newest > 0)
 }
 
@@ -476,15 +542,34 @@ fn belongings(places: &Places, apps: &[App], known: &Known, shelves: &[(&'static
     all
 }
 
+/// What Homebrew knows about an app.
+fn note(cask: &Cask) -> Found {
+    Found { path: cask.folder.clone(), root: cask.room.clone(), holds: Holds::Settings }
+}
+
+/// The apps with a newer version that CleanCraft can put in place itself, for Smart Care.
+pub(crate) fn newer(places: &Places, progress: &Progress) -> Vec<Update> {
+    let candidates: Vec<Candidate> = installed(places).into_iter().filter_map(|a| a.update).collect();
+    progress.expect(updates::steps(&candidates));
+    let mut updates = updates::check(&candidates, progress, updates::fetch).updates;
+    updates.retain(Update::can_install);
+    updates
+}
+
 pub fn scan(places: &Places, machine: &Machine, walker: &Walker, now: i64, online: Online) -> Report {
     let apps = installed(places);
     let ((shelves, blocked), known) = rayon::join(|| shelves(&places.home), || known(places, &apps));
     let mut report = Report { blocked, ..Report::default() };
-    let own = belongings(places, &apps, &known, &shelves);
+    let mut own = belongings(places, &apps, &known, &shelves);
+    let casks = casks::all(places);
+    for (app, (with, _)) in apps.iter().zip(&mut own) {
+        // One that brought more apps stays for the others.
+        with.extend(casks.iter().filter(|c| c.apps.iter().all(|a| *a == app.path)).map(note));
+    }
     let candidates: Vec<Candidate> = apps.iter().filter_map(|a| a.update.clone()).filter(|_| online == Online::Updates).collect();
     let progress = &walker.progress;
-    // What was left and the installers are a step each.
-    progress.expect(apps.len() + 2 + updates::steps(&candidates));
+    // What was left, the plug-ins and the installers are a step each.
+    progress.expect(apps.len() + 3 + updates::steps(&candidates));
 
     let scan = Scan { places, machine, walker };
     let answers = std::thread::scope(|s| {
@@ -499,6 +584,9 @@ pub fn scan(places: &Places, machine: &Machine, walker: &Walker, now: i64, onlin
         };
         report.items = all.into_par_iter().filter_map(look).collect();
         report.items.extend(scan.leftovers(&shelves, &known, now));
+        report.items.extend(casks.iter().filter_map(|c| scan.leftover(&c.orphan()?, &[note(c)], true, now)));
+        progress.step();
+        report.items.extend(plugins::scan(places, machine, walker));
         progress.step();
         report.items.extend(cleanup::installers(places, machine, walker, &mut report.blocked));
         progress.step();
@@ -506,6 +594,7 @@ pub fn scan(places: &Places, machine: &Machine, walker: &Walker, now: i64, onlin
     });
     let Answers { updates, silent } = answers;
     report.updates = updates;
+    report.updates.extend(updates::of_macos().filter(|_| places.is_real() && online == Online::Updates));
     report.offline = silent;
     report.blocked.sort();
     report.blocked.dedup();
@@ -523,6 +612,16 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     const DAY: i64 = 24 * 60 * 60;
+
+    #[test]
+    fn homebrew_forgets_an_app_only_when_it_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = FileId::of(dir.path()).unwrap();
+        let note = Piece { path: "/opt/homebrew/Caskroom/tool".into(), root: "/opt/homebrew/Caskroom".into(), id, bytes: 1, holds: Holds::Settings };
+        let takes = |take| Parts { take, ..Parts::default() }.takes(&note);
+        assert_eq!([Take::Everything, Take::KeepData, Take::OnlyFiles].map(takes), [true, true, false]);
+        assert_eq!(written(&note, &Usage { newest: 50, ..Usage::default() }), None, "an upgrade doesn't mean that somebody used it");
+    }
 
     struct Home(Places, #[allow(dead_code)] tempfile::TempDir);
 
@@ -614,6 +713,26 @@ mod tests {
         let paint = report.items.iter().find(|i| i.label == "Paint").unwrap();
         let with: u64 = paint.with().iter().map(|p| p.bytes).sum();
         assert!(with > 0 && paint.usage.bytes > with);
+    }
+
+    /// The app stays when only its files go, and what a person made stays when somebody wants that.
+    #[test]
+    fn a_part_of_an_app_can_stay() {
+        let h = Home::new();
+        let own = ["Library/Caches/com.maker.paint/x", "Library/Application Support/com.maker.paint/drawing", "Library/Preferences/com.maker.paint.plist"];
+        for (take, app, files) in [(Take::OnlyFiles, true, [false; 3]), (Take::KeepData, false, [false, true, false])] {
+            h.bundle("Applications/Paint.app", "com.maker.paint", "");
+            h.put(&own);
+            let mut item = h.scan(&Machine::default()).items.into_iter().find(|i| i.label == "Paint").unwrap();
+            let whole = item.weight();
+            item.parts.as_mut().unwrap().take = take;
+            assert!(item.weight() < whole && item.weight() > 0);
+            let weight = item.weight();
+            let out = clean(vec![item], &Machine::default(), "", &Progress::default());
+            assert!(out.failed.is_empty());
+            assert_eq!((out.moved[0].path.clone(), out.moved[0].usage.bytes), (h.at("Applications/Paint.app"), weight));
+            assert_eq!((h.at("Applications/Paint.app").exists(), own.map(|f| h.at(f).exists())), (app, files), "{take:?}");
+        }
     }
 
     #[test]
@@ -717,7 +836,7 @@ mod tests {
         let (apps, left): (Vec<_>, Vec<_>) = items.into_iter().partition(|i| i.category.is_app());
         fs::rename(h.at("Applications/Paint.app"), h.at("Applications/Away.app")).unwrap();
         h.bundle("Applications/Paint.app", "com.maker.paint", "");
-        let out = clean(apps.clone(), &Machine::default(), &Progress::default());
+        let out = clean(apps.clone(), &Machine::default(), "", &Progress::default());
         assert!(out.moved.is_empty());
         assert_eq!(out.failed.iter().map(|(i, e)| (i.path.clone(), e)).collect::<Vec<_>>(), [(h.at("Applications/Paint.app"), &RemoveError::Changed)]);
         assert!(h.at("Library/Preferences/com.maker.paint.plist").exists());
@@ -727,12 +846,12 @@ mod tests {
             fs::rename(h.at("Library/Containers").join(id), h.at(id)).unwrap();
             h.put(&[&format!("Library/Containers/{id}/Data/y")]);
         }
-        let out = clean(left, &Machine::default(), &Progress::default());
+        let out = clean(left, &Machine::default(), "", &Progress::default());
         assert!(out.moved.is_empty());
         assert_eq!(out.failed.iter().map(|f| &f.1).collect::<Vec<_>>(), [&RemoveError::Changed, &RemoveError::Changed]);
 
         // Opened after the scan.
         let running = Machine { open: [h.at("Applications/Paint.app/Contents/MacOS/run")].into(), ..Machine::default() };
-        assert_eq!(clean(apps, &running, &Progress::default()).failed[0].1, RemoveError::InUse);
+        assert_eq!(clean(apps, &running, "", &Progress::default()).failed[0].1, RemoveError::InUse);
     }
 }

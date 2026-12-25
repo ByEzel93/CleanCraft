@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::ffi::{CString, OsStr};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, Once, PoisonError};
@@ -253,24 +253,52 @@ pub fn list_dir(path: &Path, mut visit: impl FnMut(Entry<'_>)) -> io::Result<u64
     })
 }
 
-/// The space in use on the disk `path` is on, with everything that shares its room.
-pub fn used_space(path: &Path) -> Option<u64> {
+/// What macOS says about the disk `path` is on.
+fn disk_of(path: &Path) -> Option<libc::statfs> {
     let path = CString::new(path.as_os_str().as_bytes()).ok()?;
     // SAFETY: `statfs` is plain integers and characters, for which zero is valid.
     let mut disk: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: `path` is a NUL-terminated string and `disk` a writable `statfs`; both outlive the call.
-    let failed = unsafe { libc::statfs(path.as_ptr(), &raw mut disk) } != 0;
-    (!failed).then(|| disk.f_blocks.saturating_sub(disk.f_bavail) * u64::from(disk.f_bsize))
+    let answered = unsafe { libc::statfs(path.as_ptr(), &raw mut disk) } == 0;
+    answered.then_some(disk)
+}
+
+/// The space in use on the disk `path` is on, with everything that shares its room.
+pub fn used_space(path: &Path) -> Option<u64> {
+    disk_of(path).map(|disk| disk.f_blocks.saturating_sub(disk.f_bavail) * u64::from(disk.f_bsize))
+}
+
+/// The space that is free there right now, without what macOS could give up.
+pub(crate) fn free_space(path: &Path) -> Option<u64> {
+    disk_of(path).map(|disk| disk.f_bavail * u64::from(disk.f_bsize))
+}
+
+/// The connected disks that can be written to and that Finder shows, without the startup disk. It takes what macOS
+/// already knows, so a network disk that is gone can't hold it up.
+pub(crate) fn other_disks() -> Vec<PathBuf> {
+    // SAFETY: without room for an answer it only says how many disks there are.
+    let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+    // One may be connected meanwhile.
+    let mut disks: Vec<libc::statfs> = Vec::with_capacity(usize::try_from(count).unwrap_or_default() + 4);
+    let Ok(room) = libc::c_int::try_from(disks.capacity() * size_of::<libc::statfs>()) else { return Vec::new() };
+    // SAFETY: there is `room` for whole entries, and macOS says how many of them it wrote.
+    unsafe {
+        let written = libc::getfsstat(disks.as_mut_ptr(), room, libc::MNT_NOWAIT);
+        disks.set_len(usize::try_from(written).unwrap_or_default().min(disks.capacity()));
+    }
+    let fits = |flags: u32| flags & libc::MNT_LOCAL as u32 != 0 && flags & (libc::MNT_RDONLY | libc::MNT_DONTBROWSE) as u32 == 0;
+    let place = |disk: &libc::statfs| {
+        let name: Vec<u8> = disk.f_mntonname.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
+        PathBuf::from(std::ffi::OsString::from_vec(name))
+    };
+    let mut found: Vec<PathBuf> = disks.iter().filter(|d| fits(d.f_flags)).map(place).filter(|p| p.starts_with("/Volumes")).collect();
+    found.sort();
+    found
 }
 
 /// Whether a disk is connected to this Mac, not reached over the network.
 pub(crate) fn is_local_disk(path: &Path) -> bool {
-    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else { return false };
-    // SAFETY: `statfs` is plain integers and characters, for which zero is valid.
-    let mut disk: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` is a NUL-terminated string and `disk` a writable `statfs`; both outlive the call.
-    let answered = unsafe { libc::statfs(path.as_ptr(), &raw mut disk) } == 0;
-    answered && disk.f_flags & libc::MNT_LOCAL as u32 != 0
+    disk_of(path).is_some_and(|disk| disk.f_flags & libc::MNT_LOCAL as u32 != 0)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

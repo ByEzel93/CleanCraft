@@ -1,9 +1,11 @@
 //! Module 2, the Disk Map: what takes up the space, folder by folder. Looking changes nothing.
+use crate::apps::{Parts, can_move};
 use crate::cleanup::Item;
 use crate::machine::Places;
 use crate::remove::FileId;
 use crate::walk::{Kind, Usage, Walker, list_dir, used_space};
 use cleancraft_core::{Category, Safety, clutter, map};
+use objc2_foundation::{NSNumber, NSString, NSURL, NSURLVolumeAvailableCapacityForImportantUsageKey, NSURLVolumeAvailableCapacityKey};
 use rayon::prelude::*;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -28,6 +30,8 @@ pub struct Node {
     pub free: bool,
     /// There is something in it that may.
     pub opens: bool,
+    /// It is in a cloud too, and gone here means gone there.
+    pub cloud: bool,
     /// Its number on this map. Numbers grow from a folder into what is in it, and from entry to entry.
     pub tag: usize,
     /// Largest first.
@@ -44,6 +48,8 @@ pub struct Map {
     pub root: Node,
     /// On the map of the whole disk: what is in use but in none of the folders we can see.
     pub hidden: u64,
+    /// How much of that macOS gives up by itself when room runs short.
+    pub purgeable: u64,
     /// Folders in the home folder that macOS would not let us list.
     pub blocked: Vec<PathBuf>,
     home: PathBuf,
@@ -69,7 +75,7 @@ enum Steps {
 const NOWHERE: FileId = FileId { dev: 0, ino: 0 };
 
 fn node(name: String, shape: Shape, id: FileId) -> Node {
-    Node { name, shape, bytes: 0, files: 0, free: false, opens: false, tag: 0, children: Vec::new(), held: false, id }
+    Node { name, shape, bytes: 0, files: 0, free: false, opens: false, cloud: false, tag: 0, children: Vec::new(), held: false, id }
 }
 
 impl Scan<'_> {
@@ -183,9 +189,25 @@ pub fn scan(places: &Places, folder: &Path, walker: &Walker) -> Map {
     }
     let mut blocked = scan.blocked.into_inner().unwrap_or_else(PoisonError::into_inner);
     blocked.sort();
-    let mut map = Map { folder: folder.to_path_buf(), hidden: used.saturating_sub(root.bytes), root, blocked, home: places.home.clone() };
+    let mut map = Map { folder: folder.to_path_buf(), hidden: used.saturating_sub(root.bytes), purgeable: 0, root, blocked, home: places.home.clone() };
+    map.purgeable = if whole { purgeable(folder).min(map.hidden) } else { 0 };
     map.judge();
     map
+}
+
+/// What macOS counts as free for something important, but not as free.
+fn purgeable(disk: &Path) -> u64 {
+    let room = |key| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(disk.to_str()?));
+        let mut value = None;
+        // SAFETY: both keys stand for numbers, and the value is only used as one after a look at its class.
+        unsafe { url.getResourceValue_forKey_error(&mut value, key) }.ok()?;
+        value?.downcast::<NSNumber>().ok().map(|n| n.unsignedLongLongValue())
+    };
+    // SAFETY: constants of macOS.
+    let keys = unsafe { [NSURLVolumeAvailableCapacityForImportantUsageKey, NSURLVolumeAvailableCapacityKey] };
+    let [all, free] = keys.map(|key| room(key).unwrap_or(0));
+    all.saturating_sub(free)
 }
 
 /// The disk under `/Volumes` that a path is on.
@@ -206,17 +228,25 @@ impl Map {
             match (below(&home), &other) {
                 (Some(names), _) => map::may_go(&names),
                 (None, Some(disk)) => below(disk).is_some_and(|names| names.first().is_some_and(|n| !n.starts_with('.') && *n != "Backups.backupdb")),
-                (None, None) => false,
+                (None, None) => below(Path::new("/")).is_some_and(|names| map::may_go_for_all(&names)),
             }
         };
-        judge(&mut self.root, &start, &may_go, &mut 0);
+        let cloud =
+            |path: &Path| path.strip_prefix(&home).is_ok_and(|p| map::is_in_cloud(&p.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>()));
+        judge(&mut self.root, &start, &may_go, &cloud, &mut 0);
         // The folder the map starts in isn't on it.
         self.root.free = false;
     }
 
     /// The folder a thing must be in to be moved.
     fn limit(&self, path: &Path) -> Option<PathBuf> {
-        if path.starts_with(&self.home) { Some(self.home.clone()) } else { other_disk(path) }
+        let shared = || {
+            ["/Applications", "/Library/Application Support", "/Library/Caches", "/Library/Logs", "/Users/Shared"]
+                .map(PathBuf::from)
+                .into_iter()
+                .find(|f| path.starts_with(f))
+        };
+        if path.starts_with(&self.home) { Some(self.home.clone()) } else { other_disk(path).or_else(shared) }
     }
 
     /// Where the node with this number lies. `Rest` has no place of its own.
@@ -240,6 +270,8 @@ impl Map {
     /// What is at `path`, ready to be moved; `None` for what isn't on the map or has to stay.
     pub fn item(&self, path: &Path) -> Option<Item> {
         let node = self.find(path).filter(|n| n.free)?;
+        // On another disk no password helps.
+        let guarded = other_disk(path).is_none() && !can_move(path);
         Some(Item {
             root: self.limit(path)?,
             path: path.to_path_buf(),
@@ -252,7 +284,7 @@ impl Map {
             kept: None,
             last_used: None,
             picture: None,
-            parts: None,
+            parts: guarded.then(|| Box::new(Parts { guarded, ..Parts::default() })),
         })
     }
 
@@ -264,17 +296,17 @@ impl Map {
     }
 }
 
-fn judge(node: &mut Node, path: &Path, may_go: &impl Fn(&Path) -> bool, next: &mut usize) {
+fn judge(node: &mut Node, path: &Path, may_go: &impl Fn(&Path) -> bool, cloud: &impl Fn(&Path) -> bool, next: &mut usize) {
     node.tag = *next;
     *next += 1;
     for child in &mut node.children {
-        judge(child, &path.join(&child.name), may_go, next);
+        judge(child, &path.join(&child.name), may_go, cloud, next);
     }
     let listed = || node.children.iter().filter(|c| c.shape != Shape::Rest);
     // A folder with something in it that has to stay, stays too.
     let free = node.shape != Shape::Rest && !node.held && listed().all(|c| c.free) && may_go(path);
     let opens = listed().any(|c| c.free || c.opens);
-    (node.free, node.opens) = (free, opens);
+    (node.free, node.opens, node.cloud) = (free, opens, cloud(path));
 }
 
 /// Removes the node these names lead to and returns what it held.

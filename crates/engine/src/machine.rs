@@ -58,27 +58,35 @@ pub struct Machine {
     pub(crate) processes: HashSet<u32>,
     /// Open files, running programs and mounted disk images.
     pub(crate) open: BTreeSet<PathBuf>,
+    /// Those of them that are only read. Who reads a file keeps it, even when it is moved or deleted.
+    pub(crate) read: HashSet<PathBuf>,
     /// The folder names of simulators whose system is gone.
     pub(crate) dead_simulators: HashSet<String>,
+    pub(crate) runtimes: Vec<Runtime>,
     /// The open files could not be listed, so everything has to count as in use.
     pub(crate) blind: bool,
 }
+
+/// Spotlight's helpers. They look into every new file for a moment, which says nothing about whether somebody needs it.
+const INDEXERS: [&str; 5] = ["mds", "mds_stores", "mdworker", "mdworker_shared", "mdbulkimport"];
 
 impl Machine {
     pub fn now(places: &Places) -> Self {
         let uid = places.home.metadata().map(|m| m.uid().to_string()).unwrap_or_default();
         let mut machine = Self::default();
-        let (files, images, simulators) = std::thread::scope(|s| {
+        let (files, images, simulators, runtimes) = std::thread::scope(|s| {
             // -b and -w keep lsof from waiting for a disk that doesn't answer.
             let images = s.spawn(|| ask("/usr/bin/hdiutil", &["info"]));
             let simulators = s.spawn(|| if places.has_simulators() { simulators() } else { None });
-            let files = ask("/usr/sbin/lsof", &["-n", "-P", "-w", "-b", "+c", "0", "-u", &uid, "-F", "pcn"]);
-            (files, images.join().ok().flatten(), simulators.join().ok().flatten())
+            let runtimes = s.spawn(|| if places.has_simulators() { runtimes() } else { Vec::new() });
+            let files = ask("/usr/sbin/lsof", &["-n", "-P", "-w", "-b", "+c", "0", "-u", &uid, "-F", "pcfan"]);
+            (files, images.join().ok().flatten(), simulators.join().ok().flatten(), runtimes.join().unwrap_or_default())
         });
         machine.read_files(&files.unwrap_or_default().1);
         machine.blind = machine.open.is_empty();
         let images = images.unwrap_or_default().1;
         machine.open.extend(images.lines().filter_map(|l| l.strip_prefix("image-path")?.split_once(": ")).map(|(_, path)| PathBuf::from(path)));
+        machine.runtimes = runtimes;
         machine.dead_simulators = simulators.map(|text| dead_simulators(&text)).unwrap_or_default();
         for app in NSWorkspace::sharedWorkspace().runningApplications().iter() {
             let id = app.bundleIdentifier().map(|id| id.to_string());
@@ -99,20 +107,38 @@ impl Machine {
         self.names.extend(name.map(str::to_lowercase));
     }
 
-    /// Reads lsof's lines: `p` a process, `c` its program, `n` something it has open.
+    /// Reads lsof's lines: `p` a process, `c` its program, and for each thing it has open `f` how it is open, `a` for
+    /// reading or writing, and `n` its name.
     fn read_files(&mut self, text: &str) {
+        let mut written = HashSet::new();
+        let (mut reads, mut indexes, mut passes) = (false, false, false);
         for line in text.lines() {
             match line.split_at_checked(1) {
+                // Read into memory, like a program or a picture.
+                Some(("f", how)) => (reads, passes) = (how == "txt", false),
+                Some(("a", access)) => {
+                    passes = indexes && !reads && access == "r";
+                    reads = reads || access == "r";
+                }
                 Some(("p", id)) => self.processes.extend(id.parse::<u32>().ok()),
                 Some(("c", name)) => {
+                    indexes = INDEXERS.contains(&name);
                     self.names.insert(name.to_lowercase());
                 }
+                Some(("n", _)) if passes => {}
                 Some(("n", path)) if path.starts_with('/') => {
-                    self.open.insert(PathBuf::from(path));
+                    let path = PathBuf::from(path);
+                    if reads {
+                        self.read.insert(path.clone())
+                    } else {
+                        written.insert(path.clone())
+                    };
+                    self.open.insert(path);
                 }
                 _ => {}
             }
         }
+        self.read.retain(|path| !written.contains(path));
     }
 
     /// Whether an app or program with this name or bundle id runs. `com.maker.app.helper` runs with `com.maker.app`.
@@ -141,6 +167,24 @@ impl Machine {
         self.open.range(path.to_path_buf()..).take_while(move |open| open.starts_with(path))
     }
 
+    /// What of this file or folder has to stay for the program that has it open: what it may write to, and programs.
+    fn held_in(&self, path: &Path) -> impl Iterator<Item = &PathBuf> {
+        self.open_in(path).filter(|p| !self.read.contains(*p) || is_program(p))
+    }
+
+    /// Whether a cache can't go because somebody works with this file or with something in this folder.
+    pub(crate) fn holds(&self, path: &Path) -> bool {
+        self.blind || self.held_in(path).next().is_some()
+    }
+
+    /// The room taken by what has to stay of this file or folder.
+    pub(crate) fn held_bytes(&self, path: &Path) -> u64 {
+        if self.blind {
+            return u64::MAX;
+        }
+        self.held_in(path).filter_map(|p| p.symlink_metadata().ok()).filter(|m| m.is_file()).map(|m| m.blocks() * 512).sum()
+    }
+
     /// `27.0`; empty when macOS doesn't say.
     pub(crate) fn system_version() -> String {
         let about = plist::Value::from_file("/System/Library/CoreServices/SystemVersion.plist").ok().and_then(plist::Value::into_dictionary);
@@ -156,10 +200,60 @@ impl Machine {
     }
 }
 
+/// Whether macOS could run this file, or a program could load it.
+fn is_program(path: &Path) -> bool {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+    let mut head = [0; 4];
+    let read = std::fs::File::open(path).and_then(|mut file| {
+        let mode = file.metadata()?.permissions().mode();
+        file.read_exact(&mut head).map(|()| mode)
+    });
+    let starts = [[0xca, 0xfe, 0xba, 0xbe], [0xcf, 0xfa, 0xed, 0xfe], [0xce, 0xfa, 0xed, 0xfe]];
+    // What can't be looked at counts as one.
+    read.map_or(true, |mode| mode & 0o111 != 0 || starts.contains(&head))
+}
+
 /// `xcrun` offers to install Apple's tools when there are none; `xcode-select -p` only says so.
 fn simulators() -> Option<String> {
     ask("/usr/bin/xcode-select", &["-p"]).filter(|a| a.0)?;
     ask("/usr/bin/xcrun", &["simctl", "list", "devices"]).filter(|a| a.0).map(|a| a.1)
+}
+
+/// A system that Xcode's simulators run, as `simctl` describes it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Runtime {
+    /// What `simctl` knows it by.
+    pub id: String,
+    pub name: String,
+    pub path: PathBuf,
+    pub bytes: u64,
+}
+
+/// Those that `simctl` can remove.
+fn runtimes() -> Vec<Runtime> {
+    let listed = || {
+        ask("/usr/bin/xcode-select", &["-p"]).filter(|a| a.0)?;
+        ask("/usr/bin/xcrun", &["simctl", "runtime", "list", "-j"]).filter(|a| a.0).map(|a| a.1)
+    };
+    listed().map(|text| read_runtimes(&text)).unwrap_or_default()
+}
+
+fn read_runtimes(text: &str) -> Vec<Runtime> {
+    let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text).unwrap_or_default();
+    let read = |r: &serde_json::Value| {
+        let text = |key: &str| r.get(key)?.as_str();
+        // `com.apple.CoreSimulator.SimRuntime.iOS-27-2`
+        let system = text("runtimeIdentifier")?.rsplit('.').next()?.split('-').next()?;
+        r.get("deletable")?.as_bool()?.then_some(())?;
+        Some(Runtime {
+            id: text("identifier")?.to_owned(),
+            name: format!("{system} {}", text("version")?),
+            path: PathBuf::from(text("path")?),
+            bytes: r.get("sizeBytes")?.as_u64()?,
+        })
+    };
+    all.values().filter_map(read).collect()
 }
 
 /// The ids in lines like `iPhone 17 (223EA959-…) (Shutdown) (unavailable, runtime profile not found)`.
@@ -181,6 +275,15 @@ pub(crate) fn ask(program: &str, args: &[&str]) -> Option<(bool, String)> {
 /// The same with what it wrote as errors: some tools put half of their answer there.
 pub(crate) fn ask_all(program: &str, args: &[&str]) -> Option<(bool, String)> {
     listen(program, args, true, QUICK, None)
+}
+
+/// macOS asks for the password itself; CleanCraft never sees it.
+const AS_ADMINISTRATOR: &str =
+    "on run argv\ndo shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges without altering line endings\nend run";
+
+/// Runs a script with the rights of an administrator. `question` is what macOS says when it asks.
+pub(crate) fn ask_as_administrator(script: &str, question: &str, progress: &Progress) -> Option<(bool, String)> {
+    ask_long("/usr/bin/osascript", &["-e", AS_ADMINISTRATOR, script, question], Duration::from_secs(30 * 60), progress)
 }
 
 /// The same for work that takes longer. It ends early when the person stops it.
@@ -265,14 +368,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn simulator_systems_are_read() {
+        let entry = |key: &str, deletable: bool| {
+            format!(
+                r#""{key}": {{"identifier": "{key}", "deletable": {deletable}, "runtimeIdentifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-2", "version": "27.2", "path": "/System/x", "sizeBytes": 8315434484}}"#
+            )
+        };
+        // Xcode brings some along that can't be removed.
+        let text = format!(r#"{{{}, {}, "C": {{"state": "Unusable"}}}}"#, entry("A", true), entry("B", false));
+        assert_eq!(read_runtimes(&text), [Runtime { id: "A".into(), name: "iOS 27.2".into(), path: "/System/x".into(), bytes: 8_315_434_484 }]);
+        assert!(read_runtimes("no Xcode").is_empty());
+    }
+
+    #[test]
     fn knows_what_is_open() {
         let mut m = Machine::default();
         m.read_files("p42\ncGoogle Chrome\nftxt\nn/a/b/c d\nn/a/bc\nnlocalhost:80\n");
+        // Spotlight looks into a new file, has a part of an app in memory, and writes its own list.
+        m.read_files("p7\ncmdworker_shared\nftxt\na \nn/x/part\nf3\nar\nn/x/new\nf4\nau\nn/x/list\np8\nccat\nf3\nar\nn/x/seen\n");
+        assert_eq!(["/x/part", "/x/new", "/x/list", "/x/seen"].map(|p| m.uses(Path::new(p))), [true, false, true, true]);
         for (path, open) in [("/a", true), ("/a/b", true), ("/a/b/c d", true), ("/a/b/c", false), ("/a/bb", false), ("/b", false)] {
             assert_eq!(m.uses(Path::new(path)), open, "{path}");
         }
         assert!(m.runs("google chrome") && m.processes.contains(&42));
         assert!(Machine { blind: true, ..Machine::default() }.uses(Path::new("/b")));
+    }
+
+    #[test]
+    fn a_file_that_is_only_read_can_go() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let [index, base, tool, note] = ["index", "base", "tool", "note"].map(|name| home.path().join(name));
+        for file in [&index, &base, &tool, &note] {
+            std::fs::write(file, [7; 9000]).unwrap();
+        }
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut m = Machine::default();
+        let [i, b, t, n] = [&index, &base, &tool, &note].map(|p| p.display());
+        m.read_files(&format!("p1\nca\nftxt\na \nn{i}\nftxt\nn{t}\nftxt\nn{b}\nf5\nar\nn{n}\np2\ncb\nf7\nau\nn{b}\n"));
+        assert_eq!([&index, &base, &tool, &note].map(|p| (m.uses(p), m.holds(p))), [(true, false), (true, true), (true, true), (true, false)]);
+        let size = |p: &Path| p.metadata().unwrap().blocks() * 512;
+        assert_eq!(m.held_bytes(home.path()), size(&base) + size(&tool));
     }
 
     #[test]

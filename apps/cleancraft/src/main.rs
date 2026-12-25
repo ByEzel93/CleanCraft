@@ -2,12 +2,20 @@
 //!
 //! `--screenshot <file.png>` scans, saves the window as a PNG and exits.
 mod folder;
+mod keys;
+mod look;
+mod menu;
+mod notify;
 mod overhang;
+mod shade;
 
 use clap::Parser;
-use cleancraft_engine::Phase;
+use cleancraft_engine::{Alert, Prefs, watch};
+use cleancraft_ui_egui::menu::Choice;
 use cleancraft_ui_egui::{OVERHANG, Shell, font, i18n};
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 #[derive(Parser)]
@@ -22,9 +30,15 @@ struct Args {
     /// Take the picture of a card's list: of the first card, the second and so on, or of the one with the biggest files.
     #[arg(long, value_name = "CARD", num_args = 0..=1, default_missing_value = "0", requires = "screenshot", conflicts_with = "start_page")]
     list_page: Option<usize>,
-    /// Open on this page, by its place in the sidebar (1 is Smart Care).
+    /// With --screenshot: Smart Care while it scans the card with this number.
+    #[arg(long, value_name = "CARD", requires = "screenshot", conflicts_with_all = ["start_page", "list_page"])]
+    scan_page: Option<usize>,
+    /// Open on this page, by its place in the sidebar (1 is Smart Care). 0 is the settings.
     #[arg(long)]
     part: Option<usize>,
+    /// Start without a window, in the menu bar.
+    #[arg(long, conflicts_with = "screenshot")]
+    background: bool,
     /// Interface language for this run (`en`, `tr`).
     #[arg(long)]
     lang: Option<String>,
@@ -37,10 +51,24 @@ type Shot = Arc<Mutex<Option<Arc<egui::ColorImage>>>>;
 
 struct App {
     shell: Shell,
+    home: PathBuf,
+    menu: Option<menu::MenuBar>,
+    /// Somebody chose to quit in the menu, so closing the window ends CleanCraft.
+    quitting: bool,
+    /// Started without a window, which has to be hidden first.
+    unseen: bool,
+    /// What the Mac wants to be told, while there is a menu in the menu bar.
+    alerts: Option<Receiver<Alert>>,
+    notices: Option<notify::Notices>,
+    /// The notifications that somebody may still answer.
+    told: HashMap<usize, Option<Alert>>,
     overhang: overhang::Overhang,
+    keys: keys::Keys,
+    shade: shade::Shade,
     screenshot: Option<PathBuf>,
     start_page: bool,
     list_page: Option<usize>,
+    scan_page: Option<usize>,
     /// When the page to be pictured first showed, in egui's seconds.
     since: Option<f64>,
     asked: bool,
@@ -48,6 +76,64 @@ struct App {
 }
 
 impl App {
+    /// Keeps the menu in the menu bar as the settings want it, and does what was chosen there.
+    fn tend_menu(&mut self, ctx: &egui::Context) {
+        if self.quitting {
+            return;
+        }
+        if self.shell.wants_menu() != self.menu.is_some() {
+            self.menu = if self.menu.is_some() { None } else { menu::MenuBar::new(self.home.clone(), ctx.clone()) };
+            let waker = ctx.clone();
+            // The watch ends with its receiver.
+            self.alerts = self.menu.is_some().then(|| watch(self.home.clone(), move || waker.request_repaint()));
+            self.notices = self.menu.is_some().then(|| notify::Notices::new(ctx.clone())).flatten();
+        }
+        let Some(bar) = &self.menu else { return };
+        if let Some(speed) = bar.take_speed() {
+            self.shell.say_speed(speed);
+        }
+        match bar.take() {
+            Some(Choice::Quit) => {
+                self.quitting = true;
+                return ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Some(choice) => {
+                self.shell.choose(choice);
+                if choice != Choice::Trash {
+                    menu::show();
+                }
+            }
+            None => {}
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            menu::hide();
+        }
+    }
+
+    /// Says what the Mac wants to be told, and does something about it when somebody answers.
+    fn pass_on_news(&mut self, ctx: &egui::Context) {
+        let alerts: Vec<Alert> = self.alerts.iter().flat_map(Receiver::try_iter).collect();
+        let away = ctx.input(|i| i.viewport().focused == Some(false) || i.viewport().visible() == Some(false));
+        let ended = self.shell.take_news().filter(|_| away);
+        if let Some(notices) = &mut self.notices {
+            for alert in alerts {
+                self.told.insert(notices.show(&Shell::words(&alert)), Some(alert));
+            }
+            if let Some(words) = ended {
+                self.told.insert(notices.show(&words), None);
+            }
+            if let Some(alert) = notices.take_answer().and_then(|n| self.told.remove(&n)) {
+                if let Some(alert) = alert {
+                    self.shell.follow(&alert);
+                }
+                menu::show();
+            }
+        } else {
+            alerts.iter().for_each(|a| self.shell.tell(a));
+        }
+    }
+
     fn take_picture(&mut self, ctx: &egui::Context) {
         let Some(path) = &self.screenshot else { return };
         ctx.request_repaint();
@@ -62,12 +148,15 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
         }
-        if !self.start_page && self.shell.phase() != Phase::Ready {
+        if !self.start_page && !self.shell.has_results() {
             return;
         }
         let now = ctx.input(|i| i.time);
         if let Some(card) = self.list_page.filter(|_| self.since.is_none()) {
             self.shell.show_list(card);
+        }
+        if let Some(card) = self.scan_page.filter(|_| self.since.is_none()) {
+            self.shell.show_scan(card);
         }
         // Long enough for the page to settle, however fast frames are drawn.
         if now - *self.since.get_or_insert(now) > 2.0 && !self.asked {
@@ -88,16 +177,40 @@ impl eframe::App for App {
         [0.0; 4]
     }
 
+    /// Runs while the window is hidden, too.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.screenshot.is_none() {
+            self.shell.follow_work();
+            if std::mem::take(&mut self.unseen) {
+                // The window waits behind the hidden app, so that a click on the Dock shows it.
+                menu::hide();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            }
+            self.tend_menu(ctx);
+            self.pass_on_news(ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         if self.screenshot.is_none() {
             self.shell.place = overhang::place(frame);
         }
         self.shell.ui(ui);
+        self.keys.lock(self.shell.is_wiping());
+        if self.screenshot.is_none() {
+            self.shade.draw(self.shell.is_wiping());
+        }
         if self.shell.asks_for_folder()
             && let Some(folder) = folder::choose(self.shell.folder_question())
         {
             self.shell.choose_folder(folder);
+        }
+        if let Some(file) = self.shell.take_preview() {
+            look::preview(&file);
+        }
+        if self.shell.take_chime() && self.screenshot.is_none() {
+            look::chime();
         }
         if self.screenshot.is_none() {
             let face = self.shell.round_button().and_then(|b| b.face().cloned());
@@ -114,9 +227,9 @@ impl eframe::App for App {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
-    i18n::set_language(args.lang.as_deref());
     let own_home = args.home.is_none();
     let home = args.home.or_else(std::env::home_dir).ok_or("no home folder")?.canonicalize()?;
+    i18n::set_language(args.lang.as_deref().or_else(|| Prefs::load(&home).language.code()));
     // A picture shows one window, so there the round button hangs into a clear band under the page.
     let size = [1200.0, if args.screenshot.is_some() { 720.0 + OVERHANG } else { 720.0 }];
     let viewport = egui::ViewportBuilder::default()
@@ -129,10 +242,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_transparent(true)
         .with_inner_size(size)
         .with_min_inner_size(size)
-        .with_active(args.screenshot.is_none());
+        .with_visible(!args.background)
+        .with_active(args.screenshot.is_none() && !args.background);
     let mut options = eframe::NativeOptions { viewport, ..Default::default() };
     #[cfg(target_os = "macos")]
-    if args.screenshot.is_some() {
+    if args.screenshot.is_some() || args.background {
         // Taking a picture must not pull the person out of what they are doing.
         options.event_loop_builder = Some(Box::new(|builder| {
             use egui_winit::winit::platform::macos::EventLoopBuilderExtMacOS;
@@ -143,21 +257,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "CleanCraft",
         options,
         Box::new(move |cc| {
-            let mut shell = Shell::new(&cc.egui_ctx, home);
+            let mut shell = Shell::new(&cc.egui_ctx, home.clone());
+            shell.set_calm(look::wants_calm());
             if own_home {
                 shell.map_the_disk();
             }
-            if let Some(part) = args.part.filter(|n| !shell.show_part(*n)) {
+            if let Some(part) = args.part.filter(|n| *n > 0 && !shell.show_part(*n)) {
                 return Err(format!("there is no page {part}").into());
             }
             // A page without a scan is pictured as it is.
+            if args.part == Some(0) {
+                shell.toggle_settings();
+            }
             let start_page = args.start_page || (args.screenshot.is_some() && !shell.scan());
             Ok(Box::new(App {
                 shell,
+                home,
+                menu: None,
+                quitting: false,
+                unseen: args.background,
+                alerts: None,
+                notices: None,
+                told: HashMap::new(),
                 overhang: overhang::Overhang::default(),
+                keys: keys::Keys::default(),
+                shade: shade::Shade::default(),
                 screenshot: args.screenshot,
                 start_page,
                 list_page: args.list_page,
+                scan_page: args.scan_page,
                 since: None,
                 asked: false,
                 shot: Shot::default(),

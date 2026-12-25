@@ -1,12 +1,15 @@
 //! Module 4, My Clutter: goes through a person's own files. Scanning never changes anything on disk.
 //! Each file is listed once, though more than one thing may be true of it.
+use crate::apps::Parts;
 use crate::cleanup::{Item, Kept, Report, usage};
 use crate::machine::{Machine, Places, last_used};
 use crate::photos::{self, Alike};
+use crate::projects;
+use crate::protection::About;
 use crate::remove::FileId;
 use crate::twins::{self, Loose, Twin};
 use crate::walk::{Kind, Usage, Walker, list_dir};
-use cleancraft_core::clutter::{APP_FOLDERS, CLOSED_FOLDERS, Ground, LARGE, OLD, OPEN_FOLDERS, ground, is_closed, is_part, is_picture};
+use cleancraft_core::clutter::{APP_FOLDERS, CLOSED_FOLDERS, Ground, LARGE, OPEN_FOLDERS, ground, is_closed, is_part, is_picture};
 use cleancraft_core::{Category, Safety};
 use rayon::prelude::*;
 use std::collections::BTreeSet;
@@ -34,6 +37,8 @@ struct Scan<'a> {
     home: &'a Path,
     machine: &'a Machine,
     walker: &'a Walker,
+    /// Folders that tools can fill again. They are listed as a whole.
+    builds: BTreeSet<PathBuf>,
 }
 
 /// What is already offered, and what stays because something else is.
@@ -76,7 +81,7 @@ impl Scan<'_> {
             return files;
         }
         let inside = folder.strip_prefix(self.home).ok().and_then(Path::to_str);
-        if inside.is_some_and(|f| CLOSED_FOLDERS.contains(&f)) {
+        if inside.is_some_and(|f| CLOSED_FOLDERS.contains(&f)) || self.builds.contains(folder) {
             return files;
         }
         let mut here = Ground::Open;
@@ -139,7 +144,7 @@ impl Scan<'_> {
         let all = files.iter().filter(wanted);
         let loose = all.map(|f| Loose { path: &f.path, len: f.len, modified: f.usage.newest, spare: spare(f), fixed: f.built });
         twins.extend(twins::files(loose, self.machine, progress));
-        let item = |Twin { path, kept, is_dir }: Twin| {
+        let item = |Twin { path, kept, kept_free, is_dir }: Twin| {
             let usage = self.measure(&path)?;
             if usage.bytes < twins::SMALLEST {
                 return None;
@@ -148,25 +153,26 @@ impl Scan<'_> {
             if !is_dir && item.path.parent() == downloads {
                 item.safety = Safety::Safe;
             }
-            item.kept = Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: None });
+            item.kept = Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: None, free: kept_free });
             Some(item)
         };
         twins.into_par_iter().filter_map(item).collect()
     }
 
     fn similar(&self, pictures: Vec<(PathBuf, u64)>) -> Vec<Item> {
-        let item = |Alike { path, picture, kept, kept_picture }| {
+        let item = |Alike { path, picture, kept, kept_picture, flaw }| {
             let usage = self.measure(&path)?;
             let mut item = self.item(path, Category::SimilarPhotos, usage)?;
             item.picture = Some(picture);
-            item.kept = Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: Some(kept_picture) });
+            item.kept = Some(Kept { id: FileId::of(&kept).ok()?, path: kept, picture: Some(kept_picture), free: true });
+            item.parts = flaw.map(|flaw| Box::new(Parts { about: Some(About::Shot(flaw)), ..Parts::default() }));
             Some(item)
         };
         photos::find(pictures, self.machine, &self.walker.progress).into_iter().filter_map(item).collect()
     }
 
-    /// What lies directly in Downloads and shows no sign of use for a while. Large files have their own list.
-    fn old(&self, downloads: &Path, listed: &Listed, now: i64) -> Vec<Item> {
+    /// What lies directly in Downloads, with the app that brought it. Large files have their own list.
+    fn downloaded(&self, downloads: &Path, listed: &Listed) -> Vec<Item> {
         let mut paths = Vec::new();
         // Being unable to look into Downloads was noticed before.
         let _ = list_dir(downloads, |e| {
@@ -178,16 +184,15 @@ impl Scan<'_> {
         paths.retain(|p| !listed.has(p) && !listed.items.range(p.clone()..).next().is_some_and(|l| l.starts_with(p)));
         let used = last_used(&paths);
         let item = |(path, used): (PathBuf, i64)| {
-            if used + OLD > now || self.walker.progress.is_stopped() {
+            if self.walker.progress.is_stopped() {
                 return None;
             }
-            let usage = self.measure(&path)?;
+            let usage = self.measure(&path).filter(|u| u.bytes > 0)?;
             let used = used.max(usage.newest);
-            if usage.bytes == 0 || used + OLD > now {
-                return None;
-            }
+            let by = brought_by(&path);
             let mut item = self.item(path, Category::OldDownloads, usage)?;
             item.last_used = Some(used);
+            item.parts = by.map(|by| Box::new(Parts { about: Some(About::Brought(by)), ..Parts::default() }));
             Some(item)
         };
         paths.into_par_iter().zip(used).filter_map(item).collect()
@@ -204,15 +209,43 @@ impl Scan<'_> {
     }
 }
 
+/// The app that a file came with, from the note macOS keeps at it: marks, time, app and a number.
+fn brought_by(path: &Path) -> Option<String> {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    let mut note = [0u8; 512];
+    // SAFETY: the path is NUL-terminated and the length given is that of the buffer.
+    let len = unsafe { libc::getxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), note.as_mut_ptr().cast(), note.len(), 0, libc::XATTR_NOFOLLOW) };
+    app_in_note(note.get(..usize::try_from(len).ok()?)?)
+}
+
+fn app_in_note(note: &[u8]) -> Option<String> {
+    let field = std::str::from_utf8(note).ok()?.split(';').nth(2)?;
+    let mut name = String::new();
+    let mut parts = field.split("\\x");
+    name.push_str(parts.next()?);
+    for part in parts {
+        let (code, rest) = part.split_at_checked(2)?;
+        name.push(char::from(u8::from_str_radix(code, 16).ok()?));
+        name.push_str(rest);
+    }
+    match name.trim() {
+        "" => None,
+        // The part of macOS that takes what others send.
+        "sharingd" => Some("AirDrop".to_owned()),
+        name => Some(name.to_owned()),
+    }
+}
+
 /// Goes through `folder`, which must be the home folder or lie in it.
-pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker, now: i64) -> Report {
-    let scan = Scan { home: &places.home, machine, walker };
+pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) -> Report {
+    let mut scan = Scan { home: &places.home, machine, walker, builds: BTreeSet::new() };
     let mut report = Report::default();
     // A folder that can't be resolved for lack of permission is kept, so that listing it reports it.
     let real = |folder: &Path| folder.canonicalize().map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == folder);
     if !folder.starts_with(scan.home) || !real(folder) {
         return report;
     }
+    scan.builds = projects::find(folder, scan.home, walker);
     let Files { found: files, blocked } = scan.gather(folder, false);
     report.blocked = blocked;
     let downloads = scan.home.join("Downloads");
@@ -220,10 +253,19 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker, 
 
     let is_shot = |f: &&Found| !f.built && f.name().is_some_and(is_picture);
     let progress = &walker.progress;
-    // Copies, large files and old downloads are a step each.
-    progress.expect(photos::steps(files.iter().filter(is_shot).count()) + 3);
-    let copies = scan.copies(&files, downloads);
-    progress.step();
+    // Copies, large files, downloads and builds are a step each.
+    progress.expect(photos::steps(files.iter().filter(is_shot).count()) + 4);
+    let builds = || {
+        let found: Vec<Item> = scan.builds.par_iter().filter_map(|p| projects::item(p.clone(), scan.home, machine, walker)).collect();
+        progress.step();
+        found
+    };
+    let copies = || {
+        let found = scan.copies(&files, downloads);
+        progress.step();
+        found
+    };
+    let (mut builds, copies) = rayon::join(builds, copies);
     let extra: BTreeSet<&Path> = copies.iter().map(|i| i.path.as_path()).collect();
     let is_extra = |path: &Path| path.ancestors().any(|a| extra.contains(a));
     let similar = scan.similar(files.iter().filter(is_shot).filter(|f| !is_extra(&f.path)).map(|f| (f.path.clone(), f.len)).collect());
@@ -233,13 +275,15 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker, 
         listed.items.insert(item.path.clone());
         listed.kept.extend(item.kept.as_ref().map(|k| k.path.clone()));
     }
-    let old = downloads.map(|d| scan.old(d, &listed, now)).unwrap_or_default();
+    let brought = downloads.map(|d| scan.downloaded(d, &listed)).unwrap_or_default();
     progress.step();
-    listed.items.extend(old.iter().map(|i| i.path.clone()));
+    listed.items.extend(brought.iter().map(|i| i.path.clone()));
     let large = scan.large(&files, &listed);
     progress.step();
 
-    report.items = [copies, similar, old, large].concat();
+    // A project in Downloads may go as a whole.
+    builds.retain(|i| !listed.has(&i.path));
+    report.items = [copies, similar, brought, large, builds].concat();
     report.blocked.sort();
     report.items.sort_by(|a, b| b.usage.bytes.cmp(&a.usage.bytes).then(a.path.cmp(&b.path)));
     report
@@ -269,11 +313,10 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, vec![byte; len]).unwrap();
         }
-        /// What is found some days from now: kind, path, whether it comes selected, and what stays for it.
-        fn found(&self, folder: &str, days: i64) -> Vec<(Category, String, bool, String)> {
-            let now = crate::now() as i64 + days * DAY;
+        /// What is found: kind, path, whether it comes selected, and what stays for it.
+        fn found(&self, folder: &str) -> Vec<(Category, String, bool, String)> {
             let folder = if folder.is_empty() { self.0.home.clone() } else { self.at(folder) };
-            let report = scan(&self.0, &folder, &Machine::default(), &Walker::default(), now);
+            let report = scan(&self.0, &folder, &Machine::default(), &Walker::default());
             let name = |p: &Path| p.strip_prefix(&self.0.home).unwrap().to_str().unwrap().to_owned();
             let kept = |i: &Item| i.kept.as_ref().map(|k| name(&k.path)).unwrap_or_default();
             let mut got: Vec<_> = report.items.iter().map(|i| (i.category, name(&i.path), i.selected_by_default(), kept(i))).collect();
@@ -301,10 +344,10 @@ mod tests {
         h.put("rust/target/debug/app", 5, len + 20);
         symlink(h.at("Movies"), h.at("link")).unwrap();
         let large = |path| row(Category::LargeFiles, path, false, "");
-        assert_eq!(h.found("", 0), [large("Movies/film.mov"), large("work/logs/server.log")]);
-        assert_eq!(h.found("Movies", 0), [large("Movies/film.mov")]);
-        assert_eq!(h.found("link", 0), []);
-        assert_eq!(h.found("missing", 0), []);
+        assert_eq!(h.found(""), [large("Movies/film.mov"), large("work/logs/server.log"), row(Category::Projects, "work/node_modules", false, "")]);
+        assert_eq!(h.found("Movies"), [large("Movies/film.mov")]);
+        assert_eq!(h.found("link"), []);
+        assert_eq!(h.found("missing"), []);
     }
 
     #[test]
@@ -323,22 +366,27 @@ mod tests {
         h.put("Documents/a/lib.dylib", 2, 200_000);
         h.put("Documents/b/lib.dylib", 2, 200_000);
         let copy = |path, picked, kept| row(Category::Duplicates, path, picked, kept);
+        let page = row(Category::OldDownloads, "Downloads/index.html", false, "");
         let want = [
+            page.clone(),
             copy("Documents/bill.pdf", false, "shop/bill.pdf"),
             copy("Downloads/bill.pdf", true, "shop/bill.pdf"),
             copy("Downloads/mail/bill.pdf", false, "shop/bill.pdf"),
             copy("Music/song.mp3", false, "Music/Music/Media/song.mp3"),
         ];
-        assert_eq!(h.found("", 0), want);
+        assert_eq!(h.found(""), want);
 
         // The files of a folder that is a copy as a whole aren't listed again.
         h.put("Downloads/set/a.bin", 7, 300_000);
         h.put("Downloads/set (1)/a.bin", 7, 300_000);
-        assert_eq!(h.found("Downloads", 0), [copy("Downloads/mail/bill.pdf", false, "Downloads/bill.pdf"), copy("Downloads/set (1)", false, "Downloads/set")]);
+        assert_eq!(
+            h.found("Downloads"),
+            [page, copy("Downloads/mail/bill.pdf", false, "Downloads/bill.pdf"), copy("Downloads/set (1)", false, "Downloads/set")]
+        );
     }
 
     #[test]
-    fn old_downloads_are_those_nobody_touched() {
+    fn downloads_are_listed_with_the_app_they_came_with() {
         let h = Home::new();
         h.put("Downloads/note.txt", 1, 100);
         h.put("Downloads/.hidden", 1, 100);
@@ -346,18 +394,17 @@ mod tests {
         h.put("Downloads/film.mov", 2, LARGE as usize + 5);
         h.put("Downloads/disc/film.iso", 3, LARGE as usize + 6);
         h.put("Documents/note.txt", 1, 100);
+        // A large file is listed as such; one in a folder goes with its folder.
         let film = row(Category::LargeFiles, "Downloads/film.mov", false, "");
-        assert_eq!(h.found("Downloads", 29), [row(Category::LargeFiles, "Downloads/disc/film.iso", false, ""), film.clone()]);
-        // A large file is listed as such; one in an old folder goes with its folder.
         let old = |path| row(Category::OldDownloads, path, false, "");
-        assert_eq!(h.found("", 31), [film, old("Downloads/disc"), old("Downloads/note.txt"), old("Downloads/set")]);
-        assert_eq!(h.found("Documents", 31), []);
+        assert_eq!(h.found(""), [film, old("Downloads/disc"), old("Downloads/note.txt"), old("Downloads/set")]);
+        assert_eq!(h.found("Documents"), []);
 
         // A folder isn't kept from the list by a file in it that has a copy elsewhere.
         h.put("Downloads/site/index.php", 1, 100);
         h.put("Downloads/site/logo.png", 5, 200_000);
         h.put("Downloads/logo.png", 5, 200_000);
-        let found = h.found("Downloads", 31);
+        let found = h.found("Downloads");
         assert!(found.contains(&old("Downloads/site")), "{found:?}");
         assert!(found.contains(&row(Category::Duplicates, "Downloads/logo.png", true, "Downloads/site/logo.png")), "{found:?}");
         fs::remove_dir_all(h.at("Downloads/site")).unwrap();
@@ -366,7 +413,15 @@ mod tests {
         // Somebody worked in the folder since.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(20 * DAY as u64);
         fs::File::open(h.at("Downloads/set/a.txt")).unwrap().set_modified(later).unwrap();
-        assert_eq!(h.found("Downloads", 31).len(), 3);
+        let mut mark = std::process::Command::new("/usr/bin/xattr");
+        assert!(
+            mark.args(["-w", "com.apple.quarantine", "0083;5f000000;Telegram\\x20Lite;", h.at("Downloads/set").to_str().unwrap()]).status().unwrap().success()
+        );
+        let report = scan(&h.0, &h.at("Downloads"), &Machine::default(), &Walker::default());
+        let set = report.items.iter().find(|i| i.label == "set").unwrap();
+        assert!(set.last_used.unwrap() > crate::now() as i64 + 19 * DAY);
+        assert_eq!(set.parts.as_ref().unwrap().about, Some(About::Brought("Telegram Lite".into())));
+        assert_eq!((app_in_note(b"0081;1;sharingd;x"), app_in_note(b"0081;1;;x"), app_in_note(b"0081")), (Some("AirDrop".into()), None, None));
     }
 
     #[test]
@@ -377,6 +432,6 @@ mod tests {
         let mut names = Vec::new();
         list_dir(&h.at("Downloads"), |e| names.push((e.kind == File, e.name.to_owned()))).unwrap();
         assert_eq!(names.len(), 2);
-        assert_eq!(h.found("", 31).len(), 2);
+        assert_eq!(h.found("").len(), 2);
     }
 }

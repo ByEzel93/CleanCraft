@@ -1,28 +1,40 @@
 //! The session and its commands. Front ends read the session and change it only through
 //! [`Session::dispatch`], so a window and a script can do the same things.
+use crate::apps::Take;
 use crate::apps::{self, Online};
-use crate::cleanup::{Item, Outcome, Report, clean, scan};
+use crate::autostart;
+use crate::cleanup::{Item, Kept, Outcome, Report, clean_and_run, scan, scan_in_turn};
 use crate::clutter;
+use crate::crowd::{OpenApp, show_info};
 use crate::drives::{self, Cloud, Drive};
 use crate::history::{self, Cleaned, Freed, Watch};
+use crate::ignored::{Ignored, Shelf};
+use crate::inside;
+use crate::install;
 use crate::machine::{Machine, Places};
 use crate::map::{self, Map};
+use crate::prefs::{Care, Prefs};
 use crate::protection::{self, About, Protection};
 use crate::remove::RemoveError;
 use crate::startup::{self, Startup, Tuned, Work};
+use crate::tabs::{self, Tabs};
 use crate::threats::Look;
-use crate::walk::Walker;
-use cleancraft_core::Category;
+use crate::walk::{Usage, Walker};
 use cleancraft_core::protection::Weak;
+use cleancraft_core::startup::Task;
+use cleancraft_core::{Category, Safety};
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 /// The parts of the app that scan. Each has its own results and its own selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Part {
+    /// Smart Care: junk, and a quick look at what each other part takes care of.
+    Care,
     /// What can be cleaned by rule.
     Cleanup,
     /// A person's own files.
@@ -37,6 +49,8 @@ pub enum Part {
     Protection,
     /// One cloud drive.
     Cloud,
+    /// The open tabs of browsers. Like the startup part it finds no files.
+    Tabs,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,8 +60,15 @@ pub enum Command {
     /// Where My Clutter looks, the home folder or a folder in it, the Disk Map, any folder, or the cloud part, the folder
     /// of a drive. Counts from the next scan.
     LookIn(Part, PathBuf),
-    /// How thoroughly the protection part looks for malware. Counts from its next scan.
+    /// How thoroughly the protection part looks for malware. Counts from its next scan and is remembered.
     LookFor(Look),
+    /// Changes the settings. What is looked for changes with the next scan.
+    Prefer(Prefs),
+    /// Never lists this again.
+    Ignore(Shelf, PathBuf),
+    /// Lists it again from the next scan on.
+    Unignore(Shelf, PathBuf),
+    UnignoreAll,
     /// Looks again which cloud drives there are.
     FindDrives,
     Toggle(Part, PathBuf),
@@ -58,23 +79,69 @@ pub enum Command {
     SelectNone(Part),
     /// Moves the selected items to the Trash, one category after the other, extra copies last. Of the files that a cloud
     /// has too, only the copy on this Mac goes.
-    Clean(Part),
+    /// The text is what macOS says if it has to ask for the password.
+    /// The tasks run along with it, so that macOS asks for the password once for everything. How they went is said by
+    /// the next [`Command::Tune`] that asks for them.
+    Clean(Part, String, Vec<Task>),
     /// Does these things from the last scan of the startup or the protection part. The text is what macOS says if it has to ask for the password.
     Tune(Vec<Work>, String),
     /// Opens these apps so that they update themselves; for ones from the App Store, its page of updates.
     Update(Vec<PathBuf>),
     /// Shows an item in Finder.
     Reveal(PathBuf),
+    /// Opens an item in its own app.
+    Launch(PathBuf),
     /// Opens the Trash in Finder.
     OpenTrash,
     /// Opens the Full Disk Access page of System Settings.
     OpenDiskAccess,
+    /// Lets this extra copy or shot stay, and offers the one that would have stayed.
+    KeepInstead(PathBuf),
+    /// Puts what lies in this found folder in its place, as soon as it is measured; see [`Session::take_opened`].
+    LookInto(Part, PathBuf),
+    /// Puts the folder back in the place of its parts, unless some of them are gone.
+    Fold(Part, PathBuf),
+    /// Selects all but one of each set of copies or shots, and nothing else of this category.
+    Favour(Category, Favour),
+    /// Asks the apps with these process numbers to quit, as ⌘Q does.
+    Quit(Vec<i32>),
+    /// Opens Finder's window with the details of an item.
+    Info(PathBuf),
+    /// What of this app somebody wants gone.
+    Take(PathBuf, Take),
+    /// Whether CleanCraft waits in the menu bar from the login on.
+    StartAtLogin(bool),
     /// Opens the page of System Settings where people allow one app to remove others.
     OpenAppManagement,
     /// Opens the page of System Settings that lists what starts by itself.
     OpenLoginItems,
     /// Opens the page of System Settings where this protection is switched on.
     OpenProtection(Weak),
+}
+
+/// Which ones of a set of copies go. One always stays: the one that is the least of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Favour {
+    Oldest,
+    Newest,
+    Smallest,
+    Largest,
+}
+
+impl Favour {
+    pub const ALL: [Self; 4] = [Self::Oldest, Self::Newest, Self::Smallest, Self::Largest];
+
+    /// The one with the highest number stays.
+    fn worth(self, path: &Path) -> Option<i64> {
+        let meta = path.symlink_metadata().ok()?;
+        let size = i64::try_from(meta.size()).unwrap_or(i64::MAX);
+        Some(match self {
+            Self::Oldest => meta.mtime(),
+            Self::Newest => -meta.mtime(),
+            Self::Smallest => size,
+            Self::Largest => -size,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -88,8 +155,11 @@ pub enum Phase {
 
 #[derive(Debug, Default)]
 pub struct LastClean {
+    /// What is no longer where it was.
     pub moved: Vec<PathBuf>,
     pub bytes: u64,
+    /// How much of `bytes` was deleted for good instead of going to the Trash.
+    pub erased: u64,
     /// What stayed, and why.
     pub failed: Vec<(PathBuf, String)>,
     /// macOS kept an app where it is, which a person can allow in System Settings.
@@ -101,6 +171,8 @@ pub struct LastClean {
 struct Results {
     report: Report,
     selected: HashSet<PathBuf>,
+    /// The folders whose parts are in the report instead of them.
+    opened: BTreeMap<PathBuf, Item>,
 }
 
 impl Results {
@@ -112,17 +184,108 @@ impl Results {
         self.report.items.iter().filter(|i| self.selected.contains(&i.path))
     }
 
+    /// Lets an extra one stay in place of the one that did. Both keep their places in the list.
+    fn keep_instead(&mut self, path: &Path) {
+        let items = &mut self.report.items;
+        let Some(item) = items.iter().find(|i| i.path == path).cloned() else { return };
+        let Some(before) = item.kept.clone().filter(|k| k.free) else { return };
+        let Ok(meta) = before.path.symlink_metadata() else { return };
+        // Two equal folders are equally large.
+        let usage = if meta.is_file() { Usage { bytes: meta.blocks() * 512, files: 1, newest: meta.mtime(), ..Usage::default() } } else { item.usage };
+        let stays = Kept { path: item.path.clone(), id: item.id, picture: item.picture.clone(), free: true };
+        for other in items.iter_mut().filter(|i| i.kept.as_ref().is_some_and(|k| k.path == before.path)) {
+            other.kept = Some(stays.clone());
+            if other.path == path {
+                let label = before.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let safety = Safety::Review;
+                *other = Item {
+                    path: before.path.clone(),
+                    label,
+                    id: before.id,
+                    picture: before.picture.clone(),
+                    usage,
+                    safety,
+                    last_used: None,
+                    parts: None,
+                    ..other.clone()
+                };
+            }
+        }
+        if self.selected.remove(path) {
+            self.selected.insert(before.path);
+        }
+    }
+
+    /// Selects all but one of each set in this category. Where the one that stays can't go, the set is left alone.
+    fn favour(&mut self, category: Category, favour: Favour) {
+        let mut sets: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+        for item in self.report.items.iter().filter(|i| i.category == category) {
+            self.selected.remove(&item.path);
+            if let Some(kept) = item.kept.as_ref().filter(|k| k.free) {
+                sets.entry(kept.path.clone()).or_default().push(item.path.clone());
+            }
+        }
+        for (kept, extras) in sets {
+            let Some(mut most) = favour.worth(&kept) else { continue };
+            let mut stays = &kept;
+            for path in &extras {
+                // Among equals the one stays that was chosen by the scan.
+                if let Some(worth) = favour.worth(path).filter(|w| *w > most) {
+                    (most, stays) = (worth, path);
+                }
+            }
+            if *stays != kept {
+                self.keep_instead(stays);
+            }
+            let goes = |i: &&Item| i.removable() && i.kept.as_ref().is_some_and(|k| k.path == *stays);
+            self.selected.extend(self.report.items.iter().filter(goes).map(|i| i.path.clone()));
+        }
+    }
+
+    /// Puts the parts of a folder in its place.
+    fn split(&mut self, path: &Path, parts: &[Item]) -> bool {
+        let items = &mut self.report.items;
+        let Some(at) = items.iter().position(|i| i.path == path).filter(|_| !parts.is_empty()) else { return false };
+        let whole: Vec<Item> = items.splice(at..=at, parts.iter().cloned()).collect();
+        self.opened.extend(whole.into_iter().map(|i| (i.path.clone(), i)));
+        self.selected.remove(path);
+        true
+    }
+
+    /// Whether all parts of an opened folder are still there.
+    fn can_fold(&self, path: &Path) -> bool {
+        self.opened.contains_key(path)
+    }
+
+    fn fold(&mut self, path: &Path) {
+        let Some(whole) = self.opened.remove(path) else { return };
+        let inside = |p: &Path| p != path && p.starts_with(path);
+        let items = &mut self.report.items;
+        let at = items.iter().position(|i| inside(&i.path)).unwrap_or(items.len());
+        items.insert(at, whole);
+        items.retain(|i| !inside(&i.path));
+        self.opened.retain(|p, _| !inside(p));
+        self.selected.retain(|p| !inside(p));
+    }
+
     /// Takes out what is no longer there.
     fn forget(&mut self, gone: &HashSet<&PathBuf>) {
         self.report.items.retain(|i| !gone.contains(&i.path));
         self.report.updates.retain(|u| !gone.contains(&u.path));
         self.selected.retain(|p| !gone.contains(p));
+        self.opened.retain(|folder, _| !gone.iter().any(|p| p.starts_with(folder)));
     }
 }
 
+/// A folder of a part's results, and what lies in it.
+type Opened = (Part, PathBuf, Vec<Item>);
+
 enum Event {
+    /// What Smart Care found so far.
+    Partly(Report),
     Scanned(Part, Report),
     Started(Startup),
+    Tabbed(Tabs),
     Tuned(Tuned),
     Guarded(Report, Protection),
     Clouded(Report, Cloud),
@@ -137,6 +300,7 @@ pub struct Session {
     /// Called from the worker when there is something new to draw.
     wake: Wake,
     phase: Phase,
+    care: Results,
     cleanup: Results,
     clutter: Results,
     picks: Results,
@@ -144,9 +308,12 @@ pub struct Session {
     map: Option<Map>,
     startup: Startup,
     startup_report: Results,
+    tabs: Tabs,
+    tabs_report: Results,
     guard: Results,
     protection: Protection,
-    look: Look,
+    prefs: Prefs,
+    ignored: Ignored,
     watch: Watch,
     drives: Vec<Drive>,
     /// The folder of the drive the cloud part looks at.
@@ -155,6 +322,8 @@ pub struct Session {
     cloud: Cloud,
     freed: Vec<Freed>,
     tuned: Option<Tuned>,
+    /// Tasks that ran along with the last cleanup.
+    ran: Tuned,
     /// Where My Clutter looks.
     folder: PathBuf,
     /// Where the Disk Map starts.
@@ -163,6 +332,8 @@ pub struct Session {
     error: Option<String>,
     walker: Arc<Walker>,
     events: Option<Receiver<Event>>,
+    /// Folders that are being looked into.
+    opening: Vec<Receiver<Opened>>,
     history: Vec<Cleaned>,
 }
 
@@ -178,24 +349,30 @@ impl Session {
             cloud: Cloud::default(),
             folder: home.clone(),
             top: home.clone(),
-            home,
             wake: Arc::new(wake),
+            opening: Vec::new(),
             phase: Phase::Idle,
+            care: Results::default(),
             cleanup: Results::default(),
             clutter: Results::default(),
             picks: Results::default(),
             apps: Results::default(),
             map: None,
             startup: Startup::default(),
+            tabs: Tabs::default(),
+            tabs_report: Results::default(),
             startup_report: Results::default(),
             guard: Results::default(),
             protection: Protection::default(),
-            look: Look { mail: true, ..Look::default() },
+            prefs: Prefs::load(&home),
+            ignored: Ignored::load(&home),
             tuned: None,
+            ran: Tuned::default(),
             last_clean: None,
             error: None,
             walker: Arc::default(),
             events: None,
+            home,
         }
     }
 
@@ -207,22 +384,26 @@ impl Session {
     }
     fn results(&self, part: Part) -> &Results {
         match part {
+            Part::Care => &self.care,
             Part::Cleanup => &self.cleanup,
             Part::Clutter => &self.clutter,
             Part::Map => &self.picks,
             Part::Apps => &self.apps,
             Part::Startup => &self.startup_report,
+            Part::Tabs => &self.tabs_report,
             Part::Protection => &self.guard,
             Part::Cloud => &self.clouds,
         }
     }
     fn results_mut(&mut self, part: Part) -> &mut Results {
         match part {
+            Part::Care => &mut self.care,
             Part::Cleanup => &mut self.cleanup,
             Part::Clutter => &mut self.clutter,
             Part::Map => &mut self.picks,
             Part::Apps => &mut self.apps,
             Part::Startup => &mut self.startup_report,
+            Part::Tabs => &mut self.tabs_report,
             Part::Protection => &mut self.guard,
             Part::Cloud => &mut self.clouds,
         }
@@ -238,6 +419,10 @@ impl Session {
     pub fn startup(&self) -> &Startup {
         &self.startup
     }
+    /// The tabs of the last scan, without those that were closed since.
+    pub fn tabs(&self) -> &Tabs {
+        &self.tabs
+    }
     /// What the last scan of the protection part found besides files, without what was taken back or emptied since.
     pub fn protection(&self) -> &Protection {
         &self.protection
@@ -248,7 +433,18 @@ impl Session {
     }
     /// How thoroughly the next one looks.
     pub fn look(&self) -> Look {
-        self.look
+        self.prefs.look
+    }
+    /// Whether macOS lets this app look into every folder. The Trash is one that needs it.
+    pub fn has_disk_access(&self) -> bool {
+        std::fs::read_dir(self.home.join(".Trash")).map_or_else(|e| e.kind() != std::io::ErrorKind::PermissionDenied, |_| true)
+    }
+    pub fn prefs(&self) -> &Prefs {
+        &self.prefs
+    }
+    /// What a person hid from the lists.
+    pub fn ignored(&self) -> &Ignored {
+        &self.ignored
     }
     /// The cloud drives of this Mac, as [`Command::FindDrives`] last found them.
     pub fn drives(&self) -> &[Drive] {
@@ -279,9 +475,18 @@ impl Session {
     pub fn files_done(&self) -> u64 {
         self.walker.files_done()
     }
-    /// Items the running work is done with, and how many there are in all.
+    /// Items the running work is done with, and how many there are in all. Smart Care's scan counts each card for itself.
     pub fn steps(&self) -> (usize, usize) {
         self.walker.progress.steps()
+    }
+    /// The card of Smart Care that is being scanned, by its place in [`Care::ALL`]. The report already has what was
+    /// found for the ones before it, if this is read before [`Session::poll`].
+    pub fn turn(&self) -> usize {
+        self.walker.progress.turn()
+    }
+    /// The name of what the running scan looks at.
+    pub fn sight(&self) -> String {
+        self.walker.progress.sight()
     }
     /// What this and earlier cleanups moved to the Trash, oldest first.
     pub fn history(&self) -> &[Cleaned] {
@@ -291,11 +496,23 @@ impl Session {
         self.results(part).chosen()
     }
 
+    /// The open apps that keep some of these items of a part from going completely.
+    pub fn in_the_way(&self, part: Part, paths: &HashSet<PathBuf>) -> Vec<OpenApp> {
+        // Another home folder isn't in use by the apps of this Mac.
+        if !Places::of(self.home.clone()).is_real() {
+            return Vec::new();
+        }
+        let items: Vec<&Item> = self.report(part).items.iter().filter(|i| paths.contains(&i.path)).collect();
+        let update = |app: &OpenApp| self.report(part).updates.iter().any(|u| u.can_install() && u.path == app.path && paths.contains(&u.path));
+        OpenApp::all().into_iter().filter(|app| update(app) || app.blocks(&items, &self.home)).collect()
+    }
+
     pub fn dispatch(&mut self, command: Command) {
         let busy = matches!(self.phase, Phase::Scanning | Phase::Cleaning);
         match command {
             Command::Stop => self.walker.progress.stop(),
             Command::Reveal(path) => self.open(&[OsStr::new("-R"), path.as_os_str()]),
+            Command::Launch(path) => self.open(&[path.as_os_str()]),
             Command::OpenTrash => {
                 let trash = self.home.join(".Trash");
                 self.open(&[trash.as_os_str()]);
@@ -310,9 +527,42 @@ impl Session {
                 Weak::Gatekeeper | Weak::SystemIntegrity => "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security",
             })]),
             Command::Update(paths) => self.update(&paths),
+            Command::KeepInstead(path) if !busy => self.clutter.keep_instead(&path),
+            Command::Favour(category, favour) if !busy => self.clutter.favour(category, favour),
+            Command::KeepInstead(_) | Command::Favour(..) => {}
+            Command::LookInto(part, path) if !busy => self.look_into(part, &path),
+            Command::Fold(part, path) if !busy => self.results_mut(part).fold(&path),
+            Command::LookInto(..) | Command::Fold(..) => {}
+            Command::Quit(apps) => {
+                for app in apps {
+                    OpenApp::quit(app);
+                }
+            }
+            Command::Info(path) => show_info(&path),
+            Command::Take(app, take) => {
+                let parts = self.apps.report.items.iter_mut().find(|i| i.path == app).and_then(|i| i.parts.as_mut());
+                if let Some(parts) = parts.filter(|_| !busy) {
+                    parts.take = take;
+                }
+            }
+            Command::StartAtLogin(on) => self.start_at_login(on),
+            Command::Prefer(prefs) => self.prefer(prefs),
+            Command::Ignore(shelf, path) => {
+                if self.ignored.add(shelf, path) {
+                    self.keep_ignored();
+                }
+            }
+            Command::Unignore(shelf, path) => {
+                self.ignored.remove(shelf, &path);
+                self.keep_ignored();
+            }
+            Command::UnignoreAll => {
+                self.ignored.clear();
+                self.keep_ignored();
+            }
             _ if busy => {}
             Command::Scan(part) => self.start_scan(part),
-            Command::LookFor(look) => self.look = look,
+            Command::LookFor(look) => self.prefer(Prefs { look, ..self.prefs.clone() }),
             Command::FindDrives => {
                 self.drives = drives::drives(&self.home);
                 if self.drive().is_none() {
@@ -357,7 +607,7 @@ impl Session {
             }
             Command::SelectRecommended(part) => self.results_mut(part).select(Item::selected_by_default),
             Command::SelectNone(part) => self.results_mut(part).selected.clear(),
-            Command::Clean(part) => self.start_clean(part),
+            Command::Clean(part, question, tasks) => self.start_clean(part, question, tasks),
             Command::Tune(works, question) => self.start_tuning(works, question),
         }
     }
@@ -365,12 +615,27 @@ impl Session {
     /// Takes in finished work. Returns true when something changed.
     pub fn poll(&mut self) -> bool {
         use std::sync::mpsc::TryRecvError;
-        let Some(events) = &self.events else { return false };
-        match events.try_recv() {
+        let Some(events) = self.events.take() else { return false };
+        let mut news = false;
+        let end = loop {
+            match events.try_recv() {
+                Ok(Event::Partly(mut report)) => {
+                    self.ignored.hide(&mut report);
+                    self.care.report = report;
+                    news = true;
+                }
+                end => break end,
+            }
+        };
+        match end {
             Ok(event) => self.finish(event),
-            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Empty) => {
+                self.events = Some(events);
+                return news;
+            }
             Err(TryRecvError::Disconnected) => {
                 self.error = Some("The work stopped unexpectedly. Scan again to see the current state.".into());
+                self.care = Results::default();
                 self.cleanup = Results::default();
                 self.clutter = Results::default();
                 self.picks = Results::default();
@@ -383,13 +648,80 @@ impl Session {
                 self.phase = Phase::Idle;
             }
         }
-        self.events = None;
         true
+    }
+
+    fn look_into(&mut self, part: Part, path: &Path) {
+        let Some(whole) = self.report(part).items.iter().find(|i| i.path == path && i.can_open()).cloned() else { return };
+        let (send, receive) = channel();
+        let (places, wake) = (Places::of(self.home.clone()), Arc::clone(&self.wake));
+        self.opening.push(receive);
+        std::thread::spawn(move || {
+            let parts = inside::look(&whole, &Machine::now(&places), &Walker::default());
+            let _ = send.send((part, whole.path, parts));
+            wake();
+        });
+    }
+
+    /// A folder that [`Command::LookInto`] was sent for, once its parts have taken its place in the report, with what
+    /// lies in it. Nothing changes and nothing is told while other work runs.
+    pub fn take_opened(&mut self) -> Option<(Part, PathBuf, Vec<Item>)> {
+        use std::sync::mpsc::TryRecvError;
+        if matches!(self.phase, Phase::Scanning | Phase::Cleaning) {
+            return None;
+        }
+        let mut found = None;
+        self.opening.retain(|r| match r.try_recv() {
+            _ if found.is_some() => true,
+            Ok(opened) => {
+                found = Some(opened);
+                false
+            }
+            Err(TryRecvError::Empty) => true,
+            Err(TryRecvError::Disconnected) => false,
+        });
+        let (part, path, parts) = found?;
+        // An empty list says that there was nothing to show.
+        let parts = if self.results_mut(part).split(&path, &parts) { parts } else { Vec::new() };
+        Some((part, path, parts))
+    }
+
+    /// Whether [`Command::Fold`] would put this folder back.
+    pub fn can_fold(&self, part: Part, path: &Path) -> bool {
+        self.results(part).can_fold(path)
     }
 
     fn open(&mut self, args: &[&OsStr]) {
         if let Err(e) = std::process::Command::new("/usr/bin/open").args(args).status() {
             self.error = Some(e.to_string());
+        }
+    }
+
+    /// `None` when macOS couldn't start this CleanCraft, because it isn't an app in the folder for apps.
+    pub fn starts_at_login(&self) -> Option<bool> {
+        autostart::program().map(|_| autostart::is_on(&self.home))
+    }
+
+    fn start_at_login(&mut self, on: bool) {
+        let done = match autostart::program() {
+            Some(program) if on => autostart::turn_on(&self.home, &program).is_ok(),
+            _ => autostart::turn_off(&self.home).is_ok(),
+        };
+        if !done {
+            self.error = Some("This couldn't be changed.".into());
+        }
+    }
+
+    fn prefer(&mut self, prefs: Prefs) {
+        self.prefs = prefs;
+        if self.prefs.save(&self.home).is_err() {
+            self.error = Some("Your settings couldn't be saved.".into());
+        }
+    }
+
+    fn keep_ignored(&mut self) {
+        if self.ignored.save(&self.home).is_err() {
+            self.error = Some("Your settings couldn't be saved.".into());
         }
     }
 
@@ -404,30 +736,42 @@ impl Session {
 
     fn finish(&mut self, event: Event) {
         match event {
-            Event::Scanned(..) | Event::Mapped(_) | Event::Started(_) | Event::Guarded(..) | Event::Clouded(..) if self.walker.progress.is_stopped() => {
+            Event::Scanned(..) | Event::Mapped(_) | Event::Started(_) | Event::Tabbed(_) | Event::Guarded(..) | Event::Clouded(..)
+                if self.walker.progress.is_stopped() =>
+            {
                 self.phase = Phase::Idle;
             }
-            Event::Clouded(report, cloud) => {
+            // These come before the end.
+            Event::Partly(_) => {}
+            Event::Clouded(mut report, cloud) => {
+                self.ignored.hide(&mut report);
                 self.clouds.report = report;
                 self.clouds.select(Item::selected_by_default);
                 self.cloud = cloud;
+                self.phase = Phase::Ready;
+            }
+            Event::Tabbed(tabs) => {
+                self.tabs = tabs;
                 self.phase = Phase::Ready;
             }
             Event::Mapped(map) => {
                 self.map = Some(map);
                 self.phase = Phase::Ready;
             }
-            Event::Scanned(part, report) => {
+            Event::Scanned(part, mut report) => {
+                self.ignored.hide(&mut report);
                 let results = self.results_mut(part);
                 results.report = report;
                 results.select(Item::selected_by_default);
                 self.phase = Phase::Ready;
             }
-            Event::Started(startup) => {
+            Event::Started(mut startup) => {
+                self.ignored.hide_startup(&mut startup);
                 self.startup = startup;
                 self.phase = Phase::Ready;
             }
-            Event::Guarded(report, protection) => {
+            Event::Guarded(mut report, protection) => {
+                self.ignored.hide(&mut report);
                 if let Some(files) = protection.checked {
                     // Only the numbers on My Activity suffer when it can't be written down.
                     let _ = self.watch.add_search(&self.home, history::now(), files);
@@ -438,17 +782,28 @@ impl Session {
                 self.phase = Phase::Ready;
             }
             Event::Tuned(tuned) => {
-                let stopped = |path: &PathBuf| tuned.done.iter().any(|w| matches!(w, Work::StopLogin(p) | Work::StopAgent(p) if p == path));
+                let stopped =
+                    |path: &PathBuf| tuned.done.iter().any(|w| matches!(w, Work::StopLogin(p) | Work::StopAgent(p) | Work::StopService(p) if p == path));
+                for report in [&mut self.apps.report, &mut self.care.report] {
+                    report.updates.retain(|u| !tuned.done.contains(&Work::Update(u.path.clone())));
+                }
+                self.tabs.tabs.retain(|t| !tuned.done.contains(&Work::CloseTab(t.key.clone())));
                 self.startup.logins.retain(|l| !stopped(&l.path));
                 self.startup.agents.retain(|a| !stopped(&a.path));
+                self.startup.services.retain(|s| !s.paths.first().is_some_and(stopped));
+                self.startup.images.retain(|i| !tuned.done.contains(&Work::Eject(i.volume.clone())));
                 self.protection.grants.retain(|g| !tuned.done.iter().any(|w| matches!(w, Work::Revoke(client, _) if *client == g.client)));
+                self.protection.scraps.retain(|s| !tuned.done.contains(&Work::Erase(s.browser.id, s.trace)));
+                self.protection.networks.retain(|n| !tuned.done.contains(&Work::ForgetNetwork(n.clone())));
                 self.protection.recents.retain(|(list, _)| !tuned.done.contains(&Work::Forget(*list)));
                 self.tuned = Some(tuned);
                 self.phase = Phase::Ready;
             }
-            Event::Cleaned(outcome) => {
+            Event::Cleaned(mut outcome) => {
+                self.ran = std::mem::take(&mut outcome.ran);
                 // More than one part may have found the same file.
                 let gone: HashSet<_> = outcome.moved.iter().flat_map(|i| std::iter::once(&i.path).chain(i.with().iter().map(|p| &p.path))).collect();
+                self.care.forget(&gone);
                 self.cleanup.forget(&gone);
                 self.clutter.forget(&gone);
                 self.picks.forget(&gone);
@@ -462,6 +817,7 @@ impl Session {
                 self.last_clean = Some(LastClean {
                     moved: gone.into_iter().cloned().collect(),
                     bytes: outcome.moved.iter().map(|i| i.usage.bytes).sum(),
+                    erased: outcome.moved.iter().filter(|i| i.goes_for_good()).map(|i| i.usage.bytes).sum(),
                     failed: outcome.failed.iter().map(|(i, e)| (i.path.clone(), e.to_string())).collect(),
                     apps_guarded: outcome.failed.iter().any(|(i, e)| i.category.is_app() && *e == RemoveError::NotAllowed),
                 });
@@ -472,10 +828,7 @@ impl Session {
 
     fn remember(&mut self, moved: &[Item]) {
         let time = history::now();
-        let sum = |c: Category| moved.iter().filter(|i| i.category == c).map(|i| i.usage.bytes).sum();
-        // What was only in a cloud took no room here.
-        let here = Category::ALL.into_iter().filter(|c| *c != Category::CloudFiles);
-        let entries: Vec<_> = here.map(|c| Cleaned { time, category: c, bytes: sum(c) }).filter(|e| e.bytes > 0).collect();
+        let entries = history::entries(moved, time);
         if !entries.is_empty() && history::add(&self.home, &entries).is_err() {
             self.error = Some("This cleanup couldn't be added to your activity.".into());
         }
@@ -489,13 +842,21 @@ impl Session {
     }
 
     fn run(&mut self, work: impl FnOnce() -> Event + Send + 'static) {
+        self.run_telling(|_| work());
+    }
+
+    /// `work` can say something before it ends.
+    fn run_telling(&mut self, work: impl FnOnce(&dyn Fn(Event)) -> Event + Send + 'static) {
         let (send, receive) = channel();
         let wake = Arc::clone(&self.wake);
         self.events = Some(receive);
         std::thread::spawn(move || {
-            // A closed channel only means the window is gone.
-            let _ = send.send(work());
-            wake();
+            let tell = |event| {
+                // A closed channel only means the window is gone.
+                let _ = send.send(event);
+                wake();
+            };
+            tell(work(&tell));
         });
     }
 
@@ -513,9 +874,16 @@ impl Session {
                 Event::Started(startup::scan(&places, &Machine::now(&places), &walker.progress, history::now() as i64))
             });
         }
+        if part == Part::Tabs {
+            self.tabs = Tabs::default();
+            return self.run(move || {
+                let places = Places::of(home);
+                Event::Tabbed(tabs::scan(&places, &Machine::now(&places), &walker.progress, history::now() as i64))
+            });
+        }
         if part == Part::Protection {
             self.protection = Protection::default();
-            let look = self.look;
+            let look = self.prefs.look;
             return self.run(move || {
                 let places = Places::of(home);
                 let (report, protection) = protection::scan(&places, &Machine::now(&places), &walker, look);
@@ -537,14 +905,23 @@ impl Session {
             let top = self.top.clone();
             return self.run(move || Event::Mapped(map::scan(&Places::of(home), &top, &walker)));
         }
-        self.run(move || {
+        let prefs = self.prefs.clone();
+        self.run_telling(move |tell| {
             let places = Places::of(home);
             let machine = Machine::now(&places);
             let now = history::now() as i64;
             let report = match part {
-                Part::Cleanup => scan(&places, &machine, &walker),
+                Part::Care => {
+                    let asks = places.is_real() && !prefs.leave.contains(&Care::Applications);
+                    std::thread::scope(|s| {
+                        // The network is slow in other ways than the disk, so it doesn't take a turn from it.
+                        let updates = s.spawn(|| if asks { apps::newer(&places, &walker.progress.aside()) } else { Vec::new() });
+                        scan_in_turn(&places, &machine, &walker, &prefs, || updates.join().unwrap_or_default(), |r| tell(Event::Partly(r.clone())))
+                    })
+                }
+                Part::Cleanup => scan(&places, &machine, &walker, &prefs.only(Care::Cleanup)),
                 Part::Apps => apps::scan(&places, &machine, &walker, now, Online::Updates),
-                Part::Clutter | Part::Map | Part::Startup | Part::Protection | Part::Cloud => clutter::scan(&places, &folder, &machine, &walker, now),
+                Part::Clutter | Part::Map | Part::Startup | Part::Protection | Part::Cloud | Part::Tabs => clutter::scan(&places, &folder, &machine, &walker),
             };
             Event::Scanned(part, report)
         });
@@ -558,26 +935,49 @@ impl Session {
         self.tuned = None;
         self.error = None;
         self.phase = Phase::Cleaning;
+        let mut ran = std::mem::take(&mut self.ran);
+        ran.done.retain(|w| works.contains(w));
+        ran.failed.retain(|(w, _)| works.contains(w));
+        let works: Vec<Work> = works.into_iter().filter(|w| !ran.done.contains(w) && !ran.failed.iter().any(|(f, _)| f == w)).collect();
         let (home, found, walker) = (self.home.clone(), self.startup.clone(), Arc::clone(&self.walker));
+        // The same app may be in both lists.
+        let mut updates = self.apps.report.updates.clone();
+        let known: HashSet<PathBuf> = updates.iter().map(|u| u.path.clone()).collect();
+        updates.extend(self.care.report.updates.iter().filter(|u| !known.contains(&u.path)).cloned());
+        let (newer, works): (Vec<Work>, Vec<Work>) = works.into_iter().partition(|w| matches!(w, Work::Update(_)));
         self.run(move || {
             let places = Places::of(home);
             let machine = Machine::now(&places);
-            Event::Tuned(startup::tune(works, &found, &places, &machine, &question, &walker.progress, history::now() as i64))
+            let mut out = install::all(newer, &updates, &machine, &walker.progress);
+            let tuned = startup::tune(works, &found, &places, &machine, &question, &walker.progress, history::now() as i64);
+            for part in [ran, tuned] {
+                out.done.extend(part.done);
+                out.failed.extend(part.failed);
+            }
+            Event::Tuned(out)
         });
     }
 
-    fn start_clean(&mut self, part: Part) {
+    fn start_clean(&mut self, part: Part, question: String, tasks: Vec<Task>) {
         let items: Vec<Item> = self.selected(part).cloned().collect();
         if items.is_empty() {
             return;
         }
         self.results_mut(part).selected.clear();
+        self.ran = Tuned::default();
         self.walker = Arc::default();
         self.last_clean = None;
         self.error = None;
         self.phase = Phase::Cleaning;
         let (home, walker) = (self.home.clone(), Arc::clone(&self.walker));
-        self.run(move || Event::Cleaned(clean(items, &Machine::now(&Places::of(home)), &walker.progress)));
+        self.run(move || {
+            let places = Places::of(home);
+            // Elsewhere they are for [`startup::tune`] to refuse.
+            let tasks = if places.is_real() { tasks } else { Vec::new() };
+            let outcome = clean_and_run(items, &tasks, &Machine::now(&places), &question, &walker.progress);
+            startup::note(&places.home, &outcome.ran, history::now() as i64);
+            Event::Cleaned(outcome)
+        });
     }
 }
 
@@ -585,7 +985,7 @@ impl Session {
 fn threat(item: &Item) -> Option<String> {
     match item.parts.as_ref()?.about.as_ref()? {
         About::Threat { name, .. } => Some(name.clone()),
-        About::Trace { .. } | About::Cloud { .. } => None,
+        About::Trace { .. } | About::Cloud { .. } | About::Shot(_) | About::Brought(_) => None,
     }
 }
 
@@ -605,6 +1005,55 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    /// The other copy stays, and the one that would have stayed can go.
+    #[test]
+    fn another_copy_can_stay() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap();
+        for file in ["Documents/bill.pdf", "Pictures/bill 2.pdf", "Pictures/bill 3.pdf"] {
+            let path = home.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, vec![7; 200_000]).unwrap();
+        }
+        let mut s = Session::new(home.clone(), || {});
+        s.clutter.report = clutter::scan(&Places::of(home.clone()), &home, &Machine::default(), &Walker::default());
+        let (path, before) = (home.join("Pictures/bill 3.pdf"), home.join("Documents/bill.pdf"));
+        let sums = |s: &Session| s.clutter.report.items.iter().map(|i| i.usage.bytes).collect::<Vec<_>>();
+        let sizes = sums(&s);
+        s.dispatch(Command::Toggle(Part::Clutter, path.clone()));
+        s.dispatch(Command::KeepInstead(path.clone()));
+        let items = &s.clutter.report.items;
+        assert!(items.len() == 2 && items.iter().all(|i| i.kept.as_ref().unwrap().path == path && i.path != path));
+        assert_eq!((items.iter().find(|i| i.path == before).unwrap().label.as_str(), sums(&s)), ("bill.pdf", sizes));
+        assert_eq!(s.selected(Part::Clutter).map(|i| i.path.clone()).collect::<Vec<_>>(), [before]);
+    }
+
+    #[test]
+    fn one_of_each_stays_whichever_go() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap();
+        std::fs::create_dir_all(home.join("Documents")).unwrap();
+        for (days, file) in ["bill.pdf", "bill 2.pdf", "bill 3.pdf"].iter().enumerate() {
+            let path = home.join("Documents").join(file);
+            std::fs::write(&path, vec![7; 200_000]).unwrap();
+            let time = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(86_400 * (1 + (days as u64 + 1) % 3));
+            std::fs::File::options().write(true).open(&path).unwrap().set_modified(time).unwrap();
+        }
+        let mut s = Session::new(home.clone(), || {});
+        s.clutter.report = clutter::scan(&Places::of(home.clone()), &home, &Machine::default(), &Walker::default());
+        let mut goes = |favour| {
+            s.dispatch(Command::Favour(Category::Duplicates, favour));
+            let mut names: Vec<_> = s.selected(Part::Clutter).map(|i| i.path.file_name().unwrap().to_str().unwrap().to_owned()).collect();
+            names.sort();
+            names
+        };
+        // From old to new: 3, 1, 2.
+        assert_eq!(goes(Favour::Oldest), ["bill 3.pdf", "bill.pdf"]);
+        assert_eq!(goes(Favour::Newest), ["bill 2.pdf", "bill.pdf"]);
+        // All are equally large, so nothing changes places.
+        assert_eq!(goes(Favour::Largest), ["bill 2.pdf", "bill.pdf"]);
+    }
+
     #[test]
     fn scan_then_select_through_commands() {
         let t = tempfile::tempdir().unwrap();
@@ -618,34 +1067,44 @@ mod tests {
         let work = |s: &mut Session, part| {
             s.dispatch(Command::Scan(part));
             let deadline = Instant::now() + Duration::from_secs(10);
-            while !s.poll() {
+            while s.phase() == Phase::Scanning {
                 assert!(Instant::now() < deadline, "scan did not finish");
+                s.poll();
                 std::thread::sleep(Duration::from_millis(2));
             }
             assert_eq!(s.phase(), Phase::Ready);
         };
         work(&mut s, Part::Cleanup);
-        assert_eq!(s.steps(), (6, 6));
+        assert_eq!(s.steps(), (5, 5));
         let picked = |s: &Session| s.selected(Part::Cleanup).map(|i| i.path.clone()).collect::<Vec<_>>();
-        assert_eq!(picked(&s), [home.join("Library/Caches/com.example.a")]);
+        assert_eq!(picked(&s), [home.join(".Trash/old"), home.join("Library/Caches/com.example.a")]);
 
         s.dispatch(Command::SelectNone(Part::Cleanup));
-        s.dispatch(Command::Toggle(Part::Cleanup, home.join(".Trash/old")));
-        s.dispatch(Command::SetCategory(Part::Cleanup, Category::Trash, true));
         s.dispatch(Command::Toggle(Part::Cleanup, home.join("Documents")));
-        assert!(picked(&s).is_empty(), "only scanned, removable items can be selected");
+        assert!(picked(&s).is_empty(), "only what was found can be selected");
+        s.dispatch(Command::Toggle(Part::Cleanup, home.join(".Trash/old")));
+        assert_eq!(picked(&s), [home.join(".Trash/old")]);
+        s.dispatch(Command::SetCategory(Part::Cleanup, Category::Trash, false));
         s.dispatch(Command::SetCategory(Part::Cleanup, Category::DiskImages, true));
         assert_eq!(picked(&s), [home.join("Downloads/setup.dmg")]);
 
-        s.dispatch(Command::Select(Part::Cleanup, vec![home.join("Library/Caches/com.example.a"), home.join(".Trash/old"), home.join("Documents")]));
+        s.dispatch(Command::Select(Part::Cleanup, vec![home.join("Library/Caches/com.example.a"), home.join("Documents")]));
         assert_eq!(picked(&s), [home.join("Library/Caches/com.example.a")]);
+
+        // Smart Care has its own results: what is chosen on one page stays as it is on the other.
+        assert!(s.report(Part::Care).items.is_empty() && s.report(Part::Cleanup).chores.is_empty());
+        work(&mut s, Part::Care);
+        assert_eq!((s.selected(Part::Care).count(), s.report(Part::Care).items.len()), (2, 3));
+        assert!(!s.report(Part::Care).chores.is_empty());
+        s.dispatch(Command::SelectNone(Part::Care));
+        assert_eq!(picked(&s).len(), 1);
 
         // The other part has its own results, and looks only inside the home folder.
         s.dispatch(Command::LookIn(Part::Clutter, "/usr".into()));
         assert_eq!(s.folder, home);
         s.dispatch(Command::LookIn(Part::Clutter, home.join("Downloads")));
         work(&mut s, Part::Clutter);
-        assert_eq!(s.report(Part::Clutter).items.len(), 0);
+        assert_eq!(s.report(Part::Clutter).items.len(), 1);
         assert_eq!(picked(&s).len(), 1);
 
         // On the map only what may go can be picked.

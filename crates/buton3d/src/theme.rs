@@ -69,6 +69,15 @@ impl Theme {
 
     pub const ALL: [Theme; 9] = [Self::VIOLET, Self::GREEN, Self::MAGENTA, Self::ORANGE, Self::BLUE, Self::TEAL, Self::INDIGO, Self::SKY, Self::PLUM];
 
+    /// Beyaz sayfada yazı ve düğme rengi.
+    pub fn ink(&self) -> Rgb {
+        if self.tint == Self::VIOLET.tint {
+            hex(0xBC3FAD)
+        } else {
+            self.tint
+        }
+    }
+
     /// Kendi rengin: tek bir gövde renginden bütün takımı türetir.
     pub fn from_tint(name: &'static str, icon: Icon, tint: Rgb) -> Theme {
         let light = mix(tint, WHITE, 0.45);
