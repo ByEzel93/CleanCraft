@@ -93,8 +93,8 @@ pub enum Work {
     StopService(PathBuf),
     /// Takes these rights back from an app, which then has to ask again.
     Revoke(String, Vec<Right>),
-    /// Empties a list of recent items.
-    Forget(Recent),
+    /// Takes the entry with this key off a list of recent items.
+    Forget(Recent, String),
     /// Takes one kind of trace out of the databases of the browser with this id.
     Erase(&'static str, Trace),
     /// Lets this Mac no longer join a wireless network by itself. macOS asks for the password.
@@ -431,6 +431,30 @@ pub(crate) fn user() -> u32 {
 
 /// Does what was chosen from the last scan, `found`. What needs the password comes first, all at once, while
 /// the person is still there.
+/// Takes entries off the lists of recent items, all of a list together: macOS takes its time to hand one out.
+fn forget(entries: Vec<Work>, places: &Places, progress: &Progress, end: &mut impl FnMut(Work, Result<(), WorkError>)) {
+    let mut lists: HashMap<Recent, Vec<String>> = HashMap::new();
+    for work in entries {
+        if let Work::Forget(list, key) = work {
+            lists.entry(list).or_default().push(key);
+        }
+    }
+    for (list, keys) in lists {
+        if progress.is_stopped() {
+            return;
+        }
+        let left = places.is_real().then(|| lists::forget(list, &keys.iter().map(String::as_str).collect(), &places.home));
+        for key in keys {
+            let result = match &left {
+                None => Err(WorkError::OtherHome),
+                Some(Some(left)) if !left.contains(&key) => Ok(()),
+                Some(_) => Err(WorkError::Unfinished),
+            };
+            end(Work::Forget(list, key), result);
+        }
+    }
+}
+
 /// `machine` must be fresh.
 pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machine, question: &str, progress: &Progress, now: i64) -> Tuned {
     progress.expect(works.len());
@@ -482,6 +506,8 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
         let results = if places.is_real() { tabs::close(&keys, progress) } else { keys.iter().map(|_| Err(WorkError::OtherHome)).collect() };
         tabs.into_iter().zip(results).for_each(|(work, result)| end(work, result));
     }
+    let (entries, others): (Vec<Work>, Vec<Work>) = others.into_iter().partition(|w| matches!(w, Work::Forget(..)));
+    forget(entries, places, progress, &mut end);
     for work in others {
         if progress.is_stopped() {
             break;
@@ -493,8 +519,8 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
             },
             Work::Run(Task::FreePurgeable) => Err(WorkError::OtherHome),
             Work::Run(_) => pack_index(&places.home, machine, progress),
-            Work::StopLogin(_) | Work::Revoke(..) | Work::Forget(_) if !places.is_real() => Err(WorkError::OtherHome),
-            Work::StopService(_) | Work::Update(_) | Work::CloseTab(_) | Work::ForgetNetwork(_) => Err(WorkError::Unfinished),
+            Work::StopLogin(_) | Work::Revoke(..) if !places.is_real() => Err(WorkError::OtherHome),
+            Work::StopService(_) | Work::Update(_) | Work::CloseTab(_) | Work::ForgetNetwork(_) | Work::Forget(..) => Err(WorkError::Unfinished),
             Work::Erase(id, trace) => match BROWSERS.iter().find(|b| b.id == *id) {
                 Some(browser) => browsers::erase(browser, *trace, places, machine, progress),
                 None => Err(WorkError::Unfinished),
@@ -502,7 +528,6 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
             Work::StopLogin(path) if lists::remove_login(path) => Ok(()),
             Work::StopLogin(_) => Err(WorkError::File(RemoveError::NotAllowed)),
             Work::Revoke(client, rights) => rights::revoke(client, rights, places).then_some(()).ok_or(WorkError::StillAllowed),
-            Work::Forget(list) => lists::clear(*list, &places.home).then_some(()).ok_or(WorkError::Unfinished),
             Work::Eject(volume) => images::eject(volume, &found.images, progress).then_some(()).ok_or(WorkError::ImageInUse),
             Work::StopAgent(path) => match found.agents.iter().find(|a| a.path == *path) {
                 Some(agent) => stop_agent(agent, &places.home, places.is_real()),
@@ -545,6 +570,15 @@ mod tests {
     }
 
     const AT_LOGIN: &str = "<key>RunAtLoad</key><true/>";
+
+    /// These lists belong to the Mac, not to a folder that merely looks like a home.
+    #[test]
+    fn recent_items_of_another_home_stay() {
+        let h = Home::new();
+        let works = vec![Work::Forget(Recent::Apps, "a".into()), Work::Forget(Recent::Downloads, "b".into())];
+        let out = tune(works, &Startup::default(), &h.0, &Machine::default(), "", &Progress::default(), 0);
+        assert!(out.done.is_empty() && out.failed.len() == 2 && out.failed.iter().all(|f| f.1 == WorkError::OtherHome));
+    }
 
     #[test]
     fn agents_go_by_their_app() {

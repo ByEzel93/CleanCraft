@@ -2,7 +2,7 @@
 use crate::i18n::{fill, tr};
 use crate::pages::Page;
 use buton3d::Icon;
-use buton3d::pages::{Group, Item, Node, Slice, thousands};
+use buton3d::pages::{Family as Sort, Group, Item, Node, Shelf, Slice, thousands};
 use cleancraft_core::apps::Holds;
 use cleancraft_core::clutter::FileKind;
 use cleancraft_core::clutter::OLD;
@@ -12,8 +12,8 @@ use cleancraft_core::startup::{Starts, Task};
 use cleancraft_core::tabs::{Fate, host};
 use cleancraft_core::{Category, Safety};
 use cleancraft_engine::{
-    About, Agent, Chore, Cleaned, Drive, Flaw, Freed, Grant, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape, Startup, Tab, Tabs, Take,
-    Update, Work,
+    About, Agent, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape, Startup, Tab, Tabs,
+    Take, Update, Work, is_in_photos,
 };
 use egui::load::SizedTexture;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -98,7 +98,7 @@ fn clutter_kinds() -> [Kind; 5] {
         Kind {
             icon: Icon::Photo,
             name: tr("Similar Photos"),
-            note: tr("Pictures that look alike. The sharpest one with the most detail stays."),
+            note: tr("Pictures that look alike, also in the Photos app. The sharpest one with the most detail stays."),
             holds: &[Category::SimilarPhotos],
             found: tr("{} of Similar Photos Found"),
         },
@@ -394,15 +394,23 @@ fn belongings(parts: &Parts, home: &Path) -> String {
 
 /// A path as people write it.
 pub fn short(path: &Path, home: &Path) -> String {
+    if is_in_photos(path) {
+        return fill("{} in the Photos app", &[&path.file_name().unwrap_or_default().to_string_lossy()]);
+    }
     path.strip_prefix(home).map_or_else(|_| path.display().to_string(), |p| format!("~/{}", p.display()))
 }
 
 fn tip(path: &Path, home: &Path, more: &str) -> String {
-    format!("{}\n{more}{}", short(path, home), tr("Right-click to show it in Finder."))
+    let last =
+        if is_in_photos(path) { tr("Photos asks once more and keeps it for 30 days under Recently Deleted.") } else { tr("Right-click to show it in Finder.") };
+    format!("{}\n{more}{last}", short(path, home))
 }
 
 /// The folder a file lies in, to tell files with one name apart. The main folders have the name Finder gives them.
 fn folder(path: &Path, home: &Path) -> String {
+    if is_in_photos(path) {
+        return tr("Photos app").to_owned();
+    }
     let parent = path.parent().unwrap_or(home);
     if parent == home {
         return tr("Home Folder").to_owned();
@@ -490,6 +498,7 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
         for (tag, item) in report.items.iter().enumerate().filter(|(_, i)| kind.holds.contains(&i.category)) {
             let mut row = row(tag, item, home);
             row.picture = item.picture.as_ref().map(&mut picture);
+            row.no_file = item.is_in_photos();
             row.fits = fits(&item.path.file_name().unwrap_or_default().to_string_lossy(), item.usage.bytes, item.last_used, now);
             if let Some(kept) = &item.kept {
                 let next = sets.len() + 1;
@@ -500,6 +509,7 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
                     let place = format!("{} · {}", tr("Stays"), folder(&kept.path, home));
                     let mut stays = Item::new(kept.path.file_name().unwrap_or_default().to_string_lossy(), place, 0).locked();
                     stays.tip = tip(&kept.path, home, "");
+                    stays.no_file = is_in_photos(&kept.path);
                     stays.tag = report.items.len() + tag;
                     stays.set = set;
                     stays.picture = kept.picture.as_ref().map(&mut picture);
@@ -537,7 +547,11 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
         card.filters = filters();
         // In the order of `Favour::ALL`.
         card.sides = match kind.holds {
-            [Category::SimilarPhotos] => vec![tr("The oldest"), tr("The newest"), tr("The smallest"), tr("The largest")],
+            [Category::SimilarPhotos] => {
+                let kept = |i: &cleancraft_engine::Item| i.kept.as_ref().is_some_and(|k| is_in_photos(&k.path));
+                let outside = report.items.iter().any(|i| i.is_in_photos() || kept(i)).then(|| tr("Those Photos has too"));
+                [tr("The oldest"), tr("The newest"), tr("The smallest"), tr("The largest")].into_iter().chain(outside).collect()
+            }
             // Copies are equally large.
             [Category::Duplicates] => vec![tr("The oldest"), tr("The newest")],
             _ => Vec::new(),
@@ -776,7 +790,7 @@ pub fn works(found: &Startup) -> (Vec<Work>, Vec<PathBuf>) {
     let images = found.images.iter().map(|i| Work::Eject(i.volume.clone()));
     let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(everyones).collect();
     let file = |w: &Work| match w {
-        Work::Run(_) | Work::Revoke(..) | Work::Forget(_) | Work::Update(_) | Work::CloseTab(_) | Work::Erase(..) | Work::ForgetNetwork(_) => PathBuf::new(),
+        Work::Run(_) | Work::Revoke(..) | Work::Forget(..) | Work::Update(_) | Work::CloseTab(_) | Work::Erase(..) | Work::ForgetNetwork(_) => PathBuf::new(),
         Work::StopLogin(path) | Work::StopAgent(path) | Work::StopService(path) => path.clone(),
         Work::Eject(volume) => found.images.iter().find(|i| i.volume == *volume).map(|i| i.file.clone()).unwrap_or_default(),
     };
@@ -830,10 +844,21 @@ pub fn tabs_title(found: &Tabs) -> String {
 fn guarded_row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> Item {
     let mut row = row(tag, item, home);
     match item.parts.as_ref().and_then(|p| p.about.as_ref()) {
-        Some(About::Threat { name, .. }) => {
+        Some(About::Threat { name, altered, .. }) => {
             // It is there to be removed, not to make room.
             row.bytes = 0;
-            row.detail = if item.needs_password() { format!("{name} · {}", tr("Asks for your password")) } else { name.clone() };
+            row.detail = match (altered, name.as_str()) {
+                (false, _) => name.clone(),
+                (true, "") => tr("Altered app").to_owned(),
+                (true, _) => format!("{} · {name}", tr("Altered app")),
+            };
+            if *altered {
+                let by = if name.is_empty() { String::new() } else { format!("{}\n", fill("Signed by: {}", &[name])) };
+                row.tip = tip(&item.path, home, &format!("{}\n{by}", tr("Somebody changed this app after its maker had signed it, as cracked copies are.")));
+            }
+            if item.needs_password() {
+                row.detail = format!("{} · {}", row.detail, tr("Asks for your password"));
+            }
         }
         Some(About::Trace { browser, trace, profiles, entries }) => {
             let (name, loss) = trace_text(browser, *trace, true);
@@ -925,10 +950,63 @@ fn weak(weak: Weak, tag: usize) -> Item {
 /// What the rows of the Protection page do that aren't files, and the app to show for each. Their tags begin at [`TASKS`].
 pub fn guards(found: &Protection) -> Vec<(Work, PathBuf)> {
     let grants = found.grants.iter().map(|g| (Work::Revoke(g.client.clone(), g.rights.clone()), g.app.clone().unwrap_or_default()));
-    let recents = found.recents.iter().map(|(list, _)| Work::Forget(*list));
+    let entries = found.recents.iter().flat_map(|(list, entries)| entries.iter().map(move |e| (*list, e)));
+    let recents = entries.map(|(list, e)| (Work::Forget(list, e.key.clone()), if has_file(list, e) { PathBuf::from(&e.place) } else { PathBuf::new() }));
     let scraps = found.scraps.iter().map(|s| Work::Erase(s.browser.id, s.trace));
     let networks = found.networks.iter().map(|n| Work::ForgetNetwork(n.clone()));
-    grants.chain(recents.chain(scraps).chain(networks).map(|work| (work, PathBuf::new()))).collect()
+    grants.chain(recents).chain(scraps.chain(networks).map(|work| (work, PathBuf::new()))).collect()
+}
+
+/// Whether there is something to show of a recent item.
+fn has_file(list: Recent, entry: &Entry) -> bool {
+    matches!(list, Recent::Documents | Recent::Apps) && entry.place.starts_with('/')
+}
+
+/// What was opened last and where downloads came from, one by one.
+fn recents(found: &Protection, mut tag: impl FnMut() -> usize, home: &Path) -> Group {
+    let mut families = Vec::new();
+    let mut rows = Vec::new();
+    for (list, entries) in &found.recents {
+        let menu = tr("From the Apple menu. The files and apps themselves stay.");
+        let family = match list {
+            Recent::Documents => Sort::new(Icon::Paper, tr("Recent documents"), menu),
+            Recent::Apps => Sort::new(Icon::Apps, tr("Recent apps"), menu),
+            Recent::Servers => Sort::new(Icon::Globe, tr("Recent servers"), menu),
+            Recent::Downloads => {
+                let note = tr("macOS notes where every download came from, even when the file is long gone. The files themselves stay.");
+                Sort::new(Icon::Down, tr("Download history"), note)
+            }
+        };
+        rows.extend(entries.iter().map(|e| {
+            let mut row = Item::new(&*e.name, "", 0).unpicked();
+            row.no_file = !has_file(*list, e);
+            row.detail = if row.no_file { e.by.clone() } else { folder(Path::new(&e.place), home) };
+            row.tip = if row.no_file { e.place.clone() } else { tip(Path::new(&e.place), home, "") };
+            row.date = e.time;
+            row.family = families.len();
+            row.tag = tag();
+            row
+        }));
+        families.push(family);
+    }
+    let note = tr("Clear the traces of what you opened last and where you downloaded from.");
+    let mut card = Group::new(Icon::Clock, tr("Recent Items"), note, tr("Clear"), rows)
+        .unit(tr("entries"))
+        .counted(tr("{} Recent Item Found"), tr("{} Recent Items Found"));
+    if !families.is_empty() {
+        card.shelves = vec![Shelf::new(tr("Recent Items"), note, families)];
+    }
+    card
+}
+
+/// What to do about the threats that were found.
+pub(crate) fn threat_note(items: &[cleancraft_engine::Item]) -> &'static str {
+    let mut threats = items.iter().filter(|i| i.category == Category::Threats);
+    if threats.any(cleancraft_engine::Item::selected_by_default) {
+        tr("Remove these soon to stay safe.")
+    } else {
+        tr("Somebody changed these apps after their makers had signed them. Remove what you don't trust.")
+    }
 }
 
 /// The Protection page's cards.
@@ -940,7 +1018,7 @@ pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group
         *malware = malware.clone().unit(tr("threats")).counted(tr("{} Threat Found"), tr("{} Threats Found"));
         malware.note = match found.checked {
             None => tr("The malware rules of macOS couldn't be read, so nothing was checked.").to_owned(),
-            Some(_) if !malware.items.is_empty() => tr("Remove these soon to stay safe.").to_owned(),
+            Some(_) if !malware.items.is_empty() => threat_note(&report.items).to_owned(),
             Some(files) => fill("{} files compared with the malware rules of macOS. None of them is a threat.", &[&thousands(files as u64)]),
         };
     }
@@ -953,30 +1031,7 @@ pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group
     cards.push(
         Group::new(Icon::Lock, tr("App Permissions"), note, "", grants).unit(tr("apps")).counted(tr("{} App With Permissions"), tr("{} Apps With Permissions")),
     );
-    let recent = |(list, count): &(Recent, usize)| {
-        let name = match list {
-            Recent::Documents => tr("Recent documents"),
-            Recent::Apps => tr("Recent apps"),
-            Recent::Servers => tr("Recent servers"),
-            Recent::Downloads => tr("Download history"),
-        };
-        let mut row = Item::new(name, fill("{} entries", &[&count.to_string()]), 0).unpicked();
-        row.tip = match list {
-            Recent::Downloads => tr("macOS notes where every download came from, even when the file is long gone. The files themselves stay."),
-            _ => tr("Empties the list in the Apple menu. The files and apps themselves stay."),
-        }
-        .to_owned();
-        row.no_file = true;
-        row.tag = tag();
-        row
-    };
-    let recents = found.recents.iter().map(recent).collect();
-    let note = tr("Clear the traces of what you opened last and where you downloaded from.");
-    cards.push(
-        Group::new(Icon::Clock, tr("Recent Items"), note, tr("Clear"), recents)
-            .unit(tr("lists"))
-            .counted(tr("{} List of Recent Items"), tr("{} Lists of Recent Items")),
-    );
+    cards.push(recents(found, &mut tag, home));
     if let Some(browsers) = cards.get_mut(1) {
         browsers.items.extend(found.scraps.iter().map(|s| scrap(s, tag())));
         // Everything of one browser together, in the order of the browsers.

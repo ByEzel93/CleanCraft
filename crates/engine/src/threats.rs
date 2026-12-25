@@ -313,9 +313,7 @@ pub(crate) fn compare(files: &[PathBuf], rules: &Rules, home: &Path, progress: &
         None => rules.name(file),
     };
     let look = |file: &PathBuf| {
-        if let Some(name) = file.file_name() {
-            progress.look_at(&name.to_string_lossy());
-        }
+        progress.look_at(&file.to_string_lossy());
         let before = length(file);
         let mark = Known::mark(file).filter(|_| !progress.is_stopped());
         let new = mark.filter(|m| !known.marks.contains(m));
@@ -375,27 +373,32 @@ fn piece(path: &Path, walker: &Walker) -> Option<(Piece, crate::Usage)> {
     Some((piece, usage))
 }
 
-/// One item for each threat, with what starts it.
-pub(crate) fn items(hits: Vec<(PathBuf, String)>, places: &Places, machine: &Machine, walker: &Walker) -> Vec<Item> {
-    let mut threats: BTreeMap<PathBuf, String> = BTreeMap::new();
+/// One item for each threat, with what starts it. `altered` are apps that somebody changed, and who signed them since:
+/// nobody knows anything bad of them, so a person has to choose them.
+pub(crate) fn items(hits: Vec<(PathBuf, String)>, altered: Vec<(PathBuf, String)>, places: &Places, machine: &Machine, walker: &Walker) -> Vec<Item> {
+    let mut threats: BTreeMap<PathBuf, (String, bool)> = BTreeMap::new();
     for (file, name) in hits {
-        threats.entry(whole(&file).to_path_buf()).or_insert(name);
+        threats.entry(whole(&file).to_path_buf()).or_insert((name, false));
+    }
+    for (app, by) in altered {
+        threats.entry(app).or_insert((by, true));
     }
     let [own, everyones] = if threats.is_empty() { Default::default() } else { recipes(places) };
-    let item = |(path, name): (&PathBuf, &String)| {
+    let item = |(path, (name, altered)): (&PathBuf, &(String, bool))| {
         let starts = |(file, recipe): &&(PathBuf, Recipe)| file == path || recipe.words.iter().any(|w| Path::new(w).starts_with(path));
         let agents: Vec<_> = own.iter().filter(starts).collect();
         let (Piece { root, id, .. }, mut sum) = piece(path, walker)?;
         // A file that starts it may be a threat of its own.
         let with: Vec<_> = agents.iter().filter(|(file, _)| !threats.contains_key(file)).filter_map(|(file, _)| piece(file, walker)).collect();
         sum = with.iter().fold(sum, |sum, (_, u)| sum.merge(*u));
-        let about = About::Threat { name: name.clone(), agents: agents.iter().map(|(_, r)| r.label.clone()).filter(|_| places.is_real()).collect() };
+        let agents = agents.iter().map(|(_, r)| r.label.clone()).filter(|_| places.is_real()).collect();
+        let about = About::Threat { name: name.clone(), agents, altered: *altered };
         Some(Item {
             path: path.clone(),
             root,
             label: path.file_name()?.to_string_lossy().into_owned(),
             category: Category::Threats,
-            safety: Safety::Safe,
+            safety: if *altered { Safety::Review } else { Safety::Safe },
             in_use: machine.uses(path),
             usage: sum,
             id,
@@ -461,7 +464,7 @@ pub(crate) mod tests {
         fn threats(&self, look: Look) -> Vec<Item> {
             let (rules, walker) = (Rules::from_text(MADE_UP).unwrap(), Walker::default());
             let (files, _) = gather(&self.0, look, &walker.progress);
-            items(compare(&files, &rules, &self.0.home, &walker.progress, || {}), &self.0, &Machine::default(), &walker)
+            items(compare(&files, &rules, &self.0.home, &walker.progress, || {}), Vec::new(), &self.0, &Machine::default(), &walker)
         }
     }
 
@@ -531,7 +534,7 @@ pub(crate) mod tests {
         let parts = quick[0].parts.as_ref().unwrap();
         assert_eq!(parts.with.iter().map(|p| &p.path).collect::<Vec<_>>(), [&starter]);
         // Nothing of a made-up home is known to macOS, so there is nothing to stop.
-        assert_eq!(parts.about, Some(About::Threat { name: "TEST.HARMLESS".into(), agents: Vec::new() }));
+        assert_eq!(parts.about, Some(About::Threat { name: "TEST.HARMLESS".into(), agents: Vec::new(), altered: false }));
         assert_eq!(names(&home.threats(Look { mail: true, ..Look::default() })), ["Bad.app", "run", "invoice.command"]);
         assert_eq!(names(&home.threats(Look { depth: Depth::Deep, ..Look::default() })), ["Bad.app", "tool", "run", "invoice.command"]);
     }
@@ -582,9 +585,26 @@ pub(crate) mod tests {
             .spawn()
             .unwrap();
         let walker = Walker::default();
-        let item = items(vec![(program.clone(), "X".into())], &home.0, &Machine::default(), &walker).remove(0);
+        let item = items(vec![(program.clone(), "X".into())], Vec::new(), &home.0, &Machine::default(), &walker).remove(0);
         stop(&item);
         assert!(child.try_wait().unwrap().is_some(), "still running");
+    }
+
+    /// An app that somebody changed isn't known to be bad, so only a person chooses it.
+    #[test]
+    fn an_altered_app_is_shown_but_not_chosen() {
+        let home = tempfile::tempdir().unwrap();
+        let places = Places::of(home.path().canonicalize().unwrap());
+        let [paint, bad] = ["Paint.app", "Bad.app"].map(|name| places.home.join("Applications").join(name));
+        for app in [&paint, &bad] {
+            std::fs::create_dir_all(app.join("Contents")).unwrap();
+            std::fs::write(app.join("Contents/run"), "x").unwrap();
+        }
+        let altered = [&paint, &bad].map(|app| (app.clone(), "Somebody".to_owned())).to_vec();
+        // Known malware stays what it is.
+        let found = items(vec![(bad.join("Contents/run"), "X".into())], altered, &places, &Machine::default(), &Walker::default());
+        let rows: Vec<_> = found.iter().map(|i| (i.label.as_str(), i.selected_by_default(), i.removable())).collect();
+        assert_eq!(rows, [("Bad.app", true, true), ("Paint.app", false, true)]);
     }
 
     #[test]

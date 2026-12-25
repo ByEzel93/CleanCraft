@@ -1,7 +1,7 @@
 //! The Cleanup page's cards with the kinds of files on them, and Smart Care's cards, which bring the pages together.
 use crate::i18n::{fill, tr};
 use crate::pages::Page;
-use crate::results::{TASKS, chore, guarded_rows, kinds, rows, update};
+use crate::results::{TASKS, chore, guarded_rows, kinds, rows, threat_note, update};
 use buton3d::Icon;
 use buton3d::pages::{Family, Group, Headline, Item, Shelf, size_text};
 use cleancraft_core::Category;
@@ -104,7 +104,7 @@ fn cleanup(report: &Report, home: &Path) -> Group {
 fn protection(report: &Report, home: &Path) -> Group {
     let threats = guarded_rows(report, home, &[Category::Threats]);
     let mut card = Group::new(Icon::Shield, Page::Protection.label(), tr("to remove"), "", threats).unit(tr("threats"));
-    card.shelves = vec![Shelf::new("", "", vec![Family::new(Icon::Bug, tr("Malware"), tr("Remove these soon to stay safe."))])];
+    card.shelves = vec![Shelf::new("", "", vec![Family::new(Icon::Bug, tr("Malware"), threat_note(&report.items))])];
     let none =
         if report.unchecked { [tr("Not checked"), tr("macOS's malware rules couldn't be read")] } else { [tr("No threats"), tr("none found on this Mac")] };
     card.headline = Headline::count(none, tr("{} threat"), tr("{} threats"));

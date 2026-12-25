@@ -1,5 +1,6 @@
 //! The session and its commands. Front ends read the session and change it only through
 //! [`Session::dispatch`], so a window and a script can do the same things.
+use crate::album::is_in_photos;
 use crate::apps::Take;
 use crate::apps::{self, Online};
 use crate::autostart;
@@ -113,6 +114,7 @@ pub enum Command {
     StartAtLogin(bool),
     /// Opens the page of System Settings where people allow one app to remove others.
     OpenAppManagement,
+    OpenPhotosAccess,
     /// Opens the page of System Settings that lists what starts by itself.
     OpenLoginItems,
     /// Opens the page of System Settings where this protection is switched on.
@@ -126,20 +128,26 @@ pub enum Favour {
     Newest,
     Smallest,
     Largest,
+    /// Files that the Photos app has too. Sets without a picture in there are left alone.
+    OutsidePhotos,
 }
 
 impl Favour {
-    pub const ALL: [Self; 4] = [Self::Oldest, Self::Newest, Self::Smallest, Self::Largest];
+    pub const ALL: [Self; 5] = [Self::Oldest, Self::Newest, Self::Smallest, Self::Largest, Self::OutsidePhotos];
 
-    /// The one with the highest number stays.
-    fn worth(self, path: &Path) -> Option<i64> {
-        let meta = path.symlink_metadata().ok()?;
-        let size = i64::try_from(meta.size()).unwrap_or(i64::MAX);
+    /// The one with the highest number stays. `known` is what the scan saw of a picture in Photos.
+    fn worth(self, path: &Path, known: Option<Usage>) -> Option<i64> {
+        let (size, time) = match known {
+            Some(usage) => (usage.bytes, usage.newest),
+            None => path.symlink_metadata().ok().map(|m| (m.size(), m.mtime()))?,
+        };
+        let size = i64::try_from(size).unwrap_or(i64::MAX);
         Some(match self {
-            Self::Oldest => meta.mtime(),
-            Self::Newest => -meta.mtime(),
+            Self::Oldest => time,
+            Self::Newest => -time,
             Self::Smallest => size,
             Self::Largest => -size,
+            Self::OutsidePhotos => i64::from(is_in_photos(path)),
         })
     }
 }
@@ -189,10 +197,15 @@ impl Results {
         let items = &mut self.report.items;
         let Some(item) = items.iter().find(|i| i.path == path).cloned() else { return };
         let Some(before) = item.kept.clone().filter(|k| k.free) else { return };
-        let Ok(meta) = before.path.symlink_metadata() else { return };
-        // Two equal folders are equally large.
-        let usage = if meta.is_file() { Usage { bytes: meta.blocks() * 512, files: 1, newest: meta.mtime(), ..Usage::default() } } else { item.usage };
-        let stays = Kept { path: item.path.clone(), id: item.id, picture: item.picture.clone(), free: true };
+        let usage = match (before.usage, before.path.symlink_metadata()) {
+            (Some(usage), _) => usage,
+            (None, Ok(meta)) if meta.is_file() => Usage { bytes: meta.blocks() * 512, files: 1, newest: meta.mtime(), ..Usage::default() },
+            // Two equal folders are equally large.
+            (None, Ok(_)) => item.usage,
+            (None, Err(_)) => return,
+        };
+        let known = item.is_in_photos().then_some(item.usage);
+        let stays = Kept { path: item.path.clone(), id: item.id, picture: item.picture.clone(), free: true, usage: known };
         for other in items.iter_mut().filter(|i| i.kept.as_ref().is_some_and(|k| k.path == before.path)) {
             other.kept = Some(stays.clone());
             if other.path == path {
@@ -218,26 +231,29 @@ impl Results {
 
     /// Selects all but one of each set in this category. Where the one that stays can't go, the set is left alone.
     fn favour(&mut self, category: Category, favour: Favour) {
-        let mut sets: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+        type Known = (PathBuf, Option<Usage>);
+        let mut sets: BTreeMap<PathBuf, (Option<Usage>, Vec<Known>)> = BTreeMap::new();
         for item in self.report.items.iter().filter(|i| i.category == category) {
             self.selected.remove(&item.path);
             if let Some(kept) = item.kept.as_ref().filter(|k| k.free) {
-                sets.entry(kept.path.clone()).or_default().push(item.path.clone());
+                let (_, extras) = sets.entry(kept.path.clone()).or_insert_with(|| (kept.usage, Vec::new()));
+                extras.push((item.path.clone(), item.is_in_photos().then_some(item.usage)));
             }
         }
-        for (kept, extras) in sets {
-            let Some(mut most) = favour.worth(&kept) else { continue };
+        for (kept, (known, extras)) in sets {
+            let Some(mut most) = favour.worth(&kept, known) else { continue };
             let mut stays = &kept;
-            for path in &extras {
+            for (path, known) in &extras {
                 // Among equals the one stays that was chosen by the scan.
-                if let Some(worth) = favour.worth(path).filter(|w| *w > most) {
+                if let Some(worth) = favour.worth(path, *known).filter(|w| *w > most) {
                     (most, stays) = (worth, path);
                 }
             }
             if *stays != kept {
                 self.keep_instead(stays);
             }
-            let goes = |i: &&Item| i.removable() && i.kept.as_ref().is_some_and(|k| k.path == *stays);
+            let outside = |i: &Item| favour != Favour::OutsidePhotos || is_in_photos(stays) && !i.is_in_photos();
+            let goes = |i: &&Item| i.removable() && outside(i) && i.kept.as_ref().is_some_and(|k| k.path == *stays);
             self.selected.extend(self.report.items.iter().filter(goes).map(|i| i.path.clone()));
         }
     }
@@ -519,6 +535,7 @@ impl Session {
             }
             Command::OpenDiskAccess => self.open(&[OsStr::new("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")]),
             Command::OpenAppManagement => self.open(&[OsStr::new("x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles")]),
+            Command::OpenPhotosAccess => self.open(&[OsStr::new("x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")]),
             Command::OpenLoginItems => self.open(&[OsStr::new("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")]),
             Command::OpenProtection(weak) => self.open(&[OsStr::new(match weak {
                 Weak::Updates => "x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
@@ -795,7 +812,10 @@ impl Session {
                 self.protection.grants.retain(|g| !tuned.done.iter().any(|w| matches!(w, Work::Revoke(client, _) if *client == g.client)));
                 self.protection.scraps.retain(|s| !tuned.done.contains(&Work::Erase(s.browser.id, s.trace)));
                 self.protection.networks.retain(|n| !tuned.done.contains(&Work::ForgetNetwork(n.clone())));
-                self.protection.recents.retain(|(list, _)| !tuned.done.contains(&Work::Forget(*list)));
+                for (list, entries) in &mut self.protection.recents {
+                    entries.retain(|e| !tuned.done.contains(&Work::Forget(*list, e.key.clone())));
+                }
+                self.protection.recents.retain(|(_, entries)| !entries.is_empty());
                 self.tuned = Some(tuned);
                 self.phase = Phase::Ready;
             }
@@ -984,6 +1004,8 @@ impl Session {
 /// The name of a threat.
 fn threat(item: &Item) -> Option<String> {
     match item.parts.as_ref()?.about.as_ref()? {
+        // Of a changed app the name only says who signed it.
+        About::Threat { altered: true, .. } => Some(item.label.clone()),
         About::Threat { name, .. } => Some(name.clone()),
         About::Trace { .. } | About::Cloud { .. } | About::Shot(_) | About::Brought(_) => None,
     }
@@ -1052,6 +1074,55 @@ mod tests {
         assert_eq!(goes(Favour::Newest), ["bill 2.pdf", "bill.pdf"]);
         // All are equally large, so nothing changes places.
         assert_eq!(goes(Favour::Largest), ["bill 2.pdf", "bill.pdf"]);
+    }
+
+    /// Pictures in the Photos app have no file, so what the scan saw of them counts.
+    #[test]
+    fn pictures_in_photos_trade_places_with_files() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap();
+        let mut s = Session::new(home.clone(), || {});
+        let held = |id: &str| crate::album::Asset::place(id, "IMG.HEIC");
+        let look = |bytes| Usage { bytes, files: 1, newest: 50, ..Usage::default() };
+        let mut item = |path: PathBuf, kept: PathBuf| {
+            for file in [&path, &kept].into_iter().filter(|p| !is_in_photos(p)) {
+                std::fs::write(file, vec![1; 9000]).unwrap();
+            }
+            let id = |p: &Path| crate::album::identity(p).unwrap_or(crate::remove::FileId { dev: 0, ino: 1 });
+            let usage = is_in_photos(&kept).then(|| look(70_000));
+            let kept = Kept { id: id(&kept), path: kept, picture: None, free: true, usage };
+            s.clutter.report.items.push(Item {
+                label: path.file_name().unwrap().to_str().unwrap().to_owned(),
+                root: path.parent().unwrap().to_owned(),
+                id: id(&path),
+                category: Category::SimilarPhotos,
+                safety: Safety::Review,
+                in_use: false,
+                usage: look(if is_in_photos(&path) { 60_000 } else { 9000 }),
+                kept: Some(kept),
+                last_used: None,
+                picture: None,
+                parts: None,
+                path,
+            });
+        };
+        item(home.join("export.jpg"), held("a"));
+        item(home.join("one.jpg"), home.join("two.jpg"));
+        item(held("b"), home.join("large.jpg"));
+        let mut goes = |favour| {
+            s.dispatch(Command::Favour(Category::SimilarPhotos, favour));
+            let mut all: Vec<_> = s.selected(Part::Clutter).map(|i| (i.path.clone(), i.usage.bytes > 50_000)).collect();
+            all.sort();
+            all
+        };
+        // Only files go, and the set that Photos knows nothing about is left alone.
+        assert_eq!(goes(Favour::OutsidePhotos), [(home.join("export.jpg"), false), (home.join("large.jpg"), false)]);
+        assert_eq!(goes(Favour::Largest), [(held("a"), true), (held("b"), true), (home.join("one.jpg"), false)]);
+        // Nobody but the app can ask Photos, so here they count as gone, and the files stay where they are.
+        let chosen: Vec<Item> = s.selected(Part::Clutter).filter(|i| i.is_in_photos()).cloned().collect();
+        let out = clean_and_run(chosen, &[], &Machine::default(), "", &crate::Progress::default());
+        assert!(out.moved.is_empty() && out.failed.len() == 2 && out.failed.iter().all(|f| f.1 == crate::remove::RemoveError::Gone));
+        assert!(home.join("export.jpg").exists());
     }
 
     #[test]

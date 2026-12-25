@@ -52,7 +52,7 @@ Changes made while moving the design into the app:
 | 1 | Cleanup | caches, logs, developer and AI leftovers, installer images, mail attachments, old device backups, damaged settings, orphaned launch agents | Full Disk Access for some folders | working |
 | 2 | Disk map | folder sizes as a tree, removing what was picked in it | the module 1 walker | working; system folders are only shown |
 | 3 | Apps | uninstall with leftovers, updates | App Management; code signatures, Spotlight | working |
-| 4 | My files | large and old files, duplicates, similar pictures, old downloads | `sips`, Spotlight | working; pictures inside the Photos library are not looked at |
+| 4 | My files | large and old files, duplicates, similar pictures, old downloads | `sips`, Spotlight, PhotoKit | working, the pictures in the Photos app included |
 | 5 | Startup | login and background items, maintenance tasks | an administrator's password for some tasks | working; items that apps start from inside themselves are only listed |
 | 6 | Safety | malware scan, browser traces, app permissions, recent items, protections that are off | Full Disk Access for some lists | working; there is no live watching, macOS does that itself |
 | 7 | Cloud drives | large files in cloud drives, copies that also take room on the Mac | the cloud's app, or iCloud | working; clouds without an app on this Mac are not reached |
@@ -155,6 +155,11 @@ Decisions behind this:
   one that stays, so a chain of small changes can't join different pictures. The limits were set with 374 real pictures:
   different screenshots of one page reached a match of 0.92, the same thing began at 0.95. A picture from before and one
   from after a retouch still count as similar, which is why nothing is selected.
+- **Pictures in the Photos app** (`crates/engine/src/album.rs`) are compared with each other and with the files, as in
+  CleanMyMac. macOS asks the person during the first scan. Only the small previews on this Mac are read: nothing is
+  downloaded from iCloud, and hidden pictures and the rest of a burst are left out. A picture with a heart is never
+  offered. Of equally good ones the one in Photos stays. "Those Photos has too" selects only files. They are looked at
+  when the home folder or Pictures is searched, and only by the app: the command line has no name macOS could ask for.
 - **The one that stays** is shown above the others and can't be ticked. It is checked again right before the move.
 
 A scan does not note its own reading of files, except that `sips` leaves the date of reading on pictures.
@@ -264,7 +269,8 @@ What it knows is in `crates/core/src/protection.rs`. The work is in `crates/engi
 | Browser data | deletes entries from the browsers' databases | moves whole files to the Trash, only while the browser is closed |
 | Saved passwords, autofill | can be deleted | never touched, and neither are bookmarks and cards |
 | App permissions | reads macOS's list, resets with `tccutil` | the same |
-| Recent items | empties the lists | the same, and the history of downloads that macOS keeps in `QuarantineEventsV2` and shows nowhere |
+| Altered apps | calls some of them "Cracked Software" | every app in the app folders that carries its maker's papers under somebody else's signature |
+| Recent items | each entry, or all | the same, and the history of downloads that macOS keeps in `QuarantineEventsV2` and shows nowhere |
 | Wi-Fi networks | lists them, removing needs System Settings | left out |
 | Protections of macOS that are off | – | firewall, FileVault, Gatekeeper, System Integrity Protection, security updates |
 
@@ -277,9 +283,14 @@ What it knows is in `crates/core/src/protection.rs`. The work is in `crates/engi
 - **Quick the second time.** Files that were found harmless are remembered in
   `~/Library/Application Support/CleanCraft/harmless.txt` as fingerprints of their number on the disk, length and time of
   the last change, without names. New rules start the list anew.
+- **Altered apps** (`altered.rs`). Whoever patches a program breaks its maker's signature and has to sign it again. An app
+  is listed when it still has what only a maker's signature brings (Apple's stapled note, a receipt of the App Store or
+  a provisioning profile) while Apple knows nothing of who signed it now. No list of names is needed. On the test Mac
+  this found two, one of which CleanMyMac didn't name. That says who touched the app, not that it is harmful: nothing is
+  selected. A cracked copy without any of these papers, or a program changed without a new signature, isn't noticed.
 - **Removing a threat.** The app it belongs to goes as a whole. First macOS is told not to start it any more and what
-  runs of it is ended; the files that start it go to the Trash with it. What only an administrator can remove is shown,
-  but can't be ticked. Threats are the only thing on the page that is selected.
+  runs of it is ended; the files that start it go to the Trash with it. What only an administrator can remove goes
+  with the password macOS asks for. Known malware is the only thing on the page that is selected.
 - **Browser data.** One line for each browser and kind, over all its profiles. Firefox keeps its history in one file with
   the bookmarks, so it isn't offered.
 - **Permissions.** From macOS 27 on, the list for the camera, the microphone and folders can no longer be read, so the page
@@ -336,6 +347,8 @@ about that only names and texts are known:
    which macOS keeps where nothing can be moved, and the local copy of a file that a [cloud](#cloud) surely has. The
    question before says how much that is. In the command line, `clean` leaves the Trash alone without `--empty-trash`.
    What lies in the Trash isn't counted again as cleaned space: that was done when it was moved there.
+   Pictures in the Photos app are deleted by that app, all in one go: macOS asks the person once more, and they lie
+   under "Recently Deleted" for 30 days. With iCloud Photos they disappear from the other devices too.
 3. An item must lie inside its rule's folder, reached without a symlink.
 4. Right before the move its device and inode must still match the scan.
 5. Threats are stopped, not spared, when they run. Apart from them, files in use and anything a person may want are never selected by themselves. Caches and logs of running apps are, but what an app may write to stays. On the Disk Map
