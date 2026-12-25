@@ -535,9 +535,15 @@ impl Hand<'_> {
                 self.write(x + FACT, y, w - FACT, text, st.r(12.0), NOTE_PITCH, GREY);
             }
             Line::State { key, good, text, button } => {
-                let (tone, icon) = if *good { (hex(0x5BC36B), Icon::Check) } else { (hex(0xF2A93B), Icon::Info) };
-                self.p.ui.painter().circle_filled(self.p.o + vec2(x + 8.0, y + ROW / 2.0), 8.0, color(tone));
-                self.p.icon(x + 8.0, y + ROW / 2.0, 12.0, icon, Some([1.0; 3]));
+                let (paint, middle) = (self.p.ui.painter(), self.p.o + vec2(x + 8.0, y + ROW / 2.0));
+                paint.circle_filled(middle, 8.0, color(if *good { hex(0x5BC36B) } else { hex(0xF2A93B) }));
+                if *good {
+                    self.p.icon(x + 8.0, y + ROW / 2.0, 12.0, Icon::Check, Some([1.0; 3]));
+                } else {
+                    // Ünlem: bir çubuk ve altında bir nokta.
+                    paint.rect_filled(Rect::from_center_size(middle - vec2(0.0, 1.5), vec2(2.0, 6.0)), 1.0, Color32::WHITE);
+                    paint.circle_filled(middle + vec2(0.0, 3.8), 1.2, Color32::WHITE);
+                }
                 self.write(x + 24.0, y + 1.0, w - 24.0, text, st.m(14.0), NAME_PITCH, INK);
                 if !button.is_empty() {
                     let left = x + 24.0 + self.p.width(text, st.m(14.0)).min(w - 24.0) + 14.0;
