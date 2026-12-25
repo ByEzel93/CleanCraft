@@ -850,3 +850,4 @@ It says so itself. Back up your files now, and have the disk replaced.	Bunu disk
 Failing disk	Bozulan disk
 The disk itself warns that it may break soon.	Disk yakında bozulabileceğini kendisi haber veriyor.
 macOS notes where every download came from, even when the file is long gone. The files themselves stay.	macOS her indirmenin nereden geldiğini not eder, dosya çoktan silinmiş olsa bile. Dosyaların kendisi kalır.
+Homebrew still counts it as installed	Homebrew hâlâ kurulu sanıyor

@@ -208,6 +208,9 @@ The rules are in `crates/core/src/apps.rs`, the scan in `crates/engine/src/apps.
   goes first; if it can't, its files stay too. What an earlier app left is moved piece by piece.
 - **What stays.** Files in `/Library` that belong to an app need an administrator, so they are only listed. Apps that an
   administrator installed can't be picked; Finder asks for the password. Of Apple's own apps only the app itself goes.
+- **Homebrew.** It notes each app it installed in `Caskroom`. As long as the note is there, the next upgrade brings a
+  removed app back. So the note goes with the app, and the note of an app that is gone is listed as left behind. It
+  stays when only the app's files go, when the cask has another app, and when one of its commands is linked in `bin`.
 - **App Management.** macOS asks once whether CleanCraft may remove other apps. If it was refused, the bell leads to
   the setting.
 - **Going online.** A scan of this page does, and one of Smart Care, unless it leaves the apps out in the settings. The

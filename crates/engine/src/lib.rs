@@ -2,6 +2,7 @@
 mod apps;
 mod autostart;
 mod browsers;
+mod casks;
 mod cleanup;
 mod clutter;
 mod commands;

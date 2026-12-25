@@ -1,5 +1,6 @@
 //! The installed apps with the files that go with them, what removed apps left behind, and newer versions.
 //! Scanning only looks.
+use crate::casks::{self, Cask};
 use crate::cleanup::{self, Item, Report};
 use crate::machine::{Machine, Noted, Places, app_dates, ask_all, opened};
 use crate::plugins;
@@ -65,7 +66,12 @@ pub enum Take {
 impl Parts {
     /// Whether this piece goes along.
     pub(crate) fn takes(&self, piece: &Piece) -> bool {
-        self.take != Take::KeepData || piece.holds != Holds::Data
+        match self.take {
+            Take::Everything => true,
+            // While the app is there, Homebrew has to know about it.
+            Take::OnlyFiles => !casks::is_room(&piece.root),
+            Take::KeepData => piece.holds != Holds::Data,
+        }
     }
 }
 
@@ -465,7 +471,7 @@ fn written(piece: &Piece, usage: &Usage) -> Option<i64> {
         let name = piece.path.file_name()?.to_str()?;
         return Some(piece.path.join(format!("Data/Library/Preferences/{name}.plist")).symlink_metadata().ok()?.mtime());
     }
-    let shared = piece.root.ends_with("Library/Group Containers") || piece.root.ends_with("Library/Application Scripts");
+    let shared = casks::is_room(&piece.root) || piece.root.ends_with("Library/Group Containers") || piece.root.ends_with("Library/Application Scripts");
     Some(usage.newest).filter(|newest| !shared && *newest > 0)
 }
 
@@ -536,6 +542,11 @@ fn belongings(places: &Places, apps: &[App], known: &Known, shelves: &[(&'static
     all
 }
 
+/// What Homebrew knows about an app.
+fn note(cask: &Cask) -> Found {
+    Found { path: cask.folder.clone(), root: cask.room.clone(), holds: Holds::Settings }
+}
+
 /// The apps with a newer version that CleanCraft can put in place itself, for Smart Care.
 pub(crate) fn newer(places: &Places, progress: &Progress) -> Vec<Update> {
     let candidates: Vec<Candidate> = installed(places).into_iter().filter_map(|a| a.update).collect();
@@ -549,7 +560,12 @@ pub fn scan(places: &Places, machine: &Machine, walker: &Walker, now: i64, onlin
     let apps = installed(places);
     let ((shelves, blocked), known) = rayon::join(|| shelves(&places.home), || known(places, &apps));
     let mut report = Report { blocked, ..Report::default() };
-    let own = belongings(places, &apps, &known, &shelves);
+    let mut own = belongings(places, &apps, &known, &shelves);
+    let casks = casks::all(places);
+    for (app, (with, _)) in apps.iter().zip(&mut own) {
+        // One that brought more apps stays for the others.
+        with.extend(casks.iter().filter(|c| c.apps.iter().all(|a| *a == app.path)).map(note));
+    }
     let candidates: Vec<Candidate> = apps.iter().filter_map(|a| a.update.clone()).filter(|_| online == Online::Updates).collect();
     let progress = &walker.progress;
     // What was left, the plug-ins and the installers are a step each.
@@ -568,6 +584,7 @@ pub fn scan(places: &Places, machine: &Machine, walker: &Walker, now: i64, onlin
         };
         report.items = all.into_par_iter().filter_map(look).collect();
         report.items.extend(scan.leftovers(&shelves, &known, now));
+        report.items.extend(casks.iter().filter_map(|c| scan.leftover(&c.orphan()?, &[note(c)], true, now)));
         progress.step();
         report.items.extend(plugins::scan(places, machine, walker));
         progress.step();
@@ -595,6 +612,16 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     const DAY: i64 = 24 * 60 * 60;
+
+    #[test]
+    fn homebrew_forgets_an_app_only_when_it_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = FileId::of(dir.path()).unwrap();
+        let note = Piece { path: "/opt/homebrew/Caskroom/tool".into(), root: "/opt/homebrew/Caskroom".into(), id, bytes: 1, holds: Holds::Settings };
+        let takes = |take| Parts { take, ..Parts::default() }.takes(&note);
+        assert_eq!([Take::Everything, Take::KeepData, Take::OnlyFiles].map(takes), [true, true, false]);
+        assert_eq!(written(&note, &Usage { newest: 50, ..Usage::default() }), None, "an upgrade doesn't mean that somebody used it");
+    }
 
     struct Home(Places, #[allow(dead_code)] tempfile::TempDir);
 
