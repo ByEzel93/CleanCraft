@@ -36,6 +36,8 @@ pub struct Look {
     pub archives: bool,
     /// What is in disk images.
     pub images: bool,
+    /// What iCloud and other cloud drives keep on this Mac.
+    pub clouds: bool,
 }
 
 pub struct Rules {
@@ -165,9 +167,13 @@ impl Search<'_> {
         }
     }
 
+    fn is_cloud(&self, folder: &Path) -> bool {
+        folder.strip_prefix(self.home).is_ok_and(|f| f == Path::new("Library/Mobile Documents") || f == Path::new("Library/CloudStorage"))
+    }
+
     /// Everything that can run in a folder and in the folders in it, down to `deeper` below it.
     fn files(&self, folder: &Path, deeper: usize) -> Vec<PathBuf> {
-        if self.progress.is_stopped() || folder.to_str().is_some_and(is_sealed) {
+        if self.progress.is_stopped() || folder.to_str().is_some_and(is_sealed) || (!self.look.clouds && self.is_cloud(folder)) {
             return Vec::new();
         }
         let (mut files, mut folders) = (Vec::new(), Vec::new());
@@ -275,6 +281,16 @@ pub(crate) fn inside(paths: &[PathBuf], places: &Places, progress: &Progress) ->
         _ => Vec::new(),
     };
     paths.iter().flat_map(files).collect()
+}
+
+/// A quick look by two threads, so that whoever works on the Mac doesn't notice.
+pub(crate) fn patrol(places: &Places, rules: &Rules) -> Vec<(PathBuf, String)> {
+    let look = || {
+        let progress = Progress::default();
+        let quick = Look { depth: Depth::Quick, clouds: true, ..Look::default() };
+        compare(&gather(places, quick, &progress).0, rules, &places.home, &progress, || {})
+    };
+    rayon::ThreadPoolBuilder::new().num_threads(2).build().map(|few| few.install(look)).unwrap_or_default()
 }
 
 /// Every file to compare, and the folders that stayed shut.
@@ -537,6 +553,9 @@ pub(crate) mod tests {
         assert_eq!(parts.about, Some(About::Threat { name: "TEST.HARMLESS".into(), agents: Vec::new(), altered: false }));
         assert_eq!(names(&home.threats(Look { mail: true, ..Look::default() })), ["Bad.app", "run", "invoice.command"]);
         assert_eq!(names(&home.threats(Look { depth: Depth::Deep, ..Look::default() })), ["Bad.app", "tool", "run", "invoice.command"]);
+        home.put("Library/Mobile Documents/com~apple~CloudDocs/cloudy.sh", BAD);
+        let deep = |clouds| names(&home.threats(Look { depth: Depth::Deep, clouds, ..Look::default() }));
+        assert!(!deep(false).contains(&"cloudy.sh".to_owned()) && deep(true).contains(&"cloudy.sh".to_owned()));
     }
 
     #[test]

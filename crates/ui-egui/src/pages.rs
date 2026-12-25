@@ -23,8 +23,6 @@ pub enum Page {
     /// Reached from My Tools.
     Mail,
     Browser,
-    /// Behind the button next to the bell.
-    Settings,
 }
 
 impl Page {
@@ -67,7 +65,6 @@ impl Page {
             Self::Tools => Theme { icon: Icon::Layers, ..Theme::PLUM },
             Self::Activity => Theme { icon: Icon::Chart, ..Theme::PLUM },
             Self::Mail => Theme { name: "Mail", icon: Icon::Mail, ..Theme::SKY },
-            Self::Settings => Theme { icon: Icon::Nut, ..Theme::PLUM },
         }
     }
 
@@ -85,7 +82,6 @@ impl Page {
             Self::Activity => tr("My Activity"),
             Self::Mail => tr("Mail Cleanup"),
             Self::Browser => tr("Browser Care"),
-            Self::Settings => tr("Settings"),
         }
     }
 
@@ -118,7 +114,7 @@ impl Page {
             Self::Protection => Some(Part::Protection),
             Self::Cloud => Some(Part::Cloud),
             Self::Browser => Some(Part::Tabs),
-            Self::Mail | Self::Tools | Self::Activity | Self::Settings => None,
+            Self::Mail | Self::Tools | Self::Activity => None,
         }
     }
 }
@@ -162,7 +158,7 @@ pub fn look_of(rows: &[(String, String, bool)], before: Look) -> Look {
         (false, true) => Depth::Deep,
         (false, false) => Depth::Balanced,
     };
-    Look { depth, mail: on(2), disks: on(3), archives: on(4), images: on(5) }
+    Look { depth, mail: on(2), disks: on(3), archives: on(4), images: on(5), ..before }
 }
 
 pub fn section(page: Page, look: Look) -> Section {
@@ -323,7 +319,7 @@ pub fn section(page: Page, look: Look) -> Section {
                 &[(Icon::Copy, tr("Duplicate Tabs")), (Icon::Layers, tr("Old Tabs")), (Icon::Browser, tr("Safari, Chrome and more"))],
             )
         },
-        Page::Mail | Page::Tools | Page::Activity | Page::Settings => start(
+        Page::Mail | Page::Tools | Page::Activity => start(
             tr("Empty your inbox and leave the newsletters you don't want."),
             &[(Icon::Mail, tr("Promotions")), (Icon::Bell, tr("Newsletters")), (Icon::Trash, tr("Old Mail"))],
         ),

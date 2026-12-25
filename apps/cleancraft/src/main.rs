@@ -7,6 +7,7 @@ mod look;
 mod menu;
 mod notify;
 mod overhang;
+mod preferences;
 mod shade;
 
 use clap::Parser;
@@ -33,9 +34,12 @@ struct Args {
     /// With --screenshot: the page while it scans, and Smart Care at the card with this number.
     #[arg(long, value_name = "CARD", requires = "screenshot", conflicts_with_all = ["start_page", "list_page"])]
     scan_page: Option<usize>,
-    /// Open on this page, by its place in the sidebar (1 is Smart Care). 0 is the settings.
+    /// Open on this page, by its place in the sidebar (1 is Smart Care).
     #[arg(long)]
     part: Option<usize>,
+    /// Open the settings, at the tab with this number.
+    #[arg(long, value_name = "TAB", num_args = 0..=1, default_missing_value = "1", conflicts_with_all = ["start_page", "list_page", "scan_page", "background"])]
+    settings: Option<usize>,
     /// Start without a window, in the menu bar.
     #[arg(long, conflicts_with = "screenshot")]
     background: bool,
@@ -81,6 +85,7 @@ impl App {
         if self.quitting {
             return;
         }
+        menu::tend_dock(self.shell.wants_dock() || !self.shell.wants_menu());
         if self.shell.wants_menu() != self.menu.is_some() {
             self.menu = if self.menu.is_some() { None } else { menu::MenuBar::new(self.home.clone(), ctx.clone()) };
             let waker = ctx.clone();
@@ -108,6 +113,8 @@ impl App {
         if ctx.input(|i| i.viewport().close_requested()) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             menu::hide();
+            // The Dock is looked after once macOS has hidden the app.
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
     }
 
@@ -185,6 +192,7 @@ impl eframe::App for App {
                 // The window waits behind the hidden app, so that a click on the Dock shows it.
                 menu::hide();
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                ctx.request_repaint_after(std::time::Duration::from_millis(500));
             }
             self.tend_menu(ctx);
             self.pass_on_news(ctx);
@@ -193,6 +201,15 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        if self.screenshot.is_some() && self.shell.settings_open() {
+            // The picture shows the settings in place of the page.
+            let (_, size) = self.shell.settings_window();
+            if ui.max_rect().size() != size {
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+            }
+            self.shell.settings_ui(ui);
+            return self.take_picture(&ctx);
+        }
         if self.screenshot.is_none() {
             self.shell.place = overhang::place(frame);
         }
@@ -202,9 +219,12 @@ impl eframe::App for App {
             self.shade.draw(self.shell.is_wiping());
         }
         if self.shell.asks_for_folder()
-            && let Some(folder) = folder::choose(self.shell.folder_question())
+            && let Some(folder) = folder::choose(self.shell.folder_question(), false)
         {
             self.shell.choose_folder(folder);
+        }
+        if let Some(words) = self.shell.asks_what_to_leave_out() {
+            self.shell.leave_out(folder::choose(words, true));
         }
         if let Some(file) = self.shell.take_preview() {
             look::preview(&file);
@@ -220,6 +240,7 @@ impl eframe::App for App {
                 button.press();
                 ctx.request_repaint();
             }
+            preferences::show(&ctx, &mut self.shell);
         }
         self.take_picture(&ctx);
     }
@@ -231,7 +252,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let home = args.home.or_else(std::env::home_dir).ok_or("no home folder")?.canonicalize()?;
     i18n::set_language(args.lang.as_deref().or_else(|| Prefs::load(&home).language.code()));
     // A picture shows one window, so there the round button hangs into a clear band under the page.
-    let size = [1200.0, if args.screenshot.is_some() { 720.0 + OVERHANG } else { 720.0 }];
+    let size = match (&args.screenshot, args.settings) {
+        (Some(_), Some(_)) => [720.0; 2],
+        (Some(_), None) => [1200.0, 720.0 + OVERHANG],
+        (None, _) => [1200.0, 720.0],
+    };
     let viewport = egui::ViewportBuilder::default()
         .with_title("CleanCraft")
         // The backdrop runs under the window buttons; there is no separate title bar.
@@ -243,11 +268,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_inner_size(size)
         .with_min_inner_size(size)
         .with_visible(!args.background)
-        .with_active(args.screenshot.is_none() && !args.background);
+        .with_active(own_home && args.screenshot.is_none() && !args.background);
     let mut options = eframe::NativeOptions { viewport, ..Default::default() };
     #[cfg(target_os = "macos")]
-    if args.screenshot.is_some() || args.background {
-        // Taking a picture must not pull the person out of what they are doing.
+    if !own_home || args.screenshot.is_some() || args.background {
+        // Trying it out or taking a picture must not pull the person out of what they are doing.
         options.event_loop_builder = Some(Box::new(|builder| {
             use egui_winit::winit::platform::macos::EventLoopBuilderExtMacOS;
             builder.with_activate_ignoring_other_apps(false);
@@ -262,14 +287,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if own_home {
                 shell.map_the_disk();
             }
-            if let Some(part) = args.part.filter(|n| *n > 0 && !shell.show_part(*n)) {
+            if let Some(part) = args.part.filter(|n| !shell.show_part(*n)) {
                 return Err(format!("there is no page {part}").into());
             }
-            // A page without a scan is pictured as it is.
-            if args.part == Some(0) {
-                shell.toggle_settings();
+            if let Some(accent) = preferences::accent() {
+                shell.set_accent(accent);
             }
-            let start_page = args.start_page || (args.screenshot.is_some() && !shell.scan());
+            if let Some(tab) = args.settings.filter(|n| !shell.show_settings_tab(*n)) {
+                return Err(format!("the settings have no tab {tab}").into());
+            }
+            // The settings and a page without a scan are pictured as they are.
+            let start_page = args.start_page || args.settings.is_some() || (args.screenshot.is_some() && !shell.scan());
             Ok(Box::new(App {
                 shell,
                 home,

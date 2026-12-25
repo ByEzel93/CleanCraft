@@ -3,14 +3,15 @@
 use crate::apps::has_app;
 use crate::history;
 use crate::machine::{Places, opened};
+use crate::net::{self, Drive};
 use crate::prefs::Prefs;
 use crate::progress::Progress;
 use crate::startup::memory_is_short;
 use crate::threats::{self, Rules};
-use crate::vitals::{disk, disk_is_well};
+use crate::vitals::{disk, disk_is_well, is_plugged, largest};
 use crate::walk::Walker;
 use cleancraft_core::Category;
-use cleancraft_core::alerts::{FULL_TRASH, LOW_DISK, Topic, is_due};
+use cleancraft_core::alerts::{LOW_BATTERY, Topic, is_due, is_greedy, is_nearly_full};
 use std::collections::{HashMap, HashSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,10 @@ use std::time::Duration;
 const PAUSE: Duration = Duration::from_secs(60);
 /// Sizes are measured once an hour.
 const HOUR: u64 = 60;
+/// Asking every program how much memory it holds takes a moment, so that is done every ten minutes.
+const TEN: u64 = 10;
+/// When the last quick look for threats was, among what was said.
+const PATROL: &str = "patrol";
 /// How far back changes count, in seconds. Longer than a pause, so that a slow download is seen when it is whole.
 const RECENT: u64 = 10 * 60;
 
@@ -35,6 +40,13 @@ pub enum Alert {
     ShortMemory,
     /// An app that is in the Trash while its files are still here.
     AppInTrash(String),
+    /// A connected device, and its charge in percent.
+    DeviceBattery(String, u8),
+    NewDrive(String),
+    /// A connected disk, and its free bytes.
+    FullDrive(String, u64),
+    /// An app and the bytes of memory it takes.
+    GreedyApp(String, u64),
     /// The name of a threat and the new file it was found in.
     Threat(String, PathBuf),
 }
@@ -50,8 +62,21 @@ impl Alert {
             Self::FullTrash(_) => Some(Topic::FullTrash),
             Self::ShortMemory => Some(Topic::ShortMemory),
             Self::AppInTrash(_) => Some(Topic::AppInTrash),
+            Self::DeviceBattery(..) => Some(Topic::DeviceBattery),
+            Self::NewDrive(_) => Some(Topic::NewDrive),
+            Self::FullDrive(..) => Some(Topic::FullDrive),
+            Self::GreedyApp(..) => Some(Topic::GreedyApp),
             Self::Threat(..) => None,
         }
+    }
+
+    /// What it is remembered by, so that one device doesn't keep quiet about another.
+    fn key(&self) -> Option<String> {
+        let topic = self.topic()?.key();
+        Some(match self {
+            Self::DeviceBattery(name, _) | Self::FullDrive(name, _) | Self::GreedyApp(name, _) => format!("{topic} {}", name.replace(['\t', '\n', '\r'], " ")),
+            _ => topic.to_owned(),
+        })
     }
 }
 
@@ -61,8 +86,9 @@ struct Sentry {
     said: HashMap<String, u64>,
     /// Files that were compared and found harmless, or already reported.
     checked: HashSet<(PathBuf, i64, i64)>,
-    /// What was in the Trash at the last look.
+    /// What was in the Trash at the last look, and which disks were connected.
     trash: Option<HashSet<PathBuf>>,
+    drives: Option<Vec<String>>,
     short: bool,
     beat: u64,
 }
@@ -77,7 +103,7 @@ impl Sentry {
         let mut said: HashMap<String, u64> =
             text.lines().filter_map(|l| l.split_once('\t')).filter_map(|(k, t)| Some((k.to_owned(), t.parse().ok()?))).collect();
         said.entry("start".to_owned()).or_insert(now);
-        let sentry = Self { places, said, checked: HashSet::new(), trash: None, short: false, beat: 0 };
+        let sentry = Self { places, said, checked: HashSet::new(), trash: None, drives: None, short: false, beat: 0 };
         sentry.keep();
         sentry
     }
@@ -89,10 +115,20 @@ impl Sentry {
         let _ = history::replace(&state(&self.places.home), &lines.concat());
     }
 
-    fn look(&mut self, prefs: &Prefs, rules: impl FnOnce() -> Option<Rules>, now: u64) -> Vec<Alert> {
+    fn look(&mut self, prefs: &Prefs, rules: impl Fn() -> Option<Rules>, now: u64) -> Vec<Alert> {
         let mut alerts = Vec::new();
+        let wanted = |topic| !prefs.quiet.contains(&topic);
         if self.beat.is_multiple_of(HOUR) {
             self.measure(prefs, now, &mut alerts);
+        }
+        if self.places.is_real() {
+            if self.beat % TEN == 1
+                && wanted(Topic::GreedyApp)
+                && let Some((app, _)) = largest().filter(|(app, all)| is_greedy(app.memory, *all))
+            {
+                alerts.push(Alert::GreedyApp(app.name, app.memory));
+            }
+            self.watch_the_drives(net::drives(), &mut alerts);
         }
         self.beat += 1;
         // One short moment is nothing to talk about.
@@ -102,13 +138,17 @@ impl Sentry {
         }
         self.short = short;
         self.watch_the_trash(now, &mut alerts);
-        alerts.retain(|a| a.topic().is_some_and(|t| !prefs.quiet.contains(&t) && t.may_speak(self.said.get(t.key()).copied(), now)));
+        let last = |a: &Alert| a.key().and_then(|k| self.said.get(&k).copied());
+        alerts.retain(|a| a.topic().is_some_and(|t| wanted(t) && t.may_speak(last(a), now)));
         if !alerts.is_empty() {
-            self.said.extend(alerts.iter().filter_map(Alert::topic).map(|t| (t.key().to_owned(), now)));
+            self.said.extend(alerts.iter().filter_map(Alert::key).map(|k| (k, now)));
             self.keep();
         }
         if prefs.live {
-            self.check_new_files(rules, now, &mut alerts);
+            self.check_new_files(&rules, now, &mut alerts);
+        }
+        if prefs.patrol {
+            self.patrol(&rules, now, &mut alerts);
         }
         alerts
     }
@@ -125,16 +165,51 @@ impl Sentry {
         if prefs.wipe.days().is_some_and(|days| is_due(last, days, now)) {
             alerts.push(Alert::Wipe);
         }
-        if let Some((free, _)) = disk(home).filter(|(free, _)| *free < LOW_DISK) {
+        if let Some((free, _)) = disk(home).filter(|(free, _)| *free < prefs.low_disk) {
             alerts.push(Alert::LowDisk(free));
         }
         if self.places.is_real() && disk_is_well() == Some(false) {
             alerts.push(Alert::FailingDisk);
         }
         let trash = Walker::default().measure(&home.join(".Trash")).bytes;
-        if trash >= FULL_TRASH {
+        if trash >= prefs.full_trash {
             alerts.push(Alert::FullTrash(trash));
         }
+        if self.places.is_real() && !prefs.quiet.contains(&Topic::DeviceBattery) {
+            let low = net::devices().into_iter().filter_map(|d| Some((d.name, d.battery.filter(|b| *b <= LOW_BATTERY)?)));
+            alerts.extend(low.map(|(name, charge)| Alert::DeviceBattery(name, charge)));
+        }
+    }
+
+    fn watch_the_drives(&mut self, now: Vec<Drive>, alerts: &mut Vec<Alert>) {
+        let before = self.drives.replace(now.iter().map(|d| d.name.clone()).collect());
+        for drive in now {
+            // What was connected when CleanCraft started is nothing new.
+            if before.as_ref().is_some_and(|b| !b.contains(&drive.name)) {
+                alerts.push(Alert::NewDrive(drive.name.clone()));
+            }
+            // Time Machine fills its disk on purpose.
+            let place = Path::new("/Volumes").join(&drive.name);
+            let backups = ["backup_manifest.plist", "Backups.backupdb"].iter().any(|f| place.join(f).exists());
+            if is_nearly_full(drive.free, drive.whole) && !backups {
+                alerts.push(Alert::FullDrive(drive.name, drive.free));
+            }
+        }
+    }
+
+    /// Once a day a quick look at what runs or starts by itself, while a cable feeds the Mac.
+    fn patrol(&mut self, rules: impl Fn() -> Option<Rules>, now: u64, alerts: &mut Vec<Alert>) {
+        let last = [PATROL, "start"].iter().find_map(|k| self.said.get(*k).copied()).unwrap_or(now);
+        if !is_due(last, 1, now) || (self.places.is_real() && !is_plugged()) {
+            return;
+        }
+        self.said.insert(PATROL.to_owned(), now);
+        self.keep();
+        let Some(rules) = rules() else { return };
+        // The check of new files may just have said it.
+        let known: HashSet<PathBuf> = alerts.iter().filter_map(|a| if let Alert::Threat(_, file) = a { Some(file.clone()) } else { None }).collect();
+        let hits = threats::patrol(&self.places, &rules).into_iter().filter(|(file, _)| !known.contains(file));
+        alerts.extend(hits.map(|(file, name)| Alert::Threat(name, file)));
     }
 
     /// Apps that came into the Trash since the last look, but not by CleanCraft, which takes their files along.
@@ -161,7 +236,7 @@ impl Sentry {
     }
 
     /// Compares what arrived lately with the rules, which are only read when there is something.
-    fn check_new_files(&mut self, rules: impl FnOnce() -> Option<Rules>, now: u64, alerts: &mut Vec<Alert>) {
+    fn check_new_files(&mut self, rules: impl Fn() -> Option<Rules>, now: u64, alerts: &mut Vec<Alert>) {
         let since = now.saturating_sub(RECENT) as i64;
         let progress = Progress::default();
         let mut new = Vec::new();
@@ -233,7 +308,7 @@ mod tests {
     #[test]
     fn a_reminder_comes_once_a_week() {
         let home = tempfile::tempdir().unwrap();
-        let prefs = Prefs { live: false, ..Prefs::default() };
+        let prefs = Prefs { live: false, patrol: false, ..Prefs::default() };
         let start = 1_000_000;
         assert_eq!(calm(sentry(&home, start).look(&prefs, || None, start)), []);
         // The first day is remembered over a new start.
@@ -270,6 +345,41 @@ mod tests {
         app("Applications", "updated");
         assert_eq!(calm(sentry.look(&prefs, || None, now)), [Alert::AppInTrash("sketch".into())]);
         assert_eq!(calm(sentry.look(&prefs, || None, now)), []);
+    }
+
+    #[test]
+    fn drives_are_announced_when_they_come() {
+        let home = tempfile::tempdir().unwrap();
+        let mut sentry = sentry(&home, 1000);
+        let drive = |name: &str, free| Drive { name: name.into(), free, whole: 1000 };
+        let mut look = |drives| {
+            let mut alerts = Vec::new();
+            sentry.watch_the_drives(drives, &mut alerts);
+            alerts
+        };
+        assert_eq!(look(vec![drive("Backup", 500)]), []);
+        let both = vec![drive("Backup", 500), drive("Stick", 10)];
+        assert_eq!(look(both.clone()), [Alert::NewDrive("Stick".into()), Alert::FullDrive("Stick".into(), 10)]);
+        assert_eq!(look(both), [Alert::FullDrive("Stick".into(), 10)]);
+        // Each disk is remembered by its name.
+        assert_ne!(Alert::FullDrive("Stick".into(), 10).key(), Alert::FullDrive("Backup".into(), 10).key());
+        assert_eq!(Alert::Wipe.key().as_deref(), Some("wipe"));
+    }
+
+    #[test]
+    fn a_quick_look_for_threats_comes_once_a_day() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().canonicalize().unwrap();
+        let prefs = Prefs { live: false, remind: Remind::Never, ..Prefs::default() };
+        let rules = || Rules::from_text(threats::tests::MADE_UP);
+        let mut sentry = sentry(&home, 1000);
+        put(root.join("Library/Scripts/helper.sh"), threats::tests::BAD);
+        assert_eq!(calm(sentry.look(&prefs, || panic!("not due yet"), 1000)), []);
+        let found = [Alert::Threat("TEST.HARMLESS".into(), root.join("Library/Scripts/helper.sh"))];
+        assert_eq!(calm(sentry.look(&prefs, rules, 1000 + DAY)), found);
+        assert_eq!(calm(sentry.look(&prefs, || panic!("done for today"), 1000 + DAY + 60)), []);
+        let off = Prefs { patrol: false, ..prefs };
+        assert_eq!(calm(sentry.look(&off, || panic!("switched off"), 1000 + 9 * DAY)), []);
     }
 
     #[test]

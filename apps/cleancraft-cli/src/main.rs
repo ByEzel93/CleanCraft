@@ -349,7 +349,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (_, true) => Depth::Deep,
                 _ => Depth::Balanced,
             };
-            let (mut report, found) = scan_protection(&places, &machine, &walker, Look { depth, mail, disks, archives, images });
+            let (mut report, found) = scan_protection(&places, &machine, &walker, Look { depth, mail, disks, archives, images, clouds: true });
             ignored.hide(&mut report);
             list_protection(&report, &found);
             println!("took {:.2?}", start.elapsed());

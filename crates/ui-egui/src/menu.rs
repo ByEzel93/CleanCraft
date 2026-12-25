@@ -1,7 +1,7 @@
 //! What the menu in the menu bar says. The app draws it with macOS's own menu.
 use crate::i18n::{fill, tr};
 use buton3d::pages::size_text;
-use cleancraft_engine::{DeviceKind, Eater, Guard, Link, Network, Speed, Vitals};
+use cleancraft_engine::{DeviceKind, Eater, Guard, Link, Network, Prefs, Speed, Vitals};
 
 /// What a line of the menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +100,7 @@ fn connected(now: &Vitals) -> Vec<Row> {
 }
 
 /// `before` are the numbers read before these; how much runs through the network is known only between two looks.
-pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test) -> Vec<Row> {
+pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test, prefs: &Prefs) -> Vec<Row> {
     let mut rows = Vec::new();
     if let Some((free, whole)) = now.disk {
         rows.push(Row::Fact("internaldrive", fill("Disk: {} free of {}", &[&size_text(free), &size_text(whole)])));
@@ -132,7 +132,7 @@ pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test) -> Vec<Row> {
     }
     if let Some(awake) = now.awake {
         let text = fill("Running for {}", &[&time(awake)]);
-        rows.push(Row::Fact("clock", if awake >= WEEK { format!("{text} · {}", tr("a restart would do it good")) } else { text }));
+        rows.push(Row::Fact("clock", if awake >= WEEK && prefs.hints { format!("{text} · {}", tr("a restart would do it good")) } else { text }));
     }
     match &now.network {
         Some(n) => rows.extend(network(n, before.and_then(|b| b.network.as_ref()))),
@@ -145,7 +145,9 @@ pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test) -> Vec<Row> {
         Test::Done(speed) => rows.push(Row::Fact("speedometer", tested(speed))),
         Test::Never => {}
     }
-    rows.extend(connected(now));
+    if prefs.drives {
+        rows.extend(connected(now));
+    }
     let mut list = |title, all: &[Eater], text: &dyn Fn(&Eater) -> String| {
         if !all.is_empty() {
             rows.extend([Row::Line, Row::Head(title)]);
@@ -160,10 +162,10 @@ pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test) -> Vec<Row> {
     if now.network.is_some() && test != Test::Running {
         rows.push(Row::Do(Choice::Speed, tr("Test the connection speed").to_owned()));
     }
-    if now.memory_short {
+    if now.memory_short && prefs.hints {
         rows.push(Row::Do(Choice::Memory, tr("Free up memory").to_owned()));
     }
-    if let Some(trash) = now.trash.filter(|t| *t > 0) {
+    if let Some(trash) = now.trash.filter(|t| *t > 0 && prefs.hints) {
         rows.push(Row::Do(Choice::Trash, fill("Open the Trash ({})", &[&size_text(trash)])));
     }
     rows.extend([
@@ -186,7 +188,7 @@ mod tests {
             Row::Head(text) => Some(text.to_owned()),
             Row::Line => None,
         };
-        rows(now, None, test).into_iter().filter_map(text).collect()
+        rows(now, None, test, &Prefs::default()).into_iter().filter_map(text).collect()
     }
 
     #[test]
@@ -210,6 +212,9 @@ mod tests {
             assert!(all.iter().any(|t| t == line), "{line} isn't in {all:?}");
         }
         assert!(all.iter().any(|t| t.starts_with("Backup: ") && t.contains("free of")));
+        let bare = Prefs { hints: false, drives: false, ..Prefs::default() };
+        let fewer = rows(&now, None, Test::Never, &bare);
+        assert!(!fewer.iter().any(|r| *r == Row::Head("Connected") || matches!(r, Row::Fact(_, t) if t.contains("restart"))));
         // Without a connection there is nothing to test.
         assert!(!all.iter().any(|t| t.contains("speed")));
     }
