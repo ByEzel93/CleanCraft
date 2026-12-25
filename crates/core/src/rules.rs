@@ -195,6 +195,8 @@ pub enum Pick {
     OldBackups,
     /// Versions of a Homebrew package older than the one in use.
     OldKegs,
+    /// Versions of an editor's extensions that the editor itself wrote off.
+    WrittenOff,
     /// Simulators whose system is no longer installed.
     DeadSimulators,
     /// Logs that were closed and put aside: `system.log.3.gz`, `keybagd.log.0`.
@@ -319,7 +321,7 @@ pub fn is_apple(name: &str) -> bool {
 }
 
 use Category::{AiModels, AiTools, AppCaches, BrokenAgents, DevTools, DiskImages, Logs, MailDownloads, SystemCaches, SystemLogs, Trash, Xcode};
-use Pick::{Attachments, Children, Chromium, ClosedLogs, DeadAgents, DeadSimulators, Files, Named, OldKegs, OldVersions};
+use Pick::{Attachments, Children, Chromium, ClosedLogs, DeadAgents, DeadSimulators, Files, Named, OldKegs, OldVersions, WrittenOff};
 use Safety::{Review, Safe};
 
 const XCODE: &str = "com.apple.dt.Xcode";
@@ -362,6 +364,12 @@ pub const RULES: &[Rule] = &[
     // What the editor fetched to install an extension, and its program in a faster form, once for every version.
     rule(DevTools, "Library/Application Support/Code", Named(&["CachedData", "CachedExtensionVSIXs"]), Review).named("VS Code"),
     rule(DevTools, "Library/Application Support/Cursor", Named(&["CachedData", "CachedExtensionVSIXs"]), Review).named("Cursor"),
+    // The editor clears them when it starts, unless one of its windows stays open for weeks.
+    rule(DevTools, ".vscode/extensions", WrittenOff, Review).of("com.microsoft.VSCode").named("VS Code"),
+    rule(DevTools, ".vscode-insiders/extensions", WrittenOff, Review).of("com.microsoft.VSCodeInsiders").named("VS Code Insiders"),
+    rule(DevTools, ".vscode-oss/extensions", WrittenOff, Review).of("com.vscodium").named("VSCodium"),
+    rule(DevTools, ".cursor/extensions", WrittenOff, Review).of("Cursor").named("Cursor"),
+    rule(DevTools, ".windsurf/extensions", WrittenOff, Review).of("Windsurf").named("Windsurf"),
     rule(DevTools, "Cellar/*", OldKegs, Review).of_homebrew(),
     rule(DevTools, "Library/pnpm/store", Children, Review).of("pnpm").named("pnpm"),
     rule(AiTools, "Library/Caches/claude-cli-nodejs", Children, Safe).of("claude").named("Claude Code"),

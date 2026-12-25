@@ -13,6 +13,7 @@ pub fn text(alert: &Alert) -> [String; 2] {
         ],
         Alert::Wipe => [tr("Time to wipe your screen").to_owned(), tr("The Screen Wipe Mode locks the keyboard while you clean.").to_owned()],
         Alert::LowDisk(free) => [tr("Your disk is almost full").to_owned(), fill("Only {} are left. See what can go.", &[&size_text(*free)])],
+        Alert::FailingDisk => [tr("Your disk is failing").to_owned(), tr("It says so itself. Back up your files now, and have the disk replaced.").to_owned()],
         Alert::FullTrash(bytes) => [tr("The Trash is large").to_owned(), fill("{} wait there. Emptying it frees the space.", &[&size_text(*bytes)])],
         Alert::ShortMemory => [tr("Memory is running short").to_owned(), tr("Your Mac may get slow. See which apps take the most.").to_owned()],
         Alert::AppInTrash(name) => {
@@ -31,6 +32,7 @@ pub fn page(alert: &Alert) -> Page {
         Alert::Reminder(_) => Page::SmartCare,
         Alert::Wipe => Page::Tools,
         Alert::LowDisk(_) | Alert::FullTrash(_) => Page::Cleanup,
+        Alert::FailingDisk => Page::DiskMap,
         Alert::ShortMemory => Page::Performance,
         Alert::AppInTrash(_) => Page::Applications,
         Alert::Threat(..) => Page::Protection,

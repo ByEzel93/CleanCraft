@@ -53,6 +53,14 @@ pub fn is_old_keg(path: &Path) -> bool {
     link().is_some_and(|link| link.canonicalize().is_ok_and(|active| active.parent() == path.parent()) && is_old_version(path, &link))
 }
 
+/// A folder of an extension that the editor put on its list of those to delete, because it has a newer version or the
+/// extension was removed. The list lies beside it.
+pub fn is_written_off(path: &Path) -> bool {
+    let list = || fs::read(path.parent()?.join(".obsolete")).ok();
+    let list: Option<serde_json::Value> = list().and_then(|text| serde_json::from_slice(&text).ok());
+    path.file_name().and_then(|n| n.to_str()).zip(list).is_some_and(|(name, list)| list.get(name).and_then(serde_json::Value::as_bool) == Some(true))
+}
+
 struct Backup {
     device: String,
     name: String,
@@ -108,6 +116,22 @@ mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
     use std::time::Duration;
+
+    #[test]
+    fn only_the_editor_writes_extensions_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let extensions = dir.path().join("extensions");
+        let names = ["maker.tool-1.0", "maker.tool-1.1", "maker.back-2.0"];
+        for name in names {
+            fs::create_dir_all(extensions.join(name)).unwrap();
+        }
+        let gone = || names.map(|n| is_written_off(&extensions.join(n)));
+        assert_eq!(gone(), [false; 3], "without a list all are needed");
+        fs::write(extensions.join(".obsolete"), r#"{"maker.tool-1.0": true, "maker.back-2.0": false, "maker.gone-1": true}"#).unwrap();
+        assert_eq!(gone(), [true, false, false]);
+        fs::write(extensions.join(".obsolete"), "{\"maker.tool-1.0\": tr").unwrap();
+        assert_eq!(gone(), [false; 3], "a torn list says nothing");
+    }
 
     #[test]
     fn a_package_keeps_the_version_in_use_and_newer_ones() {

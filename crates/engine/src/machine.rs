@@ -67,6 +67,9 @@ pub struct Machine {
     pub(crate) blind: bool,
 }
 
+/// Spotlight's helpers. They look into every new file for a moment, which says nothing about whether somebody needs it.
+const INDEXERS: [&str; 5] = ["mds", "mds_stores", "mdworker", "mdworker_shared", "mdbulkimport"];
+
 impl Machine {
     pub fn now(places: &Places) -> Self {
         let uid = places.home.metadata().map(|m| m.uid().to_string()).unwrap_or_default();
@@ -108,16 +111,21 @@ impl Machine {
     /// reading or writing, and `n` its name.
     fn read_files(&mut self, text: &str) {
         let mut written = HashSet::new();
-        let mut reads = false;
+        let (mut reads, mut indexes, mut passes) = (false, false, false);
         for line in text.lines() {
             match line.split_at_checked(1) {
                 // Read into memory, like a program or a picture.
-                Some(("f", how)) => reads = how == "txt",
-                Some(("a", access)) => reads = reads || access == "r",
+                Some(("f", how)) => (reads, passes) = (how == "txt", false),
+                Some(("a", access)) => {
+                    passes = indexes && !reads && access == "r";
+                    reads = reads || access == "r";
+                }
                 Some(("p", id)) => self.processes.extend(id.parse::<u32>().ok()),
                 Some(("c", name)) => {
+                    indexes = INDEXERS.contains(&name);
                     self.names.insert(name.to_lowercase());
                 }
+                Some(("n", _)) if passes => {}
                 Some(("n", path)) if path.starts_with('/') => {
                     let path = PathBuf::from(path);
                     if reads {
@@ -376,6 +384,9 @@ mod tests {
     fn knows_what_is_open() {
         let mut m = Machine::default();
         m.read_files("p42\ncGoogle Chrome\nftxt\nn/a/b/c d\nn/a/bc\nnlocalhost:80\n");
+        // Spotlight looks into a new file, has a part of an app in memory, and writes its own list.
+        m.read_files("p7\ncmdworker_shared\nftxt\na \nn/x/part\nf3\nar\nn/x/new\nf4\nau\nn/x/list\np8\nccat\nf3\nar\nn/x/seen\n");
+        assert_eq!(["/x/part", "/x/new", "/x/list", "/x/seen"].map(|p| m.uses(Path::new(p))), [true, false, true, true]);
         for (path, open) in [("/a", true), ("/a/b", true), ("/a/b/c d", true), ("/a/b/c", false), ("/a/bb", false), ("/b", false)] {
             assert_eq!(m.uses(Path::new(path)), open, "{path}");
         }

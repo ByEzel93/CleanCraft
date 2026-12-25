@@ -14,6 +14,8 @@ pub enum Topic {
     /// The screen could do with a wipe.
     Wipe,
     LowDisk,
+    /// The disk says about itself that it will break.
+    FailingDisk,
     FullTrash,
     ShortMemory,
     /// An app was thrown away, but its files are still here.
@@ -23,7 +25,8 @@ pub enum Topic {
 }
 
 impl Topic {
-    pub const ALL: [Self; 7] = [Self::Reminder, Self::Wipe, Self::LowDisk, Self::FullTrash, Self::ShortMemory, Self::AppInTrash, Self::Finished];
+    pub const ALL: [Self; 8] =
+        [Self::Reminder, Self::Wipe, Self::LowDisk, Self::FailingDisk, Self::FullTrash, Self::ShortMemory, Self::AppInTrash, Self::Finished];
 
     /// Its name in CleanCraft's own files.
     pub fn key(self) -> &'static str {
@@ -31,6 +34,7 @@ impl Topic {
             Self::Reminder => "reminder",
             Self::Wipe => "wipe",
             Self::LowDisk => "disk",
+            Self::FailingDisk => "failing",
             Self::FullTrash => "trash",
             Self::ShortMemory => "memory",
             Self::AppInTrash => "app",
@@ -42,7 +46,7 @@ impl Topic {
     fn quiet(self) -> u64 {
         match self {
             Self::Reminder | Self::FullTrash => 7 * DAY,
-            Self::LowDisk | Self::ShortMemory => DAY,
+            Self::LowDisk | Self::FailingDisk | Self::ShortMemory => DAY,
             // How often this comes is set by itself.
             Self::Wipe | Self::AppInTrash | Self::Finished => 0,
         }
@@ -65,7 +69,7 @@ mod tests {
 
     #[test]
     fn nothing_is_said_twice_in_a_row() {
-        for topic in [Topic::Reminder, Topic::LowDisk, Topic::FullTrash, Topic::ShortMemory] {
+        for topic in [Topic::Reminder, Topic::LowDisk, Topic::FailingDisk, Topic::FullTrash, Topic::ShortMemory] {
             assert!(topic.may_speak(None, 5));
             assert!(!topic.may_speak(Some(1000), 1000 + DAY - 1), "{topic:?}");
             assert!(topic.may_speak(Some(1000), 1000 + 7 * DAY), "{topic:?}");

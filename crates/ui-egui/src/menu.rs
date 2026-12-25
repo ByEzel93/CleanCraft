@@ -105,6 +105,11 @@ pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test) -> Vec<Row> {
     if let Some((free, whole)) = now.disk {
         rows.push(Row::Fact("internaldrive", fill("Disk: {} free of {}", &[&size_text(free), &size_text(whole)])));
     }
+    match now.well {
+        Some(true) => rows.push(Row::Fact("checkmark.circle", tr("Disk health: good").to_owned())),
+        Some(false) => rows.push(Row::Fact("exclamationmark.triangle", tr("Your disk is failing: back up your files now").to_owned())),
+        None => {}
+    }
     if let Some((used, all)) = now.memory {
         let text = fill("Memory: {} of {} in use", &[&size_text(used), &size_text(all)]);
         rows.push(Row::Fact("memorychip", if now.memory_short { format!("{text} · {}", tr("running short")) } else { text }));
@@ -189,12 +194,19 @@ mod tests {
         let device = |name: &str, battery| Device { name: name.into(), kind: DeviceKind::Mouse, battery };
         let now = Vitals {
             awake: Some(8 * 86_400),
+            well: Some(false),
             devices: vec![device("Mouse", Some(12)), device("Keys", None)],
             drives: vec![Volume { name: "Backup".into(), free: 5_000_000_000, whole: 9_000_000_000 }],
             ..Vitals::default()
         };
         let all = texts(&now, Test::Never);
-        for line in ["Running for 8 d 0 h · a restart would do it good", "Connected", "Mouse · 12%, charge it soon", "Keys"] {
+        for line in [
+            "Your disk is failing: back up your files now",
+            "Running for 8 d 0 h · a restart would do it good",
+            "Connected",
+            "Mouse · 12%, charge it soon",
+            "Keys",
+        ] {
             assert!(all.iter().any(|t| t == line), "{line} isn't in {all:?}");
         }
         assert!(all.iter().any(|t| t.starts_with("Backup: ") && t.contains("free of")));

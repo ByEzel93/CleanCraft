@@ -203,7 +203,7 @@ pub(crate) fn chores(places: &Places, machine: &Machine, now: i64) -> Vec<Chore>
         let last = last.get(task.key()).copied();
         let busy = task == Task::SpeedUpMail && machine.uses(&index.as_ref()?.0);
         let room = (task == Task::FreePurgeable && places.is_real()).then(purgeable);
-        let needed = room != Some(0) && (task != Task::FreeMemory || memory_is_short());
+        let needed = room != Some(0) && (task != Task::FreeMemory || (places.is_real() && memory_is_short()));
         Some(Chore { task, last, due: needed && task.is_due(last, now), busy, room })
     };
     Task::ALL.into_iter().filter_map(chore).collect()
