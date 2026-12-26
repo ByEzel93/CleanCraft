@@ -27,8 +27,32 @@ pub(crate) fn trash(home: &Path) -> PathBuf {
     home.join(".Trash")
 }
 
-/// Has macOS move something to the Trash, and says where it is now.
+/// Moves something to the Trash, and says where it is now.
 pub(super) fn throw_away(path: &Path) -> Result<Option<PathBuf>, RemoveError> {
+    // Whoever runs the tests would find all of it in their own Trash.
+    if cfg!(test) { throw_aside(path) } else { into_trash(path) }
+}
+
+/// A Trash for the tests, which goes together with the folder a test works in. Anything outside of such a folder stays.
+fn throw_aside(path: &Path) -> Result<Option<PathBuf>, RemoveError> {
+    let all = crate::sys::real(&std::env::temp_dir()).map_err(told)?;
+    let own = path.strip_prefix(&all).ok().and_then(|rest| rest.components().next()).ok_or(RemoveError::OutsideRoot)?;
+    let trash = all.join(own).join(".thrown/.Trash");
+    std::fs::create_dir_all(&trash).map_err(told)?;
+    let name = path.file_name().ok_or(RemoveError::OutsideRoot)?.to_string_lossy();
+    for n in 1..1000 {
+        let landing = trash.join(if n == 1 { name.to_string() } else { format!("{n} {name}") });
+        match move_if_free(path, &landing) {
+            Ok(()) => return Ok(Some(landing)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(told(e)),
+        }
+    }
+    Err(RemoveError::Taken)
+}
+
+/// Has macOS do it.
+fn into_trash(path: &Path) -> Result<Option<PathBuf>, RemoveError> {
     let text = path.to_str().ok_or_else(|| RemoveError::System("file name is not valid text".into()))?;
     let url = NSURL::fileURLWithPath(&NSString::from_str(text));
     let mut landed = None;
@@ -231,6 +255,19 @@ pub(crate) fn leave_in_cloud(path: &Path, root: &Path, expected: FileId) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The only test that uses the real Trash. It takes back what it threw there.
+    #[test]
+    fn macos_says_where_something_landed() {
+        let t = tempfile::tempdir().unwrap();
+        let file = crate::sys::real(t.path()).unwrap().join("cleancraft test.txt");
+        std::fs::write(&file, "text").unwrap();
+        let number = FileId::of(&file).unwrap().ino;
+        let landed = into_trash(&file).unwrap().unwrap();
+        assert!(!file.exists() && landed.parent().is_some_and(is_trash), "{landed:?}");
+        crate::remove::put_back(&landed, &file, number).unwrap();
+        assert!(file.exists() && !landed.exists());
+    }
 
     /// Only asks. Nothing in the tests may start the recovery on a real disk.
     #[test]
