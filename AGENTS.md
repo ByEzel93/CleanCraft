@@ -16,3 +16,6 @@ CleanCraft follows the conventions of the Craft apps (see CrawlCraft's `AGENTS.m
 Checks: `cargo fmt-check`, `cargo lint`, `cargo test --workspace`. To see the window without taking focus:
 `cleancraft --home <demo folder> --screenshot shot.png [--part 1-10] [--start-page | --list-page [card]] [--lang tr]`,
 or `--settings [1-7]` for a tab of the settings.
+
+A release: raise the version in `Cargo.toml`, `crates/buton3d/Cargo.toml` and `Info.plist`, merge, then run `scripts/release.sh`
+and give its files to `gh release create`. They are signed ad hoc, never with somebody's own certificate.

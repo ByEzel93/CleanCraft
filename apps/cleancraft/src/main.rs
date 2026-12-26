@@ -259,6 +259,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let viewport = egui::ViewportBuilder::default()
         .with_title("CleanCraft")
+        // An empty icon leaves the one of the bundle in the Dock. Without it eframe puts its own there.
+        .with_icon(egui::IconData::default())
         // The backdrop runs under the window buttons; there is no separate title bar.
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)

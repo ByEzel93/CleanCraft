@@ -577,7 +577,7 @@ checksum = "87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db"
 
 [[package]]
 name = "buton3d"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "egui",
 ]
@@ -733,7 +733,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cleancraft"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "block2 0.6.2",
  "buton3d",
@@ -752,7 +752,7 @@ dependencies = [
 
 [[package]]
 name = "cleancraft-cli"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "clap",
  "cleancraft-core",
@@ -762,11 +762,11 @@ dependencies = [
 
 [[package]]
 name = "cleancraft-core"
-version = "0.1.0"
+version = "0.0.1"
 
 [[package]]
 name = "cleancraft-engine"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "block2 0.6.2",
  "boreal",
@@ -785,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "cleancraft-ui-egui"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "buton3d",
  "cleancraft-core",
