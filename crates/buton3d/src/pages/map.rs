@@ -1,7 +1,7 @@
 //! Disk haritası: solda liste, sağda boyutuna göre büyüyen küreler.
 
-use super::data::{size_text, Node};
-use super::kit::{faint, mixed, stamp, Kind, Pen, WHITE};
+use super::data::{size_text, Grown, Node};
+use super::kit::{faint, mixed, popover, stamp, Kind, Pen, Row, WHITE};
 use crate::widgets::info;
 use crate::{Icon, Rgb};
 use egui::{pos2, vec2, Align2, Rect, ScrollArea, Sense, UiBuilder};
@@ -26,6 +26,9 @@ pub(crate) struct MapView {
     /// Klasörün açıldığı an; küreler oradan büyür.
     since: Option<f64>,
     marks: Option<Marks>,
+    pub grown: Option<Grown>,
+    /// Büyüyenlerin listesi açık.
+    pub listing: bool,
 }
 
 /// İşaretlilerin özeti. Ağaç büyük olabilir; her karede yeniden gezilmez.
@@ -136,6 +139,10 @@ impl MapView {
     /// İşaretler dışarıda değişti.
     pub fn forget_marks(&mut self) {
         self.marks = None;
+    }
+
+    pub fn place(&self) -> &[usize] {
+        &self.path
     }
 
     fn go(&mut self, path: Vec<usize>, now: f64) {
@@ -342,6 +349,24 @@ impl MapView {
         let bw = p.button_width(w.review_remove, None);
         if p.button("harita-incele", 1158.0 - bw, 653.0, w.review_remove, None, Kind::Accent, marks.count > 0) {
             open = true;
+        }
+
+        if let Some(grown) = self.grown.as_ref().filter(|g| !g.rows.is_empty()) {
+            let left = 1158.0 - bw - 12.0 - p.button_width(&grown.button, Some(Icon::Chart));
+            if p.button("harita-buyuyen", left, 653.0, &grown.button, Some(Icon::Chart), Kind::Glass, true) {
+                self.listing = true;
+            } else if self.listing {
+                let line = |r: &super::GrownRow| if r.folder { Icon::Folder } else { Icon::Paper };
+                let lines: Vec<Row> = grown.rows.iter().map(|r| Row { theme, icon: line(r), title: &r.name, note: &r.note }).collect();
+                // Liste düğmenin üstünde biter.
+                let top = p.rect(1176.0, 628.0 - 58.0 - lines.len() as f32 * 66.0, 0.0, 0.0).min;
+                let window = p.ui.max_rect();
+                if let Some(hit) = popover(p.ui, window, top, p.st, &theme, &grown.title, &lines) {
+                    self.listing = false;
+                    // Bulunduğu klasör açılır; kendisi orada seçilebilir.
+                    jump = hit.and_then(|i| grown.rows.get(i)).and_then(|r| r.way.split_last()).map(|(_, above)| above.to_vec()).or(jump);
+                }
+            }
         }
 
         if let Some(i) = toggle {

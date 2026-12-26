@@ -2,6 +2,8 @@
 use crate::machine::ask;
 use crate::net::{self, Device, Drive, Network};
 use crate::walk::Walker;
+use cleancraft_core::alerts::{LOW_DISK, is_hogging, is_nearly_full};
+use objc2_foundation::{NSProcessInfo, NSProcessInfoThermalState};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -48,6 +50,43 @@ pub struct Vitals {
     pub devices: Vec<Device>,
     /// Other disks that are connected.
     pub drives: Vec<Drive>,
+    /// So hot that macOS holds the processor back.
+    pub hot: bool,
+    /// Low Power Mode is on.
+    pub saver: bool,
+}
+
+/// What matters most right now. The gravest comes first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    FailingDisk,
+    Hot,
+    /// The app that takes the most memory, and how much.
+    ShortMemory(Option<(String, u64)>),
+    /// Free bytes.
+    FullDisk(u64),
+    /// One app that keeps most of the processor busy.
+    Hog(String),
+    LowPower,
+    Well,
+}
+
+impl Vitals {
+    /// Why this Mac may be slow. `None` before anything was read.
+    pub fn verdict(&self) -> Option<Verdict> {
+        let (free, whole) = self.disk?;
+        let hog = self.busiest.first().filter(|e| self.load.is_some_and(|all| is_hogging(e.load, all)));
+        Some(match hog {
+            _ if self.well == Some(false) => Verdict::FailingDisk,
+            _ if self.hot => Verdict::Hot,
+            _ if self.memory_short => Verdict::ShortMemory(self.largest.first().map(|e| (e.name.clone(), e.memory))),
+            // On a small disk ten gigabytes are a lot.
+            _ if is_nearly_full(free, whole) || free < LOW_DISK.min(whole / 10) => Verdict::FullDisk(free),
+            Some(hog) => Verdict::Hog(hog.name.clone()),
+            None if self.saver => Verdict::LowPower,
+            None => Verdict::Well,
+        })
+    }
 }
 
 fn number(name: &str) -> Option<u64> {
@@ -181,6 +220,8 @@ pub fn vitals(home: &Path) -> Vitals {
             network: network.join().ok().flatten(),
             devices: devices.join().unwrap_or_default(),
             drives: net::drives(),
+            hot: matches!(NSProcessInfo::processInfo().thermalState(), NSProcessInfoThermalState::Serious | NSProcessInfoThermalState::Critical),
+            saver: NSProcessInfo::processInfo().isLowPowerModeEnabled(),
         }
     })
 }
@@ -188,6 +229,26 @@ pub fn vitals(home: &Path) -> Vitals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_gravest_reason_is_told_first() {
+        let eater = |name: &str, load, memory| Eater { name: name.into(), load, memory };
+        let fine = Vitals { disk: Some((90, 100)), load: Some(95), ..Vitals::default() };
+        assert_eq!(Vitals::default().verdict(), None);
+        assert_eq!(fine.verdict(), Some(Verdict::Well), "many small things at work are no reason");
+        let mut now = Vitals { saver: true, busiest: vec![eater("Film", 99.0, 1)], largest: vec![eater("Web", 1.0, 7)], ..fine };
+        assert_eq!(now.verdict(), Some(Verdict::LowPower));
+        now.busiest = vec![eater("Film", 380.0, 1)];
+        assert_eq!(now.verdict(), Some(Verdict::Hog("Film".into())));
+        now.disk = Some((4, 100));
+        assert_eq!(now.verdict(), Some(Verdict::FullDisk(4)));
+        now.memory_short = true;
+        assert_eq!(now.verdict(), Some(Verdict::ShortMemory(Some(("Web".into(), 7)))));
+        now.hot = true;
+        assert_eq!(now.verdict(), Some(Verdict::Hot));
+        now.well = Some(false);
+        assert_eq!(now.verdict(), Some(Verdict::FailingDisk));
+    }
 
     #[test]
     fn helpers_count_for_their_app() {

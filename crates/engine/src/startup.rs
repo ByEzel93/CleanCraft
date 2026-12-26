@@ -9,6 +9,7 @@ use crate::progress::Progress;
 use crate::protection::{forget_script, networks};
 use crate::remove::{FileId, Handover, RemoveError, free_purgeable, move_to_trash, purgeable};
 use crate::rights;
+use crate::servers::{self, Server};
 use crate::tabs::{self, TabKey};
 use cleancraft_core::apps::Holds;
 use cleancraft_core::apps::maker;
@@ -81,6 +82,7 @@ pub struct Startup {
     pub services: Vec<Service>,
     pub images: Vec<Image>,
     pub busy: Vec<Busy>,
+    pub servers: Vec<Server>,
 }
 
 /// One thing to do that isn't moving a file to the Trash, on the Performance and Protection pages.
@@ -108,6 +110,8 @@ pub enum Work {
     Eject(PathBuf),
     /// Asks the app with this process to quit.
     Quit(i32),
+    /// Ends the server with this process.
+    EndServer(u32),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -132,6 +136,8 @@ pub enum WorkError {
     StillAllowed,
     /// An app didn't quit. It may be asking about something that isn't saved.
     StaysOpen,
+    /// A server didn't end.
+    KeepsRunning,
     File(RemoveError),
 }
 
@@ -149,6 +155,7 @@ impl fmt::Display for WorkError {
             Self::NotTrusted => f.write_str("the new version couldn't be verified"),
             Self::TabChanged => f.write_str("changed or closed by now"),
             Self::StillAllowed => f.write_str("only in System Settings"),
+            Self::KeepsRunning => f.write_str("it is still running"),
             Self::StaysOpen => f.write_str("it is still open, maybe with a question for you"),
             Self::File(e) => e.fmt(f),
         }
@@ -372,6 +379,7 @@ pub fn scan(places: &Places, machine: &Machine, progress: &Progress, now: i64) -
         services,
         images,
         busy: busy::scan(places),
+        servers: servers::scan(places, &loaded.0.values().copied().collect()),
     };
     progress.step();
     found
@@ -523,7 +531,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
         for work in services {
             let all: Vec<_> = moved.by_ref().take(files(&work).len()).collect();
             let known = !all.is_empty();
-            let result = all.into_iter().collect::<Result<(), _>>().map_err(WorkError::File);
+            let result = all.into_iter().try_for_each(|r| r.map(drop)).map_err(WorkError::File);
             end(work, if known { result } else { Err(WorkError::File(RemoveError::Gone)) });
         }
     }
@@ -558,6 +566,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
             Work::StopLogin(_) => Err(WorkError::File(RemoveError::NotAllowed)),
             Work::Revoke(client, rights) => rights::revoke(client, rights, places).then_some(()).ok_or(WorkError::StillAllowed),
             Work::Quit(process) => busy::quit(*process, &found.busy, progress).then_some(()).ok_or(WorkError::StaysOpen),
+            Work::EndServer(process) => servers::end(*process, &found.servers, progress).then_some(()).ok_or(WorkError::KeepsRunning),
             Work::Eject(volume) => images::eject(volume, &found.images, progress).then_some(()).ok_or(WorkError::ImageInUse),
             Work::StopAgent(path) => match found.agents.iter().find(|a| a.path == *path) {
                 Some(agent) => stop_agent(agent, &places.home, places.is_real()),

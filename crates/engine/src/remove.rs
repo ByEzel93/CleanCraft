@@ -6,6 +6,8 @@
 //! - An app that is made smaller is swapped for a smaller copy, and goes to the Trash as it was.
 //! - A picture in the Photos app goes to that app's album "Recently Deleted", after macOS asked the person.
 //! - macOS itself gives up what it calls purgeable when it is asked to.
+//!
+//! It is also the only place that takes something out of the Trash again: when a person wants a cleanup undone.
 use crate::album;
 use crate::drives;
 use crate::machine::ask_long;
@@ -16,7 +18,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 use objc2_photos::{PHAssetChangeRequest, PHPhotoLibrary, PHPhotosError};
-use std::ffi::{c_int, c_void};
+use std::ffi::{CString, c_int, c_void};
 use std::fmt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
@@ -62,6 +64,8 @@ pub enum RemoveError {
     NoPassword,
     /// The person said no when Photos asked.
     Declined,
+    /// It can't go back, because something else is there by now.
+    Taken,
     System(String),
 }
 
@@ -80,6 +84,7 @@ impl fmt::Display for RemoveError {
             Self::NotAllowed => f.write_str("macOS didn't allow it"),
             Self::NoPassword => f.write_str("needs the password"),
             Self::Declined => f.write_str("you kept it when Photos asked"),
+            Self::Taken => f.write_str("a newer one is in its place"),
             Self::System(e) => f.write_str(e),
         }
     }
@@ -121,6 +126,67 @@ pub fn move_to_trash(path: &Path, root: &Path, expected: FileId) -> Result<Optio
 fn is_trash(folder: &Path) -> bool {
     let is = |path: &Path, name: &str| path.file_name().is_some_and(|n| n == name);
     is(folder, ".Trash") || (is(folder, &crate::startup::user().to_string()) && folder.parent().is_some_and(|p| is(p, ".Trashes")))
+}
+
+/// Takes what a cleanup moved to the Trash back to where it was. `number` is the one the disk knows it by; the number of
+/// the disk itself changes with a restart. Nothing is ever replaced.
+pub(crate) fn put_back(now: &Path, before: &Path, number: u64) -> Result<(), RemoveError> {
+    check_way_back(now, before, number)?;
+    let parent = before.parent().ok_or(RemoveError::OutsideRoot)?;
+    if parent.symlink_metadata().is_err() {
+        std::fs::create_dir_all(parent).map_err(told)?;
+    }
+    if parent.canonicalize().map_err(told)? != parent {
+        return Err(RemoveError::Redirected);
+    }
+    let text = |p: &Path| CString::new(p.as_os_str().as_encoded_bytes()).map_err(|_| RemoveError::System("file name is not valid text".into()));
+    let (from, to) = (text(now)?, text(before)?);
+    // SAFETY: both are NUL-terminated and outlive the call. The flag makes it fail when something is in the way.
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        return Ok(());
+    }
+    let error = std::io::Error::last_os_error();
+    Err(if error.kind() == std::io::ErrorKind::AlreadyExists { RemoveError::Taken } else { told(error) })
+}
+
+fn check_way_back(now: &Path, before: &Path, number: u64) -> Result<(), RemoveError> {
+    let plain = |p: &Path| p.is_absolute() && !p.components().any(|c| matches!(c, Component::ParentDir));
+    if !plain(now) || !plain(before) || !now.parent().is_some_and(is_trash) {
+        return Err(RemoveError::OutsideRoot);
+    }
+    match now.symlink_metadata() {
+        Ok(meta) if meta.ino() == number => {}
+        Ok(_) => return Err(RemoveError::Gone),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(RemoveError::NotAllowed),
+        Err(_) => return Err(RemoveError::Gone),
+    }
+    if before.symlink_metadata().is_ok() { Err(RemoveError::Taken) } else { Ok(()) }
+}
+
+/// The same for things that need an administrator's password, as one script. Each `(now, before, number)` that went back
+/// is told by its place in the list. Only what belongs to the administrator goes back this way: whatever else could have
+/// been laid there by a program that wants to get into a folder it may not write to.
+pub(crate) fn way_back(things: &[(&Path, &Path, u64)]) -> String {
+    way_back_within(things, 0, may_ask_for)
+}
+
+fn way_back_within(things: &[(&Path, &Path, u64)], owner: u32, allowed: impl Fn(&Path) -> bool) -> String {
+    let line = |(n, (now, before, number)): (usize, &(&Path, &Path, u64))| {
+        let folder = before.parent().filter(|f| allowed(f) && f.canonicalize().is_ok_and(|real| real == *f))?;
+        check_way_back(now, before, *number).ok()?;
+        let [now, before, folder] = [now, before, &folder].map(|p| p.to_str().map(quoted));
+        let (now, before, folder) = (now?, before?, folder?);
+        let same =
+            format!("[ \"$(/usr/bin/stat -f %i:%u {now} 2>/dev/null)\" = {number}:{owner} ] && [ -d {folder} ] && [ ! -e {before} ] && [ ! -L {before} ]");
+        Some(format!("if {same}; then /bin/mv -n {now} {before} >/dev/null 2>&1 && [ ! -e {now} ] && echo \"moved {n}\"; fi\n"))
+    };
+    let script: String = things.iter().enumerate().filter_map(line).collect();
+    if script.is_empty() { script } else { script + "true\n" }
+}
+
+/// Which lines of such a script did their work.
+pub(crate) fn did_move(answer: &str, n: usize) -> bool {
+    answer.lines().any(|l| l == format!("moved {n}"))
 }
 
 /// Deletes for good what lies directly in the Trash `root`. A folder that couldn't go completely stays complete.
@@ -282,7 +348,8 @@ impl Aside {
 pub(crate) struct Handover {
     /// Empty when nothing may go.
     pub(crate) script: String,
-    checked: Vec<Result<(), RemoveError>>,
+    /// Where each one lands in the Trash.
+    checked: Vec<Result<PathBuf, RemoveError>>,
 }
 
 /// Where a password may help: apps, what apps put into the folder for everyone, and the person's own home folder.
@@ -324,10 +391,10 @@ impl Handover {
             if !allowed(root) || disk != Some(id.dev) {
                 return Err(RemoveError::NotAllowed);
             }
-            let to = free_name(trash, path, &mut taken).ok_or(RemoveError::NotAllowed)?;
+            let landing = free_name(trash, path, &mut taken).ok_or(RemoveError::NotAllowed)?;
             let (from, to) = path
                 .to_str()
-                .zip(to.to_str())
+                .zip(landing.to_str())
                 .map(|(from, to)| (quoted(from), quoted(to)))
                 .ok_or_else(|| RemoveError::System("file name is not valid text".into()))?;
             let stop = match root.file_name().and_then(|n| n.to_str()) {
@@ -338,7 +405,7 @@ impl Handover {
             // Looked at once more, now by the one who moves it.
             let same = format!("[ \"$(/usr/bin/stat -f %d:%i {from} 2>/dev/null)\" = {}:{} ] && [ ! -e {to} ] && [ ! -L {to} ]", id.dev, id.ino);
             script += &format!("if {same}; then {stop}/bin/mv -n {from} {to} >/dev/null 2>&1 && [ ! -e {from} ] && echo \"moved {n}\"; fi\n");
-            Ok(())
+            Ok(landing)
         };
         let checked = things.iter().enumerate().map(|(n, thing)| line(n, *thing)).collect();
         // The last line's answer must not count for the whole script.
@@ -346,14 +413,14 @@ impl Handover {
         Self { script, checked }
     }
 
-    /// How each one ended, from what the script answered.
-    pub(crate) fn end(self, answer: Option<&(bool, String)>) -> Vec<Result<(), RemoveError>> {
+    /// Where each one is now, or why it stayed, from what the script answered.
+    pub(crate) fn end(self, answer: Option<&(bool, String)>) -> Vec<Result<PathBuf, RemoveError>> {
         // -128 is "User canceled.".
         let declined = answer.is_some_and(|(well, text)| !well && text.contains("(-128)"));
-        let moved = |n: usize| answer.is_some_and(|(_, text)| text.lines().any(|l| l == format!("moved {n}")));
-        let end = |(n, checked): (usize, Result<(), RemoveError>)| match checked {
-            Ok(()) if declined => Err(RemoveError::NoPassword),
-            Ok(()) if !moved(n) => Err(RemoveError::NotAllowed),
+        let moved = |n: usize| answer.is_some_and(|(_, text)| did_move(text, n));
+        let end = |(n, checked): (usize, Result<PathBuf, RemoveError>)| match checked {
+            Ok(_) if declined => Err(RemoveError::NoPassword),
+            Ok(_) if !moved(n) => Err(RemoveError::NotAllowed),
             other => other,
         };
         self.checked.into_iter().enumerate().map(end).collect()
@@ -589,11 +656,49 @@ mod tests {
         fs::rename(root.join("sub"), root.join("swapped")).unwrap();
         let answer = crate::machine::ask("/bin/sh", &["-c", &plan.script]).unwrap();
         assert!(answer.0);
-        assert_eq!(plan.end(Some(&answer)), [Ok(()), Ok(()), Err(RemoveError::NotAllowed), Err(RemoveError::Gone)]);
+        let landed = |name: &str| trash.join(name);
+        assert_eq!(
+            plan.end(Some(&answer)),
+            [Ok(landed("It's $HOME; `x`.app")), Ok(landed("helper 2.plist")), Err(RemoveError::NotAllowed), Err(RemoveError::Gone)]
+        );
         assert!(trash.join("It's $HOME; `x`.app/Contents").is_dir());
         assert_eq!(fs::read(trash.join("helper.plist")).unwrap(), b"from before");
         assert_eq!(fs::read(trash.join("helper 2.plist")).unwrap(), b"helper.plist");
         assert_eq!(fs::read(root.join("swapped")).unwrap(), b"sub");
+    }
+
+    #[test]
+    fn what_was_thrown_away_goes_back_and_replaces_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let home = t.path().canonicalize().unwrap();
+        let trash = home.join(".Trash");
+        fs::create_dir_all(trash.join("folder/in it")).unwrap();
+        for file in ["note", "newer", "It's; `x`"] {
+            fs::write(trash.join(file), file).unwrap();
+        }
+        fs::write(home.join("newer"), "made since").unwrap();
+        fs::write(home.join("loose"), "not in the Trash").unwrap();
+        let number = |p: &Path| p.symlink_metadata().map_or(0, |m| m.ino());
+        let back = |name: &str, to: &str| put_back(&trash.join(name), &home.join(to), number(&trash.join(name)));
+
+        assert_eq!(back("folder", "Documents/work/folder"), Ok(()), "folders on the way are made again");
+        assert!(home.join("Documents/work/folder/in it").is_dir());
+        assert_eq!(back("newer", "newer"), Err(RemoveError::Taken));
+        assert_eq!(fs::read(home.join("newer")).unwrap(), b"made since");
+        assert_eq!(back("gone", "gone"), Err(RemoveError::Gone));
+        assert_eq!(put_back(&trash.join("note"), &home.join("note"), 1), Err(RemoveError::Gone), "another file has its name");
+        assert_eq!(put_back(&home.join("loose"), &home.join("b"), number(&home.join("loose"))), Err(RemoveError::OutsideRoot));
+        symlink(home.join("Documents"), home.join("link")).unwrap();
+        assert_eq!(back("note", "link/note"), Err(RemoveError::Redirected));
+        assert_eq!(back("note", "note"), Ok(()));
+
+        // The same with a password: without one here, and as if this user were the administrator.
+        let (now, before) = (trash.join("It's; `x`"), home.join("It's; `x`"));
+        let things = [(home.as_path(), home.as_path(), 0), (now.as_path(), before.as_path(), number(&now))];
+        assert!(way_back(&things).is_empty() && way_back_within(&things, 0, |_| false).is_empty());
+        let run = |owner| crate::machine::ask("/bin/sh", &["-c", &way_back_within(&things, owner, |_| true)]).unwrap().1;
+        assert!(!did_move(&run(0), 1) && now.exists(), "it isn't the administrator's");
+        assert!(did_move(&run(crate::startup::user()), 1) && before.exists() && !now.exists());
     }
 
     /// All in a folder of this test: this never goes near the real Trash.

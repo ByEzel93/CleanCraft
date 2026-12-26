@@ -8,6 +8,7 @@ pub mod origin;
 pub mod projects;
 pub mod protection;
 mod rules;
+pub mod servers;
 pub mod startup;
 pub mod tabs;
 pub mod thin;

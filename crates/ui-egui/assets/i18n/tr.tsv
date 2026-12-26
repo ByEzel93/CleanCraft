@@ -788,7 +788,6 @@ Deleted Users	Silinmiş Kullanıcılar
 The home folders of removed accounts, kept as disk images. macOS asks for your password.	Kaldırılan hesapların ev klasörleri, disk görüntüsü olarak saklanır. macOS şifreni sorar.
 Folders of deleted users	Silinmiş kullanıcıların klasörleri
 Project Builds	Proje Derlemeleri
-Packages and builds inside your projects. The project's own tool makes them again, like npm install or cargo build.	Projelerinin içindeki paketler ve derlemeler. Projenin kendi aracı yeniden yapar, örneğin npm install ya da cargo build.
 Builds in projects	Projelerdeki derlemeler
 {} of Project Builds Found	{} Proje Derlemesi Bulundu
 {} on the disk	diskte {}
@@ -946,3 +945,45 @@ Leave no .DS_Store files on network and USB disks	Ağ ve USB disklerinde .DS_Sto
 Finder keeps the look of a folder in them. It counts after you log in again.	Finder klasörün görünümünü bu dosyalarda tutar. Oturumu yeniden açtıktan sonra geçerli olur.
 Tell me when an app keeps the processor busy in the background	Bir uygulama arka planda işlemciyi yorunca haber ver
 That is a whole processor core or more, for ten minutes.	Yani on dakika boyunca en az bir işlemci çekirdeğinin tamamı.
+CleanCraft wants to put back what it moved to the Trash.	CleanCraft, Çöp Sepeti'ne taşıdıklarını yerine koymak istiyor.
+Put {} back where it was?	{} eski yerine konsun mu?
+It leaves the Trash and takes up its room again. What has been made anew since isn't replaced.	Çöp Sepeti'nden çıkar ve yeniden yer kaplar. Bu arada yenisi oluşanlara dokunulmaz.
+{} is back where it was	{} eski yerinde
+{} is back. {} items couldn't go back: {}	{} geri geldi. {} öğe geri konamadı: {}
+Nothing could go back: {}	Hiçbiri geri konamadı: {}
+Put Back {}	{} Geri Al
+Last cleanup: {}	Son temizlik: {}
+a newer one is in its place	yerinde yenisi var
+{} items	{} öğe
+New: {}	Yeni: {}
+What Grew	Ne Büyüdü
+Compared with the look {}	Karşılaştırılan bakış: {}
+Port {}	Port {}
+Ports {}	Port {}
+for {} min	{} dakikadır açık
+for {} h	{} saattir açık
+for {} d	{} gündür açık
+its folder is gone	klasörü artık yok
+its terminal is closed	terminali kapanmış
+Other devices in your network can reach it.	Ağındaki öbür cihazlar da ona ulaşabilir.
+Only this Mac can reach it.	Ona yalnızca bu Mac ulaşabilir.
+Local Servers	Yerel Sunucular
+Development servers and databases that hold a port of your Mac, often long after their terminal was closed.	Mac'inde bir portu tutan geliştirme sunucuları ve veritabanları. Çoğu, terminali kapandıktan sonra da çalışmayı sürdürür.
+End	Sonlandır
+servers	sunucu
+{} Local Server	{} Yerel Sunucu
+{} Local Servers	{} Yerel Sunucu
+it is still running	hâlâ çalışıyor
+Screenshots	Ekran Görüntüleri
+Pictures and recordings of the screen, also in the Photos app. Smart picks those older than 30 days.	Ekranın resimleri ve kayıtları, Fotoğraflar uygulamasındakiler de. Akıllı seçim 30 günden eskileri işaretler.
+{} of Screenshots Found	{} Ekran Görüntüsü Bulundu
+Packages and builds that the project's own tool makes again, and git worktrees nobody touched for a week. Of those git has everything.	Projenin kendi aracının yeniden oluşturduğu paketler ve derlemeler, bir de bir haftadır dokunulmamış git worktree'leri. Onlardaki her şey git'te duruyor.
+Git worktree	Git worktree
+Git worktree, also holds {}	Git worktree, içinde {} de var
+Screenshots and recordings	Ekran görüntüleri ve kayıtları
+Forgotten git worktrees	Unutulmuş git worktree'leri
+Your Mac is hot and slows itself down to cool off	Mac'in ısındı, soğumak için yavaşlıyor
+Memory is running short: {} takes {}	Bellek azalıyor: {} {} kullanıyor
+Your disk is nearly full: {} left	Diskin dolmak üzere: {} kaldı
+Low Power Mode makes your Mac slower	Düşük Güç Modu Mac'ini yavaşlatıyor
+Nothing slows your Mac down	Mac'ini yavaşlatan bir şey yok

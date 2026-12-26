@@ -8,12 +8,13 @@ use cleancraft_core::clutter::FileKind;
 use cleancraft_core::clutter::OLD;
 use cleancraft_core::origin::{Chip, Store};
 use cleancraft_core::protection::{BROWSERS, Browser, Family, Recent, Trace, Weak};
+use cleancraft_core::servers::Kind as ServerKind;
 use cleancraft_core::startup::{Starts, Task};
 use cleancraft_core::tabs::{Fate, host};
 use cleancraft_core::{Category, Safety};
 use cleancraft_engine::{
-    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape, Startup, Tab,
-    Tabs, Take, Update, Work, is_in_photos,
+    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Growth, Image, Map, Parts, Picture, Protection, Report, Scrap, Server, Service,
+    Shape, Startup, Tab, Tabs, Take, Update, Work, is_in_photos,
 };
 use egui::load::SizedTexture;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -72,7 +73,7 @@ fn app_kinds() -> [Kind; 5] {
 }
 
 /// The cards of My Clutter, in the order of [`Category::ALL`] too.
-fn clutter_kinds() -> [Kind; 5] {
+fn clutter_kinds() -> [Kind; 6] {
     [
         Kind {
             icon: Icon::Folder,
@@ -89,10 +90,17 @@ fn clutter_kinds() -> [Kind; 5] {
             found: tr("{} of Downloads Found"),
         },
         Kind {
+            icon: Icon::Camera,
+            name: tr("Screenshots"),
+            note: tr("Pictures and recordings of the screen, also in the Photos app. Smart picks those older than 30 days."),
+            holds: &[Category::Screenshots],
+            found: tr("{} of Screenshots Found"),
+        },
+        Kind {
             icon: Icon::Code,
             name: tr("Project Builds"),
-            note: tr("Packages and builds inside your projects. The project's own tool makes them again, like npm install or cargo build."),
-            holds: &[Category::Projects],
+            note: tr("Packages and builds that the project's own tool makes again, and git worktrees nobody touched for a week. Of those git has everything."),
+            holds: &[Category::Projects, Category::Worktrees],
             found: tr("{} of Project Builds Found"),
         },
         Kind {
@@ -484,8 +492,28 @@ pub fn map(map: &Map, home: &Path) -> Node {
     root
 }
 
+/// What grew since an earlier look at the same place. `None` if nothing did.
+pub fn grown(growth: &Growth, map: &Map, home: &Path, now: u64) -> Option<buton3d::pages::Grown> {
+    let size = buton3d::pages::size_text;
+    let row = |g: &cleancraft_engine::Grown| {
+        let place = short(g.path.parent().unwrap_or(home), home);
+        let by = if g.is_new { fill("New: {}", &[&size(g.by)]) } else { format!("+{}", size(g.by)) };
+        Some(buton3d::pages::GrownRow {
+            name: g.path.file_name()?.to_string_lossy().into_owned(),
+            note: format!("{by} · {place}"),
+            folder: g.path.is_dir(),
+            way: map.way(&g.path)?,
+        })
+    };
+    let rows: Vec<_> = growth.all.iter().filter_map(row).collect();
+    let all: u64 = growth.all.iter().map(|g| g.by).sum();
+    let when = ago(now.saturating_sub(growth.since) as i64);
+    let (button, title) = (format!("{} · +{}", tr("What Grew"), size(all)), fill("Compared with the look {}", &[&when]));
+    (!rows.is_empty()).then_some(buton3d::pages::Grown { button, title, rows })
+}
+
 /// How long ago a moment was, in whole days, months or years.
-fn ago(seconds: i64) -> String {
+pub(crate) fn ago(seconds: i64) -> String {
     let days = seconds / (24 * 60 * 60);
     match days {
         ..1 => tr("today").to_owned(),
@@ -537,7 +565,7 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
             }
             if let Some(used) = item.last_used.filter(|_| !item.in_use) {
                 row.detail = ago(now - used);
-                row.smart = item.category == Category::OldDownloads && now - used > OLD;
+                row.smart = matches!(item.category, Category::OldDownloads | Category::Screenshots) && now - used > OLD;
             }
             let word = match about(item) {
                 Some(About::Brought(by)) => {
@@ -548,6 +576,11 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
                     let (word, bit) = flaw_text(flaw);
                     row.fits |= 1 << (own + bit);
                     Some(word.to_owned())
+                }
+                Some(About::WorkingCopy { overlooked }) => {
+                    let names = overlooked.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(", ");
+                    let more = if overlooked.len() > 2 { "…" } else { "" };
+                    Some(if names.is_empty() { tr("Git worktree").to_owned() } else { fill("Git worktree, also holds {}", &[&format!("{names}{more}")]) })
                 }
                 _ => None,
             };
@@ -732,7 +765,31 @@ fn hunger(busy: &Busy) -> String {
     if busy.load < 10.0 { memory } else { format!("{} · {memory}", fill("{}% of a core", &[&format!("{:.0}", busy.load)])) }
 }
 
-/// The Performance page's cards. A row's tag is its place among the tasks, login items, agents, disk images, busy apps and services.
+/// "Port 3000 · 4 days ago · its terminal is closed"
+fn waiting(server: &Server) -> String {
+    let ports = server.ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+    let port = if server.ports.len() == 1 { fill("Port {}", &[&ports]) } else { fill("Ports {}", &[&ports]) };
+    let since = match server.age {
+        0..3_600 => fill("for {} min", &[&(server.age / 60).to_string()]),
+        3_600..86_400 => fill("for {} h", &[&(server.age / 3_600).to_string()]),
+        age => fill("for {} d", &[&(age / 86_400).to_string()]),
+    };
+    let why = if server.is_lost { tr("its folder is gone") } else { tr("its terminal is closed") };
+    if server.is_forgotten() { format!("{port} · {since} · {why}") } else { format!("{port} · {since}") }
+}
+
+/// "shop · vite": the project and what runs in it.
+fn server_name(server: &Server) -> String {
+    match &server.kind {
+        ServerKind::Server(name) => (*name).to_owned(),
+        ServerKind::Project(tool) => match server.folder.file_name() {
+            Some(project) if project.to_string_lossy() != tool.as_str() => format!("{} · {tool}", project.to_string_lossy()),
+            _ => tool.clone(),
+        },
+    }
+}
+
+/// The Performance page's cards. A row's tag is its place among the tasks, login items, agents, disk images, busy apps, servers and services.
 pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
     let mut tags = 0..;
     let mut tag = || tags.next().unwrap_or_default();
@@ -768,6 +825,14 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         row
     };
     let busy = found.busy.iter().map(app).collect();
+    let server = |s: &Server| {
+        let open = if s.is_open { tr("Other devices in your network can reach it.") } else { tr("Only this Mac can reach it.") };
+        let memory = fill("{} of memory", &[&buton3d::pages::size_text(s.memory)]);
+        let mut row = row(&server_name(s), waiting(s), format!("{}\n{open}\n{memory}", short(&s.folder, home)));
+        (row.ignorable, row.no_file, row.smart) = (false, true, s.is_forgotten());
+        row
+    };
+    let servers = found.servers.iter().map(server).collect();
     let mut service = |s: &Service| {
         let files: String = s.paths.iter().skip(1).map(|p| format!("{}\n", short(p, home))).collect();
         let first = s.paths.first().map(PathBuf::as_path).unwrap_or(home);
@@ -808,6 +873,15 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         )
         .unit(tr("apps"))
         .counted(tr("{} Busy App"), tr("{} Busy Apps")),
+        Group::new(
+            Icon::Globe,
+            tr("Local Servers"),
+            tr("Development servers and databases that hold a port of your Mac, often long after their terminal was closed."),
+            tr("End"),
+            servers,
+        )
+        .unit(tr("servers"))
+        .counted(tr("{} Local Server"), tr("{} Local Servers")),
         Group::new(Icon::Lock, tr("In System Settings"), settings, tr("Open"), services)
             .unit(tr("programs"))
             .counted(tr("{} Item in System Settings"), tr("{} Items in System Settings"))
@@ -833,10 +907,12 @@ pub fn works(found: &Startup) -> (Vec<Work>, Vec<PathBuf>) {
     let everyones = everyones.into_iter().filter_map(|s| s.paths.first().cloned()).map(Work::StopService);
     let images = found.images.iter().map(|i| Work::Eject(i.volume.clone()));
     let busy = found.busy.iter().map(|b| Work::Quit(b.app.process));
-    let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(busy).chain(everyones).collect();
+    let servers = found.servers.iter().map(|s| Work::EndServer(s.process));
+    let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(busy).chain(servers).chain(everyones).collect();
     let file = |w: &Work| match w {
         Work::Run(_) | Work::Revoke(..) | Work::Forget(..) | Work::Update(_) | Work::CloseTab(_) | Work::Erase(..) | Work::ForgetNetwork(_) => PathBuf::new(),
         Work::StopLogin(path) | Work::StopAgent(path) | Work::StopService(path) => path.clone(),
+        Work::EndServer(process) => found.servers.iter().find(|s| s.process == *process).map(|s| s.folder.clone()).unwrap_or_default(),
         Work::Quit(process) => found.busy.iter().find(|b| b.app.process == *process).map(|b| b.app.path.clone()).unwrap_or_default(),
         Work::Eject(volume) => found.images.iter().find(|i| i.volume == *volume).map(|i| i.file.clone()).unwrap_or_default(),
     };
@@ -914,7 +990,7 @@ fn guarded_row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> Item 
             row.detail = if item.in_use { fill("Quit {} first", &[browser.name]) } else { count.unwrap_or_default() };
             row.tip = format!("{loss}\n{}", tip(&item.path, home, &belongings(item.parts.as_deref().unwrap_or(&Parts::default()), home)));
         }
-        Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_)) | None => {}
+        Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_) | About::WorkingCopy { .. }) | None => {}
     }
     row
 }
@@ -1235,6 +1311,44 @@ mod tests {
                 ("9 GB of memory", false, Work::Quit(9), "/Applications/Large.app"),
             ]
         );
+    }
+
+    #[test]
+    fn a_forgotten_server_says_why_it_is_one() {
+        let server = |process, kind, folder: &str, is_alone| Server {
+            process,
+            kind,
+            folder: folder.into(),
+            ports: vec![3000, 3001],
+            is_open: process == 5,
+            age: 4 * 86_400,
+            memory: 90_000_000,
+            is_alone,
+            is_lost: process == 6,
+            started: String::new(),
+        };
+        let tool = |name: &str| ServerKind::Project(name.into());
+        let found = Startup {
+            servers: vec![
+                server(5, tool("vite"), "/Users/me/shop", true),
+                server(6, tool("api"), "/Users/me/api", false),
+                server(7, ServerKind::Server("Redis"), "/", true),
+            ],
+            ..Startup::default()
+        };
+        let (cards, (works, paths)) = (startup(&found, Path::new("/Users/me"), 0), works(&found));
+        let card = cards.iter().find(|c| c.icon == Icon::Globe).unwrap();
+        let rows: Vec<_> = card.items.iter().map(|i| (i.name.as_str(), i.detail.as_str(), i.picked, works[i.tag].clone())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("shop · vite", "Ports 3000, 3001 · for 4 d · its terminal is closed", false, Work::EndServer(5)),
+                ("api", "Ports 3000, 3001 · for 4 d · its folder is gone", false, Work::EndServer(6)),
+                ("Redis", "Ports 3000, 3001 · for 4 d", false, Work::EndServer(7)),
+            ]
+        );
+        assert_eq!(paths[card.items[0].tag], Path::new("/Users/me/shop"));
+        assert!(card.items[0].tip.contains("Other devices") && card.items[1].tip.contains("Only this Mac"));
     }
 
     #[test]

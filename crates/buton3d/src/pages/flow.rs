@@ -61,6 +61,8 @@ pub enum Event {
     Choose(usize, usize),
     /// Açılacak satırlar seçildi; [`Flow::take_openings`] numaralarını verir. Temizlik başlarken de bakılmalı.
     Open,
+    /// Biten temizlik geri alınsın.
+    PutBack,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -88,6 +90,8 @@ pub struct Flow {
     pub(super) ask: Option<Ask>,
     /// Temizlik sorusunun altında duran açık uygulamalar.
     pub apps: Vec<Opener>,
+    /// Bitiş sayfasında temizliği geri alan düğme olsun mu?
+    pub undo: bool,
     open: bool,
     pub(super) log: bool,
     pub(super) cleaned: Vec<(Icon, String, u64, usize)>,
@@ -114,6 +118,7 @@ impl Flow {
             manager: Manager::default(),
             ask: None,
             apps: Vec::new(),
+            undo: false,
             open: false,
             log: false,
             cleaned: Vec::new(),
@@ -154,10 +159,21 @@ impl Flow {
     }
 
     /// Disk haritası taraması bitti.
-    pub fn map_done(&mut self, root: super::Node) {
+    pub fn map_done(&mut self, root: super::Node, grown: Option<super::Grown>) {
         self.section.map = Some(root);
         self.map = MapView::default();
+        self.map.grown = grown;
         self.show_results();
+    }
+
+    /// Büyüyenlerin listesini açar.
+    pub fn show_grown(&mut self) {
+        self.map.listing = true;
+    }
+
+    /// Haritada açık olan klasöre giden numaralar.
+    pub fn map_place(&self) -> &[usize] {
+        self.map.place()
     }
 
     /// Haritadaki bir şey uygulamanın başka yerinde değişti. İşaretler ve açık olan klasör kalır.
@@ -229,6 +245,7 @@ impl Flow {
         }
         self.progress = 1.0;
         self.log = false;
+        self.undo = false;
         self.stage = Stage::Done;
     }
 
@@ -740,6 +757,8 @@ impl Flow {
         if p.button("kayit", bx, top + 118.0, label, None, Kind::Glass, true) {
             self.log = !self.log;
         }
+        bx += p.button_width(label, None) + 10.0;
+        let back = self.undo && p.button("geri-al", bx, top + 118.0, w.put_back, None, Kind::Glass, true);
         if self.log {
             let h = self.cleaned.len() as f32 * 44.0 + 16.0;
             let r = p.rect(x, top + 166.0, 400.0, h);
@@ -764,7 +783,7 @@ impl Flow {
             self.restart();
             return Some(Event::Restarted);
         }
-        None
+        back.then_some(Event::PutBack)
     }
 
     // ---- Boş sonuç ----
@@ -794,7 +813,8 @@ impl Group {
     }
 }
 
-/// Sonuç kartlarının yerleri: ilki uzundur, dört kartta ikincisi geniştir. Altıdan sonrası küçük kartlara bölünür.
+/// Sonuç kartlarının yerleri: ilki uzundur, dört kartta ikincisi geniştir. Altıdan sonrası küçük kartlara bölünür;
+/// tek sayıda kartta üst sırada bir eksik kart durur, iki sıra da genişliği doldurur.
 fn bento(n: usize) -> Vec<Rect> {
     const TOP: f32 = 281.0;
     const TALL: f32 = 408.0;
@@ -811,9 +831,11 @@ fn bento(n: usize) -> Vec<Rect> {
         4 => vec![first, at(x1, TOP, two, half), at(x1, low, third, half), at(x2, low, third, half)],
         5 => vec![first, at(x1, TOP, third, half), at(x2, TOP, third, half), at(x1, low, third, half), at(x2, low, third, half)],
         _ => {
-            let cols = n.div_ceil(2);
-            let w = (WIDE - GAP * (cols as f32 - 1.0)) / cols as f32;
-            (0..n).map(|i| at(LEFT + (i % cols) as f32 * (w + GAP), if i < cols { TOP } else { low }, w, half)).collect()
+            let row = |cols: usize, y: f32| {
+                let w = (WIDE - GAP * (cols as f32 - 1.0)) / cols as f32;
+                (0..cols).map(move |i| at(LEFT + i as f32 * (w + GAP), y, w, half))
+            };
+            row(n / 2, TOP).chain(row(n - n / 2, low)).collect()
         }
     }
 }

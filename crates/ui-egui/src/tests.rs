@@ -172,6 +172,7 @@ fn my_clutter_shows_what_stays_next_to_what_goes() {
     for name in ["Downloads/bill.pdf", "Downloads/bill (1).pdf", "Documents/bill.pdf"] {
         std::fs::write(home.join(name), vec![5; 200_000]).unwrap();
     }
+    std::fs::write(downloads.join("Screenshot 2026-01-02 at 10.00.00.png"), vec![6; 150_000]).unwrap();
     // Two sizes of one view: bands of light that no other file has.
     for (name, size) in [("Downloads/view.bmp", 400_usize), ("Documents/view small.bmp", 300)] {
         let mut file = b"BM\0\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0".to_vec();
@@ -197,36 +198,37 @@ fn my_clutter_shows_what_stays_next_to_what_goes() {
     };
     let row = |name: &str, detail: &str, picked, locked, picture| (name.to_owned(), detail.to_owned(), picked, locked, picture);
     assert_eq!(rows(&mut r, 0), [row("Movies.mov", "today", false, false, false)]);
-    assert_eq!(rows(&mut r, 1), []);
-    assert_eq!(rows(&mut r, 3), [row("view.bmp", "Stays · Downloads", false, true, true), row("view small.bmp", "Documents", false, false, true)]);
+    assert_eq!(rows(&mut r, 1), [], "a screenshot isn't listed twice");
+    assert_eq!(rows(&mut r, 2), [row("Screenshot 2026-01-02 at 10.00.00.png", "today", false, false, false)]);
+    assert_eq!(rows(&mut r, 4), [row("view.bmp", "Stays · Downloads", false, true, true), row("view small.bmp", "Documents", false, false, true)]);
     let copies = [
         row("bill.pdf", "Stays · Documents", false, true, false),
         row("bill (1).pdf", "Downloads", true, false, false),
         row("bill.pdf", "Downloads", true, false, false),
     ];
-    assert_eq!(rows(&mut r, 4), copies);
-    let stays = r.shell.flow(Page::Clutter).unwrap().section.groups[4].items[0].tag;
+    assert_eq!(rows(&mut r, 5), copies);
+    let stays = r.shell.flow(Page::Clutter).unwrap().section.groups[5].items[0].tag;
     assert_eq!(r.shell.path(Page::Clutter, stays), Some(home.join("Documents/bill.pdf")));
 
     // "The newest" go: the one that is oldest by now stays, wherever it lies.
     let old = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
     std::fs::File::options().write(true).open(home.join("Downloads/bill (1).pdf")).unwrap().set_modified(old).unwrap();
-    r.shell.react(Page::Clutter, Event::Side(4, 1));
+    r.shell.react(Page::Clutter, Event::Side(5, 1));
     let copies = [
         row("bill (1).pdf", "Stays · Downloads", false, true, false),
         row("bill.pdf", "Documents", true, false, false),
         row("bill.pdf", "Downloads", true, false, false),
     ];
-    assert_eq!(rows(&mut r, 4), copies);
-    assert_eq!(r.shell.flow(Page::Clutter).unwrap().section.groups[4].side, Some(1));
+    assert_eq!(rows(&mut r, 5), copies);
+    assert_eq!(r.shell.flow(Page::Clutter).unwrap().section.groups[5].side, Some(1));
 
     // The one that stays goes with the last of the others.
     let flow = r.shell.flow(Page::Clutter).unwrap();
-    let extra: HashSet<usize> = flow.section.groups[4].items[1..].iter().map(|i| i.tag).collect();
+    let extra: HashSet<usize> = flow.section.groups[5].items[1..].iter().map(|i| i.tag).collect();
     flow.stage = Stage::Results;
     settle(flow, &extra, &HashMap::new(), false);
-    assert_eq!(rows(&mut r, 4), []);
-    assert_eq!(rows(&mut r, 3).len(), 2);
+    assert_eq!(rows(&mut r, 5), []);
+    assert_eq!(rows(&mut r, 4).len(), 2);
 }
 
 /// The arrow of a folder puts what lies in it into the list, and takes it back.
@@ -547,7 +549,7 @@ fn the_disk_map_keeps_up_with_other_pages() {
     let mut flow = Flow::new(pages::section(Page::DiskMap, Look::default()));
     let mut before = root(true);
     before.children[0].picked = true;
-    flow.map_done(before);
+    flow.map_done(before, None);
     // The page has no cards; that must not send it back to the start.
     assert!(!settle(&mut flow, &HashSet::new(), &HashMap::new(), false));
     assert_eq!(flow.stage, Stage::Results);
@@ -601,7 +603,7 @@ fn performance_lists_tasks_and_background_items() {
     assert_eq!(r.stage(Page::Performance), Stage::Results);
     let flow = r.shell.flow(Page::Performance).unwrap();
     assert_eq!(flow.section.found, "2 suggested tasks are ready");
-    assert_eq!(flow.section.groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [7, 0, 1, 0, 0, 0]);
+    assert_eq!(flow.section.groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [7, 0, 1, 0, 0, 0, 0]);
     assert_eq!(flow.targets().iter().map(|(_, i)| i.name.as_str()).collect::<Vec<_>>(), ["Forget remembered web addresses", "Free up purgeable space"]);
     let row = flow.section.groups[2].items[0].clone();
     assert_eq!((row.name.as_str(), row.detail.as_str(), row.picked), ("com.me.backup", "Starts at login", false));
@@ -1095,4 +1097,60 @@ fn tools_open_their_list_and_keep_their_star() {
     // It is the first now, below the heading of the favourites.
     r.click(551.0, 264.0);
     assert!(!stars(&r.shell).contains(&true));
+}
+
+#[test]
+fn an_earlier_cleanup_can_be_undone_from_my_activity() {
+    use std::os::unix::fs::MetadataExt;
+    let mut r = Robot::new();
+    let home = r.shell.session.home().to_path_buf();
+    let (thrown, before) = (home.join(".Trash/thrown"), home.join("Documents/thrown"));
+    assert!(r.shell.activity.back.is_none());
+    let text = format!(
+        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>77</key><array><dict><key>from</key><string>{}</string><key>to</key><string>{}</string>\
+         <key>number</key><integer>{}</integer><key>category</key><string>{}</string><key>bytes</key><integer>9000</integer></dict></array></dict></plist>",
+        before.display(),
+        thrown.display(),
+        thrown.metadata().unwrap().ino(),
+        Category::LargeFiles.key(),
+    );
+    let data = home.join("Library/Application Support/CleanCraft");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("undo.plist"), text).unwrap();
+    std::fs::write(data.join("history.tsv"), format!("77\t{}\t9000\n", Category::LargeFiles.key())).unwrap();
+    r.shell = Shell::new(&r.ctx, home);
+    r.shell.open(Page::Activity);
+    r.wait(1.5);
+    assert!(r.shell.activity.back.is_some() && r.shell.activity.storage.len() == 1);
+
+    // The button asks first, and Esc leaves everything as it is.
+    r.click(1130.0, 77.0);
+    assert!(r.shell.returning.is_some());
+    r.key(Key::Escape);
+    assert!(r.shell.returning.is_none() && thrown.exists());
+    r.click(1130.0, 77.0);
+    let time = r.shell.returning.take().unwrap();
+    r.shell.waiting.push_back(Job::Back(time));
+    r.work();
+    assert!(before.exists() && !thrown.exists());
+    assert!(r.shell.activity.back.is_none() && r.shell.activity.storage.is_empty(), "it no longer counts as cleaned");
+}
+
+#[test]
+fn what_grew_leads_to_its_folder_on_the_map() {
+    let mut r = Robot::new();
+    let child = |tag, name: &str| buton3d::pages::Node::file(name, 5_000_000_000 + tag as u64).tag(tag);
+    let folder = buton3d::pages::Node::folder("Movies", vec![child(3, "film"), child(4, "other")]).tag(2);
+    let root = buton3d::pages::Node::folder("Home", vec![child(1, "notes"), folder]);
+    let row = buton3d::pages::GrownRow { name: "film".into(), note: "+4 GB".into(), folder: false, way: vec![2, 3] };
+    let grown = buton3d::pages::Grown { button: "What Grew · +4 GB".into(), title: "Since".into(), rows: vec![row] };
+    r.shell.open(Page::DiskMap);
+    r.shell.flow(Page::DiskMap).unwrap().map_done(root, Some(grown));
+    r.wait(1.0);
+    r.click(960.0, 668.0);
+    r.wait(0.3);
+    assert_eq!(r.shell.flow(Page::DiskMap).unwrap().map_place(), [0; 0]);
+    // The only row of the list above the button.
+    r.click(1000.0, 584.0);
+    assert_eq!(r.shell.flow(Page::DiskMap).unwrap().map_place(), [2]);
 }
