@@ -508,7 +508,7 @@ pub fn grown(growth: &Growth, map: &Map, home: &Path, now: u64) -> Option<buton3
     let rows: Vec<_> = growth.all.iter().filter_map(row).collect();
     let all: u64 = growth.all.iter().map(|g| g.by).sum();
     let when = ago(now.saturating_sub(growth.since) as i64);
-    let (button, title) = (format!("{} · +{}", tr("What Grew"), size(all)), fill("Since the last look ({})", &[&when]));
+    let (button, title) = (format!("{} · +{}", tr("What Grew"), size(all)), fill("Compared with the look {}", &[&when]));
     (!rows.is_empty()).then_some(buton3d::pages::Grown { button, title, rows })
 }
 
@@ -829,7 +829,7 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         let open = if s.is_open { tr("Other devices in your network can reach it.") } else { tr("Only this Mac can reach it.") };
         let memory = fill("{} of memory", &[&buton3d::pages::size_text(s.memory)]);
         let mut row = row(&server_name(s), waiting(s), format!("{}\n{open}\n{memory}", short(&s.folder, home)));
-        (row.ignorable, row.no_file) = (false, true);
+        (row.ignorable, row.no_file, row.smart) = (false, true, s.is_forgotten());
         row
     };
     let servers = found.servers.iter().map(server).collect();

@@ -78,5 +78,5 @@ pub use threats::Look;
 pub use tweaks::{Tweak, Tweaks};
 pub use undo::{Restored, Thrown, undo, undoable};
 pub use updates::Update;
-pub use vitals::{Battery, Eater, Vitals, vitals};
+pub use vitals::{Battery, Eater, Verdict, Vitals, vitals};
 pub use walk::{Usage, Walker};

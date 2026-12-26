@@ -166,6 +166,11 @@ impl Flow {
         self.show_results();
     }
 
+    /// Büyüyenlerin listesini açar.
+    pub fn show_grown(&mut self) {
+        self.map.listing = true;
+    }
+
     /// Haritada açık olan klasöre giden numaralar.
     pub fn map_place(&self) -> &[usize] {
         self.map.place()

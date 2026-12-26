@@ -605,7 +605,11 @@ impl Shell {
         let page = self.page;
         if let Some(flow) = self.flow(page) {
             let biggest = flow.section.groups.iter().enumerate().max_by_key(|(_, g)| g.bytes()).map_or(0, |(i, _)| i);
-            flow.stage = Stage::Review(nth.checked_sub(1).unwrap_or(biggest));
+            if page == Page::DiskMap {
+                flow.show_grown();
+            } else {
+                flow.stage = Stage::Review(nth.checked_sub(1).unwrap_or(biggest));
+            }
         }
     }
 

@@ -957,7 +957,7 @@ a newer one is in its place	yerinde yenisi var
 {} items	{} öğe
 New: {}	Yeni: {}
 What Grew	Ne Büyüdü
-Since the last look ({})	Son bakıştan beri ({})
+Compared with the look {}	Karşılaştırılan bakış: {}
 Port {}	Port {}
 Ports {}	Port {}
 for {} min	{} dakikadır açık
@@ -982,3 +982,8 @@ Git worktree	Git worktree
 Git worktree, also holds {}	Git worktree, içinde {} de var
 Screenshots and recordings	Ekran görüntüleri ve kayıtları
 Forgotten git worktrees	Unutulmuş git worktree'leri
+Your Mac is hot and slows itself down to cool off	Mac'in ısındı, soğumak için yavaşlıyor
+Memory is running short: {} takes {}	Bellek azalıyor: {} {} kullanıyor
+Your disk is nearly full: {} left	Diskin dolmak üzere: {} kaldı
+Low Power Mode makes your Mac slower	Düşük Güç Modu Mac'ini yavaşlatıyor
+Nothing slows your Mac down	Mac'ini yavaşlatan bir şey yok
