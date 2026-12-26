@@ -32,7 +32,19 @@ pub(crate) fn bins(home: &Path) -> Vec<PathBuf> {
     let user = crate::sys::user().to_string();
     let others = crate::sys::other_disks().into_iter().flat_map(|disk| [disk.join(".Trash").join(&user), disk.join(format!(".Trash-{user}"))]);
     let all = std::iter::once(trash(home)).chain(others.map(|bin| bin.join("files")));
-    all.filter(|bin| crate::sys::real(bin).is_ok_and(|real| real == *bin)).collect()
+    all.filter(|bin| crate::sys::real(bin).is_ok_and(|real| real == *bin) && is_own(bin)).collect()
+}
+
+/// Whether the trash with these files belongs to this person. Its name alone says nothing on a disk that others use.
+fn is_own(files: &Path) -> bool {
+    let ours = |folder: &Path| folder.symlink_metadata().is_ok_and(|m| m.is_dir() && crate::sys::is_ours(&m));
+    ours(files) && files.parent().is_some_and(ours)
+}
+
+/// Whether something may be deleted from the trash `root` for good.
+pub(super) fn may_empty(path: &Path, root: &Path) -> Result<(), RemoveError> {
+    // What another place shows here belongs there.
+    if is_own(root) && !crate::sys::leads_elsewhere(path) { Ok(()) } else { Err(RemoveError::NotAllowed) }
 }
 
 /// The trash on the disk that `path` is on: moving to another disk would be copying and deleting.
@@ -150,6 +162,8 @@ pub(super) fn throw_away(path: &Path) -> Result<Option<PathBuf>, RemoveError> {
 pub(super) fn forget_note(path: &Path) {
     if path.symlink_metadata().is_err()
         && let Some(note) = note_of(path)
+        // Not by way of a link, which could lead to somebody's other files.
+        && note.parent().is_some_and(|info| info.symlink_metadata().is_ok_and(|m| m.is_dir()))
     {
         let _ = std::fs::remove_file(note);
     }
@@ -262,5 +276,18 @@ mod tests {
         assert_eq!(crate::remove::put_back(&first, &file, number.ino), Err(RemoveError::Taken));
         crate::remove::delete_from_trash(&first, &bin().files, number).unwrap();
         assert!(!first.exists() && !note_of(&first).unwrap().exists());
+
+        // A trash that says where its notes are by way of a link: what lies there isn't a note.
+        let (papers, info) = (home.join("papers"), trash.join("info"));
+        std::fs::create_dir(&papers).unwrap();
+        std::fs::write(papers.join("old.trashinfo"), "mine").unwrap();
+        std::fs::remove_dir(&info).unwrap();
+        std::os::unix::fs::symlink(&papers, &info).unwrap();
+        let old = bin().files.join("old");
+        std::fs::write(&old, "old").unwrap();
+        crate::remove::delete_from_trash(&old, &bin().files, FileId::of(&old).unwrap()).unwrap();
+        assert!(!old.exists() && papers.join("old.trashinfo").exists());
+        assert!(is_own(&bin().files) && !is_own(Path::new("/usr/share")));
+        assert_eq!(may_empty(Path::new("/usr/share/x"), Path::new("/usr/share")), Err(RemoveError::NotAllowed));
     }
 }

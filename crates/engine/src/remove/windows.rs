@@ -4,6 +4,7 @@
 use super::{FileId, RemoveError};
 use crate::progress::Progress;
 use crate::sys::wide;
+use std::collections::BTreeSet;
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -65,8 +66,9 @@ fn own_number() -> Option<String> {
 /// The person's own folder in the bin of every disk. An administrator could look into those of others.
 pub(crate) fn bins(home: &Path) -> Vec<PathBuf> {
     let Some(own) = own_number() else { return Vec::new() };
-    let mut tops: Vec<PathBuf> = home.ancestors().last().map(Path::to_path_buf).into_iter().chain(crate::sys::other_disks()).collect();
-    tops.dedup();
+    // The home folder may be on another disk than Windows. A set names no disk twice.
+    let of_windows = std::env::var("SystemDrive").ok().map(|name| PathBuf::from(format!("{}\\", name.to_uppercase())));
+    let tops: BTreeSet<PathBuf> = home.ancestors().last().map(Path::to_path_buf).into_iter().chain(of_windows).chain(crate::sys::other_disks()).collect();
     tops.into_iter().map(|top| top.join(BIN).join(&own)).filter(|bin| bin.is_dir()).collect()
 }
 
@@ -190,6 +192,11 @@ fn is_held(path: &Path) -> bool {
     // Only asks for the right to delete it, and lets go at once.
     let asked = std::fs::OpenOptions::new().access_mode(DELETE).share_mode(EVERYBODY_MAY).open(path);
     asked.is_err_and(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
+/// A folder with an open file in it would lose everything else, so all of it waits.
+pub(super) fn may_empty(path: &Path, _: &Path) -> Result<(), RemoveError> {
+    if is_held(path) { Err(RemoveError::InUse) } else { Ok(()) }
 }
 
 /// What the shell's answer means for a person. It says no more than "denied" about a folder with an open file in it.
