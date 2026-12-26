@@ -8,8 +8,8 @@ use crate::sys;
 use crate::walk::Walker;
 use cleancraft_core::logins::filled_in;
 use cleancraft_core::programs::Entry;
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use windows_registry::{CURRENT_USER, Key, LOCAL_MACHINE};
 
@@ -17,7 +17,8 @@ const LIST: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
 /// The same for programs made for 32 bits.
 const OLD_LIST: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
 /// Each list with a word for it that stands in front of a program's key.
-const LISTS: [(&str, &Key, &str); 3] = [("own", CURRENT_USER, LIST), ("all", LOCAL_MACHINE, LIST), ("old", LOCAL_MACHINE, OLD_LIST)];
+const LISTS: [List; 3] = [("own", CURRENT_USER, LIST), ("all", LOCAL_MACHINE, LIST), ("old", LOCAL_MACHINE, OLD_LIST)];
+type List = (&'static str, &'static Key, &'static str);
 
 fn read(top: &Key, list: &str, name: &str) -> Option<Entry> {
     let key = top.open(format!(r"{list}\{name}")).ok()?;
@@ -46,13 +47,32 @@ fn entry(key: &str) -> Option<Entry> {
     read(top, list, name).filter(Entry::is_program)
 }
 
+/// Folders that hold what many programs brought. Some say that they lie in one of them, without naming their own.
+fn shared_folders() -> Vec<PathBuf> {
+    let named = ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "ProgramData", "SystemRoot"];
+    let own = ["LOCALAPPDATA", "APPDATA", "USERPROFILE"];
+    let mut all: Vec<PathBuf> = named.iter().chain(&own).filter_map(std::env::var_os).map(PathBuf::from).collect();
+    all.extend(std::env::var_os("SystemRoot").map(|top| Path::new(&top).join("System32")));
+    all.extend(std::env::var_os("LOCALAPPDATA").map(|top| Path::new(&top).join("Programs")));
+    all.iter().filter_map(|folder| sys::real(folder).ok()).collect()
+}
+
+/// The folder that belongs to this program alone. One that holds a shared one says nothing about it either.
+fn own_folder(said: &str, shared: &[PathBuf]) -> Option<PathBuf> {
+    let folder = sys::real(Path::new(said)).ok().filter(|f| f.is_dir() && f.components().count() > 2)?;
+    (!shared.iter().any(|s| s.starts_with(&folder))).then_some(folder)
+}
+
 pub(super) fn installed(places: &Places, machine: &Machine, walker: &Walker) -> Vec<Program> {
-    if !places.is_real() {
-        return Vec::new();
-    }
+    if places.is_real() { on_lists(&LISTS, machine, walker) } else { Vec::new() }
+}
+
+fn on_lists(lists: &[List], machine: &Machine, walker: &Walker) -> Vec<Program> {
     let mut seen = HashSet::new();
     let mut found = Vec::new();
-    for (word, top, list) in LISTS {
+    let shared = shared_folders();
+    let mut sizes: HashMap<PathBuf, u64> = HashMap::new();
+    for (word, top, list) in lists {
         let names: Vec<String> = top.open(list).and_then(|key| key.keys().map(Iterator::collect)).unwrap_or_default();
         for entry in names.iter().filter_map(|name| read(top, list, name)).filter(Entry::is_program) {
             // Some write themselves on more than one list.
@@ -60,18 +80,21 @@ pub(super) fn installed(places: &Places, machine: &Machine, walker: &Walker) -> 
                 continue;
             }
             walker.progress.look_at(entry.title());
-            let folder = PathBuf::from(&entry.folder);
-            // A folder that holds more than this program says nothing about it.
-            let folder = Some(folder).filter(|f| f.components().count() > 2 && f.is_dir()).and_then(|f| sys::real(&f).ok()).unwrap_or_default();
+            let folder = own_folder(&entry.folder, &shared).unwrap_or_default();
             let is_known = !folder.as_os_str().is_empty();
+            let bytes = match entry.size {
+                // Parts of one program often name the same folder.
+                0 if is_known => *sizes.entry(folder.clone()).or_insert_with(|| walker.measure(&folder).bytes),
+                size => size * 1024,
+            };
             found.push(Program {
                 name: entry.title().to_owned(),
                 version: entry.version.clone(),
                 maker: Some(entry.maker.clone()).filter(|m| !m.is_empty()),
                 key: format!(r"{word}\{}", entry.key),
-                bytes: if entry.size > 0 || !is_known { entry.size * 1024 } else { walker.measure(&folder).bytes },
+                bytes,
                 is_open: is_known && machine.open_in(&folder).next().is_some(),
-                for_all: word != "own",
+                for_all: *word != "own",
                 folder,
             });
         }
@@ -123,6 +146,16 @@ pub(super) fn remove(key: &str, _: &Places, progress: &Progress) -> Result<(), W
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_folder_of_many_programs_belongs_to_none() {
+        let shared = shared_folders();
+        assert!(shared.len() > 5, "{shared:?}");
+        for place in [r"C:\", r"C:\Program Files", r"C:\Program Files\", r"C:\Windows", r"C:\Windows\System32", r"C:\Users", "", r"C:\not there"] {
+            assert_eq!(own_folder(place, &shared), None, "{place}");
+        }
+        assert!(own_folder(r"C:\Program Files\Common Files\System", &shared).is_some());
+    }
+
     /// Writes into the real list, so it only runs on GitHub's machines, which are thrown away afterwards.
     #[test]
     fn a_program_goes_with_its_own_uninstaller() {
@@ -144,11 +177,18 @@ mod tests {
 
         let home = sys::real(&std::env::home_dir().unwrap()).unwrap();
         let places = Places::of(home);
-        let list = installed(&places, &Machine::default(), &Walker::default());
-        assert!(list.len() > 1, "GitHub's machines have programs");
+        // The others hold Visual Studio, whose 33 GB take a minute to measure.
+        let list = on_lists(&LISTS[..1], &Machine::default(), &Walker::default());
         let own = list.iter().find(|p| p.key == format!(r"own\{name}")).unwrap();
         assert_eq!((own.name.as_str(), own.version.as_str(), own.bytes, own.for_all), ("Test program", "1.0", 2_048_000, false));
-        assert_eq!(super::super::uninstall(&own.key, &places, &Progress::default()), Ok(()));
+        // An uninstaller that never ends must not keep the tests from ending.
+        let progress = std::sync::Arc::new(Progress::default());
+        let watch = std::sync::Arc::clone(&progress);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(60));
+            watch.stop();
+        });
+        assert_eq!(super::super::uninstall(&own.key, &places, &progress), Ok(()));
         assert!(!is_there(&own.key, &places));
         std::fs::remove_file(script).unwrap();
     }
