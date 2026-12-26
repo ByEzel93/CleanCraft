@@ -100,12 +100,7 @@ impl Page {
 
     /// Whether the work behind the page exists. The others show what is coming and offer nothing to press.
     pub fn ready(self) -> bool {
-        self != Self::Mail
-            && match HOST {
-                Host::Mac => true,
-                Host::Windows => matches!(self, Self::Cleanup | Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity),
-                Host::Linux => matches!(self, Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity),
-            }
+        self != Self::Mail && (MAC || matches!(self, Self::Cleanup | Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity))
     }
 
     /// Whose scan the page shows. The others have none.

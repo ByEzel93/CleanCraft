@@ -14,6 +14,19 @@ use std::process::{Command, Stdio};
 /// Whether the system says which files are open. They are listed in `/proc`.
 pub(crate) const TELLS_WHAT_IS_OPEN: bool = true;
 
+/// Whether another folder is shown at this place, maybe one of the same disk (`mount --bind`): what goes here goes there.
+fn is_top(folder: &Path) -> bool {
+    let Ok(text) = CString::new(folder.as_os_str().as_bytes()) else { return true };
+    // SAFETY: `statx` is plain integers, for which zero is valid.
+    let mut about: libc::statx = unsafe { std::mem::zeroed() };
+    let marks = libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT;
+    // SAFETY: `text` is a NUL-terminated string and `about` a writable `statx`; both outlive the call.
+    let answered = unsafe { libc::statx(libc::AT_FDCWD, text.as_ptr(), marks, 0, &raw mut about) } == 0;
+    // Kernels before 5.8 don't say it.
+    let mark = libc::STATX_ATTR_MOUNT_ROOT as u64;
+    answered && about.stx_attributes_mask & about.stx_attributes & mark != 0
+}
+
 /// Calls `visit` for each direct child. Never follows a symlink at `path`. Returns how many entries were unreadable.
 pub fn list_dir(path: &Path, mut visit: impl FnMut(Entry<'_>)) -> io::Result<u64> {
     let own = path.symlink_metadata()?;
@@ -42,7 +55,7 @@ pub fn list_dir(path: &Path, mut visit: impl FnMut(Entry<'_>)) -> io::Result<u64
             links: if kind == Kind::Dir { 1 } else { u32::try_from(meta.nlink()).unwrap_or(u32::MAX) },
             allocated: meta.blocks() * 512,
             len: if kind == Kind::Dir { 0 } else { meta.len() },
-            is_mount: kind == Kind::Dir && meta.dev() != own.dev(),
+            is_mount: kind == Kind::Dir && (meta.dev() != own.dev() || is_top(&entry.path())),
             clone: 0,
             held: false,
             online_only: false,

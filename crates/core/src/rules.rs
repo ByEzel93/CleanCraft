@@ -3,6 +3,7 @@
 //! are, and what may be selected without asking, was compared with CleanMyMac (MECHANICS.md).
 use crate::host::Host;
 
+mod linux;
 mod windows;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -404,6 +405,8 @@ const INSTALLERS: Pick = Files(&["dmg", "iso", "xip", "pkg", "mpkg"]);
 
 /// What the editors of JetBrains, and Android Studio, make again by themselves.
 const EDITOR_CACHES: Pick = Named(&["index", "log", "tmp", "compile-server", "jcef_cache"]);
+/// Pictures and pages Firefox and Thunderbird fetch or draw again.
+const GECKO_CACHES: Pick = Named(&["cache2", "startupCache", "thumbnails"]);
 /// Earlier versions of a person's code, also of what was never committed. `caches` holds the texts, `LocalHistory` the
 /// list of them.
 const EDITOR_REST: Pick = Except(&["LocalHistory", "caches"]);
@@ -545,12 +548,25 @@ const MAC: &[Rule] = &[
     rule(Trash, ".Trash", Children, Safe),
 ];
 
+impl Rule {
+    /// The names of the program that works with these files. A Mac knows its apps by ids, other systems by their files.
+    pub fn owners(&self) -> impl Iterator<Item = &'static str> + use<> {
+        let elsewhere: &[&str] = match self.owner {
+            Some("com.microsoft.VSCode") => &["code"],
+            Some("com.microsoft.VSCodeInsiders") => &["code - insiders", "code-insiders"],
+            Some("com.vscodium") => &["codium", "vscodium"],
+            _ => &[],
+        };
+        self.owner.into_iter().chain(elsewhere.iter().copied())
+    }
+}
+
 /// The rules for a system. Order matters: the first rule to reach a path owns it, so specific rules come first.
 pub fn rules(host: Host) -> impl Iterator<Item = &'static Rule> {
     let own = match host {
         Host::Mac => MAC,
         Host::Windows => windows::WINDOWS,
-        Host::Linux => &[],
+        Host::Linux => linux::LINUX,
     };
     EVERYWHERE.iter().chain(own)
 }

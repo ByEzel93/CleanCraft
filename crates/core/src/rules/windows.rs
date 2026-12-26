@@ -7,10 +7,7 @@
 use super::Category::{AiTools, AppCaches, DevTools, DiskImages, Logs, MailDownloads, OldBackups, OldVersions, Temporary, Trash};
 use super::Pick::{Binned, Children, Chromium, Except, Named, NpxTools, OutrunApps, Setups, Superseded, Untouched};
 use super::Safety::{Review, Safe};
-use super::{EDITOR_CACHES, EDITOR_REST, Rule, rule};
-
-/// Pictures and pages Firefox and Thunderbird fetch or draw again.
-const GECKO_CACHES: super::Pick = Named(&["cache2", "startupCache", "thumbnails"]);
+use super::{EDITOR_CACHES, EDITOR_REST, GECKO_CACHES, Rule, rule};
 
 pub(super) const WINDOWS: &[Rule] = &[
     rule(DevTools, "AppData/Local/npm-cache/_cacache", Children, Safe).of("node").named("npm"),

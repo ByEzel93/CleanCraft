@@ -414,11 +414,12 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
             } else {
                 app
             };
-            claimed.insert(path.clone());
-            if !of(rule.category) {
+            // Any folder could be one of these, so only those that are keep others away.
+            if matches!(rule.pick, Pick::Chromium) && !judge::is_chromium(&path) {
                 continue;
             }
-            if matches!(rule.pick, Pick::Chromium) && !judge::is_chromium(&path) {
+            claimed.insert(path.clone());
+            if !of(rule.category) {
                 continue;
             }
             let mut paths = Vec::new();
@@ -429,7 +430,7 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
             }
             if !paths.is_empty() {
                 let app = rule.app.map(str::to_owned).or(app);
-                let busy = rule.owner.into_iter().chain(app.as_deref()).any(|a| machine.runs(a)) || machine.holds_profile(&path);
+                let busy = rule.owners().any(|a| machine.runs(a)) || app.as_deref().is_some_and(|a| machine.runs(a)) || machine.holds_profile(&path);
                 let busy = busy || (rule.is_one && machine.uses(&path));
                 found.push((Root { rule, path, app, busy }, paths));
             }
@@ -822,10 +823,10 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             Self { places: Places::like_a_mac(crate::sys::real(dir.path()).unwrap()), _dir: dir }
         }
-        /// Of the system that keeps this folder there.
-        fn with(folder: &str) -> Self {
+        /// Of the system that keeps these folders there.
+        fn with(folders: &[&str]) -> Self {
             let dir = tempfile::tempdir().unwrap();
-            fs::create_dir_all(dir.path().join(folder)).unwrap();
+            folders.iter().for_each(|folder| fs::create_dir_all(dir.path().join(folder)).unwrap());
             Self { places: Places::of(crate::sys::real(dir.path()).unwrap()), _dir: dir }
         }
         fn at(&self, file: &str) -> PathBuf {
@@ -1069,7 +1070,7 @@ mod tests {
         let (local, roaming) = ("AppData/Local", "AppData/Roaming");
         let chrome = format!("{local}/Google/Chrome/User Data");
         let editor = format!("{local}/JetBrains/WebStorm2026.2");
-        let h = Home::with(local);
+        let h = Home::with(&[local]);
         h.junk(&[
             &format!("{local}/npm-cache/_cacache/content/x"),
             &format!("{chrome}/Default/Cache/Cache_Data/x"),
@@ -1124,6 +1125,63 @@ mod tests {
         // Where nobody tells what is open, a running app keeps all of its caches.
         let open: Vec<_> = h.scan(&Machine::default()).items.into_iter().filter(|i| i.in_use).map(|i| i.label).collect();
         assert_eq!(open, ["Open · Code Cache"]);
+    }
+
+    /// A home folder of Linux, with much that people would miss.
+    #[test]
+    fn on_linux_only_what_comes_back_is_offered() {
+        let h = Home::with(&[".config", ".local/share"]);
+        h.junk(&[
+            ".config/user-dirs.dirs",
+            ".cache/pip/http/x",
+            ".cache/google-chrome/Default/Cache/Cache_Data/x",
+            ".config/google-chrome/Default/Login Data",
+            ".cache/mozilla/firefox/a.default/cache2/x",
+            ".cache/thumbnails/large/x",
+            ".cache/JetBrains/WebStorm2026.2/index/x",
+            ".cache/JetBrains/WebStorm2026.2/LocalHistory/x",
+            ".cache/huggingface/token",
+            ".cache/huggingface/hub/model/x",
+            ".cache/spotify/Storage/song",
+            ".cache/rclone/vfs/not sent yet",
+            ".cache/rclone/bisync/x",
+            ".cache/zsh/history",
+            ".cache/kioexec/krun/letter.odt",
+            ".cache/some-app/x",
+            ".config/Slack/Cache/Cache_Data/x",
+            ".config/Slack/Local Storage/x",
+            ".config/painter/settings",
+            ".kube/cache/http/x",
+            ".kube/cache/oidc-login/token",
+            ".var/app/org.gimp.GIMP/cache/swap/x",
+            ".var/app/org.gimp.GIMP/data/x",
+            ".var/app/com.discordapp.Discord/config/discord/Code Cache/js/x",
+            ".local/share/Steam/steamapps/common/game/x",
+            ".local/share/Steam/steamapps/shadercache/440/x",
+            ".local/share/Trash/files/old.iso",
+            ".local/share/Trash/info/old.iso.trashinfo",
+            "Downloads/tool.deb",
+            "Downloads/app.AppImage",
+        ]);
+        assert_eq!(h.places.host, cleancraft_core::host::Host::Linux);
+        let want = [
+            (".cache/JetBrains/WebStorm2026.2/index", "WebStorm2026.2 · index", true),
+            (".cache/google-chrome/Default/Cache", "Google Chrome · Cache", true),
+            (".cache/huggingface/hub/model", "Hugging Face · model", false),
+            (".cache/mozilla/firefox/a.default/cache2", "Firefox · cache2", true),
+            (".cache/pip/http", "pip · http", true),
+            (".cache/rclone/bisync", "rclone · bisync", false),
+            (".cache/some-app", "some-app", false),
+            (".cache/thumbnails", "thumbnails", true),
+            (".config/Slack/Cache", "Slack · Cache", true),
+            (".kube/cache/http", "Kubernetes · http", true),
+            (".local/share/Steam/steamapps/shadercache/440", "Steam · 440", false),
+            (".local/share/Trash/files/old.iso", "old.iso", true),
+            (".var/app/com.discordapp.Discord/config/discord/Code Cache", "discord · Code Cache", true),
+            (".var/app/org.gimp.GIMP/cache/swap", "GIMP · swap", false),
+            ("Downloads/tool.deb", "tool.deb", false),
+        ];
+        h.expect(&Machine::default(), &want);
     }
 
     /// The editors keep earlier versions of a person's code among their caches.
