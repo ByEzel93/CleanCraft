@@ -1,6 +1,15 @@
 //! How far a piece of work has come, and whether it was asked to stop.
+use crate::startup::Work;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+
+/// One thing of a cleanup: an item with this path, or something to do.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Mark {
+    Item(PathBuf),
+    Work(Work),
+}
 
 #[derive(Debug, Default)]
 pub struct Progress {
@@ -11,6 +20,9 @@ pub struct Progress {
     turn: AtomicUsize,
     /// The name of what is being looked at.
     sight: Mutex<String>,
+    /// What is being cleaned or done, and what is over, however it went. The order is up to the work.
+    current: Mutex<Option<Mark>>,
+    ended: Mutex<Vec<Mark>>,
 }
 
 impl Progress {
@@ -44,6 +56,25 @@ impl Progress {
     }
     pub fn sight(&self) -> String {
         self.sight.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+    /// Says what is being cleaned or done now.
+    pub fn work_on(&self, mark: Mark) {
+        if let Ok(mut current) = self.current.lock() {
+            *current = Some(mark);
+        }
+    }
+    pub fn current(&self) -> Option<Mark> {
+        self.current.lock().ok()?.clone()
+    }
+    /// Says that this is over, whether it worked or not.
+    pub fn end(&self, mark: Mark) {
+        if let Ok(mut ended) = self.ended.lock() {
+            ended.push(mark);
+        }
+    }
+    /// What is over, without the first `known`.
+    pub fn ended(&self, known: usize) -> Vec<Mark> {
+        self.ended.lock().map(|all| all.get(known..).unwrap_or_default().to_vec()).unwrap_or_default()
     }
     pub fn step(&self) {
         self.done.fetch_add(1, Relaxed);

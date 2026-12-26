@@ -43,7 +43,7 @@ impl Flow {
         let used: Vec<usize> = (0..n).filter(|i| self.section.groups[*i].on && self.section.groups[*i].picked().count() > 0).collect();
         let focus = match stage {
             Stage::Scanning => n.checked_sub(1).map(|last| self.turn.min(last)),
-            Stage::Cleaning => used.get(((self.progress * used.len() as f32) as usize).min(used.len().saturating_sub(1))).copied(),
+            Stage::Cleaning => self.at_work(&used),
             _ => None,
         };
         let headline = match stage {
@@ -164,7 +164,7 @@ impl Flow {
         let used = self.section.groups.iter().enumerate().filter(|(_, g)| g.on && g.picked().next().is_some()).map(|(i, _)| i);
         let used: Vec<usize> = used.collect();
         let at = used.iter().position(|u| *u == i).unwrap_or_default();
-        if self.progress * used.len() as f32 >= (at + 1) as f32 {
+        if self.share(&used, at) >= 1.0 {
             w.finished
         } else {
             w.waiting

@@ -79,8 +79,10 @@ pub struct Flow {
     pub stage: Stage,
     /// Tarama ya da temizlik ilerlemesi, 0..1.
     pub progress: f32,
-    /// Özet sayfası taranırken sıradaki kart.
+    /// Özet sayfası taranırken ya da temizlenirken sıradaki kart.
     pub turn: usize,
+    /// Temizlikte her bölümün ne kadarı bitti. Boşsa bölümler sırayla gidiyor sayılır.
+    shares: Vec<(usize, f32)>,
     /// O sırada bakılan şeyin adı.
     pub sight: String,
     /// Alttaki yuvarlak düğmenin yeri.
@@ -112,6 +114,7 @@ impl Flow {
             stage: Stage::Intro,
             progress: 0.0,
             turn: 0,
+            shares: Vec::new(),
             sight: String::new(),
             button: Slot::default(),
             only: None,
@@ -221,6 +224,31 @@ impl Flow {
         groups.flat_map(|(_, g)| &mut g.items).filter_map(|it| std::mem::take(&mut it.picked).then_some(it.tag)).collect()
     }
 
+    /// Temizlik nerede: her bölümün biten payı ve üzerinde çalışılan bölüm. Halkada her bölümün yeri eşittir.
+    pub fn show_work(&mut self, shares: Vec<(usize, f32)>, now: usize) {
+        self.progress = shares.iter().map(|s| s.1).sum::<f32>() / shares.len().max(1) as f32;
+        self.shares = shares;
+        self.turn = now;
+    }
+
+    /// `used` içindeki `nth` sıradaki bölümün biten payı.
+    pub(super) fn share(&self, used: &[usize], nth: usize) -> f32 {
+        if self.shares.is_empty() {
+            return (self.progress * used.len() as f32 - nth as f32).clamp(0.0, 1.0);
+        }
+        self.shares.iter().find(|s| Some(&s.0) == used.get(nth)).map_or(0.0, |s| s.1)
+    }
+
+    /// Temizlikte üzerinde çalışılan bölüm.
+    pub(super) fn at_work(&self, used: &[usize]) -> Option<usize> {
+        let nth = ((self.progress * used.len() as f32) as usize).min(used.len().saturating_sub(1));
+        if self.shares.is_empty() {
+            used.get(nth).copied()
+        } else {
+            Some(self.turn).filter(|t| used.contains(t))
+        }
+    }
+
     /// Temizlik bitti: seçilenler listeden çıkar, bitiş sayfası açılır.
     pub fn clean_done(&mut self) {
         let mut sums: Vec<(usize, u64, usize)> = Vec::new();
@@ -275,6 +303,7 @@ impl Flow {
 
     fn begin_clean(&mut self) -> Event {
         self.progress = 0.0;
+        self.shares.clear();
         self.stage = Stage::Cleaning;
         Event::CleanStarted
     }
@@ -694,20 +723,21 @@ impl Flow {
             }
         }
         let n = sums.len() as f32;
+        let used: Vec<usize> = sums.iter().map(|s| s.0).collect();
         let top = 342.0 - (60.0 + n * 52.0) / 2.0;
         p.wrapped(727.0, top - 24.0, 440.0, 2, 38.0, &self.section.clean_title, p.st.l(32.0), WHITE);
         for (k, (g, b, c)) in sums.iter().enumerate() {
             let g = &self.section.groups[*g];
             let y = top + 74.0 + k as f32 * 52.0;
-            let v = self.progress * n - k as f32;
-            let on = v > 0.0;
+            let v = self.share(&used, k);
+            let on = v > 0.0 || self.at_work(&used) == used.get(k).copied();
             p.badge(742.0, y, 28.0, &g.theme.unwrap_or(p.theme), g.icon);
             p.line(772.0, y, 190.0, &g.name, p.st.m(16.0), if on { WHITE } else { faint(150) });
             p.text(1100.0, y, Align2::RIGHT_CENTER, &amount(*b, *c, g.unit_or(&self.section.unit)), p.st.r(15.0), faint(if on { 200 } else { 120 }));
             if v >= 1.0 {
                 tick(p, 1128.0, y);
             } else {
-                p.ring(1128.0, y, Some(v.max(0.0)));
+                p.ring(1128.0, y, Some(v));
             }
         }
         p.o.x += shift;
