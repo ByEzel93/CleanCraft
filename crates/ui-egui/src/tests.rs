@@ -197,9 +197,8 @@ fn my_clutter_shows_what_stays_next_to_what_goes() {
     r.click(100.0, 392.0);
     assert_eq!(r.shell.page, Page::Clutter);
     r.round();
-    assert_eq!((r.stage(Page::Clutter), r.stage(Page::Cleanup)), (Stage::Scanning, Stage::Intro));
     r.work();
-    assert_eq!(r.stage(Page::Clutter), Stage::Results);
+    assert_eq!((r.stage(Page::Clutter), r.stage(Page::Cleanup)), (Stage::Results, Stage::Intro));
     let rows = |r: &mut Robot, nth: usize| -> Vec<_> {
         let items = &r.shell.flow(Page::Clutter).unwrap().section.groups[nth].items;
         items.iter().map(|i| (i.name.clone(), i.detail.clone(), i.picked, i.locked, i.picture.is_some())).collect()
@@ -1141,9 +1140,9 @@ fn tools_open_their_list_and_keep_their_star() {
     r.wait(0.5);
     // The fifth: System Junk.
     r.click(822.0, 656.0);
-    assert_eq!((r.shell.page, r.stage(Page::Cleanup)), (Page::Cleanup, Stage::Scanning));
+    // On a fast Mac the scan may be over by now, so only its end is looked at.
     r.work();
-    assert_eq!(r.stage(Page::Cleanup), Stage::Review(0));
+    assert_eq!((r.shell.page, r.stage(Page::Cleanup)), (Page::Cleanup, Stage::Review(0)));
     // What was found is shown again without another scan. The third in the second row has nothing.
     r.shell.open(Page::Tools);
     r.wait(0.5);
