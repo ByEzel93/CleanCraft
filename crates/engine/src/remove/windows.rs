@@ -11,9 +11,7 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use windows::Win32::Foundation::{E_ABORT, E_ACCESSDENIED};
-use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx,
-};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance, CoTaskMemFree, IBindCtx};
 use windows::Win32::UI::Shell::{
     COPYENGINE_E_ACCESS_DENIED_SRC, COPYENGINE_E_ACCESSDENIED_READONLY, COPYENGINE_E_RECYCLE_BIN_NOT_FOUND, COPYENGINE_E_RECYCLE_FORCE_NUKE,
     COPYENGINE_E_RECYCLE_PATH_TOO_LONG, COPYENGINE_E_RECYCLE_SIZE_TOO_BIG, COPYENGINE_E_REQUIRES_ELEVATION, FILEOPERATION_FLAGS, FOF_ALLOWUNDO,
@@ -141,25 +139,6 @@ impl IFileOperationProgressSink_Impl for Watch_Impl {
     }
 }
 
-/// This thread's stay in the world of the shell.
-struct Stay(bool);
-
-impl Stay {
-    fn begin() -> Self {
-        // SAFETY: takes plain marks. A thread that is already there another way can still use the shell.
-        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok())
-    }
-}
-
-impl Drop for Stay {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: ends what `begin` began on this thread, after everything made since is gone.
-            unsafe { CoUninitialize() };
-        }
-    }
-}
-
 fn recycle(path: &Path) -> Answer<Option<PathBuf>> {
     let name = wide(path);
     let landed = Arc::default();
@@ -215,7 +194,7 @@ fn meaning(e: &windows::core::Error, path: &Path) -> RemoveError {
 }
 
 pub(super) fn throw_away(path: &Path) -> Result<Option<PathBuf>, RemoveError> {
-    let _stay = Stay::begin();
+    let _stay = crate::sys::Stay::begin();
     recycle(path).map_err(|e| meaning(&e, path))
 }
 
