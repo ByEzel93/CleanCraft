@@ -170,6 +170,20 @@ pub(crate) fn did_move(answer: &str, n: usize) -> bool {
     answer.lines().any(|l| l == format!("moved {n}"))
 }
 
+/// What it takes to delete something that lies in the Trash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Barrier {
+    None,
+    /// Something in it belongs to the administrator, like an app that came with an installer.
+    Password,
+    /// Not even an administrator gets in there.
+    Closed,
+}
+
+pub(crate) fn barrier(path: &Path, disk: u64) -> Barrier {
+    own::barrier(path, disk, sys::user())
+}
+
 /// Deletes for good what lies directly in the Trash `root`. A folder that couldn't go completely stays complete.
 pub(crate) fn delete_from_trash(path: &Path, root: &Path, expected: FileId) -> Result<(), RemoveError> {
     if !is_trash(root) || path.parent() != Some(root) {
@@ -290,11 +304,12 @@ impl Aside {
     }
 }
 
-/// Things that need an administrator's password to go to the Trash, as one script, so that macOS asks once.
+/// Things that need an administrator's password to go to the Trash, or out of it for good, as one script, so that macOS
+/// asks once.
 pub(crate) struct Handover {
     /// Empty when nothing may go.
     pub(crate) script: String,
-    /// Where each one lands in the Trash.
+    /// Where each one lands in the Trash. What is deleted from there keeps its place.
     checked: Vec<Result<PathBuf, RemoveError>>,
 }
 
@@ -310,6 +325,22 @@ fn free_name(trash: &Path, path: &Path, taken: &mut std::collections::HashSet<Pa
     names.into_iter().find(|to| to.symlink_metadata().is_err() && taken.insert(to.clone()))
 }
 
+/// The lines that delete thing number `n`, which lies directly in the Trash `root`. The script steps into the Trash and
+/// makes sure where it is, so nobody can lay another folder in its way meanwhile.
+fn emptying(n: usize, path: &Path, root: &Path, id: FileId) -> Result<String, RemoveError> {
+    if path.parent() != Some(root) {
+        return Err(RemoveError::OutsideRoot);
+    }
+    let trash = FileId::of(root).map_err(told)?;
+    let name = path.file_name().map(|n| Path::new(".").join(n)).ok_or(RemoveError::OutsideRoot)?;
+    let [folder, name] = [root, name.as_path()].map(|p| p.to_str().map(quoted));
+    let (folder, name) = folder.zip(name).ok_or_else(|| RemoveError::System("file name is not valid text".into()))?;
+    let is = |what: &str, id: FileId| format!("[ \"$(/usr/bin/stat -f %d:%i {what} 2>/dev/null)\" = {}:{} ]", id.dev, id.ino);
+    // `rm` follows no link, and `-x` keeps it on this disk.
+    let delete = format!("/bin/rm -rfx {name} >/dev/null 2>&1; [ ! -e {name} ] && [ ! -L {name} ] && echo \"moved {n}\"");
+    Ok(format!("(cd {folder} 2>/dev/null && {} && {} && {{ {delete}; }})\n", is(".", trash), is(&name, id)))
+}
+
 impl Handover {
     /// For these `(path, root, id)`, in this order.
     pub(crate) fn new(things: &[(&Path, &Path, FileId)], trash: &Path) -> Self {
@@ -323,6 +354,10 @@ impl Handover {
         let mut script = String::new();
         let mut line = |n: usize, (path, root, id): (&Path, &Path, FileId)| {
             check(path, root, id)?;
+            if is_trash(root) {
+                script += &emptying(n, path, root, id)?;
+                return Ok(path.to_path_buf());
+            }
             if !allowed(root) || disk != Some(id.dev) {
                 return Err(RemoveError::NotAllowed);
             }
@@ -545,6 +580,68 @@ mod tests {
         let run = |owner| crate::machine::ask("/bin/sh", &["-c", &way_back_within(&things, owner, |_| true)]).unwrap().1;
         assert!(!did_move(&run(0), 1) && now.exists(), "it isn't the administrator's");
         assert!(did_move(&run(crate::sys::user()), 1) && before.exists() && !now.exists());
+    }
+
+    /// The lines an administrator runs, without a password and on a Trash of this test.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_script_deletes_only_what_was_found_in_the_trash() {
+        let t = tempfile::tempdir().unwrap();
+        let base = crate::sys::real(t.path()).unwrap();
+        let (trash, keep) = (base.join(".Trash"), base.join("Documents/keep"));
+        for file in ["Documents/keep", ".Trash/It's $HOME; `x`.app/Contents/a", ".Trash/-rf", ".Trash/swapped", ".Trash/new", ".Trash/deep/in/a"] {
+            fs::create_dir_all(base.join(file).parent().unwrap()).unwrap();
+            fs::write(base.join(file), file).unwrap();
+        }
+        symlink(keep.parent().unwrap(), trash.join("It's $HOME; `x`.app/link")).unwrap();
+        symlink(keep.parent().unwrap(), trash.join("link")).unwrap();
+        let paths = ["It's $HOME; `x`.app", "-rf", "swapped", "link", "deep/in"].map(|n| trash.join(n));
+        let mut things: Vec<_> = paths.iter().map(|p| (p.as_path(), trash.as_path(), FileId::of(p).unwrap())).collect();
+        things.push((&keep, &trash, FileId::of(&keep).unwrap()));
+        let run = |plan: &Handover| crate::machine::ask("/bin/sh", &["-c", &plan.script]).unwrap();
+
+        // Somebody lays another folder where the Trash was: nothing in it goes.
+        let plan = Handover::new(&things, &trash);
+        let aside = base.join("aside");
+        fs::rename(&trash, &aside).unwrap();
+        fs::create_dir(&trash).unwrap();
+        fs::rename(aside.join("-rf"), trash.join("-rf")).unwrap();
+        assert_eq!(run(&plan).1, "");
+        fs::rename(trash.join("-rf"), aside.join("-rf")).unwrap();
+        fs::remove_dir(&trash).unwrap();
+        fs::rename(&aside, &trash).unwrap();
+
+        // Replaced between the check and the password.
+        fs::rename(trash.join("new"), trash.join("swapped")).unwrap();
+        let answer = run(&plan);
+        let end = plan.end(Some(&answer));
+        assert_eq!(end[..2], [Ok(paths[0].clone()), Ok(paths[1].clone())]);
+        assert_eq!(end[2..], [Err(RemoveError::NotAllowed), Ok(paths[3].clone()), Err(RemoveError::OutsideRoot), Err(RemoveError::OutsideRoot)]);
+        let mut left: Vec<_> = fs::read_dir(&trash).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["deep", "swapped"]);
+        assert!(keep.exists() && trash.join("deep/in/a").exists(), "a link's target stays");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn what_belongs_to_the_administrator_takes_a_password() {
+        let t = tempfile::tempdir().unwrap();
+        let top = crate::sys::real(t.path()).unwrap().join("App.app");
+        fs::create_dir_all(top.join("Contents/MacOS")).unwrap();
+        fs::write(top.join("Contents/MacOS/app"), "x").unwrap();
+        let (disk, me) = (FileId::of(&top).unwrap().dev, crate::sys::user());
+        let mode = |bits: u32| fs::set_permissions(top.join("Contents"), std::os::unix::fs::PermissionsExt::from_mode(bits)).unwrap();
+        mode(0o555);
+        assert_eq!(own::barrier(&top, disk, me), Barrier::None, "a person can open their own folders");
+        // As if somebody else had made it.
+        assert_eq!(own::barrier(&top, disk, me + 1), Barrier::Password);
+        mode(0o755);
+        assert_eq!(own::barrier(&top, disk, me + 1), Barrier::None, "its owner lets this person change it");
+        mode(0o1755);
+        assert_eq!(own::barrier(&top, disk, me + 1), Barrier::Password, "only the owner may take things out of it");
+        assert_eq!(own::barrier(&top, disk + 1, me), Barrier::Closed);
+        assert_eq!(own::barrier(&top.join("Contents/MacOS/app"), disk, me + 1), Barrier::None);
     }
 
     /// All in a folder of this test: this never goes near the real Trash.

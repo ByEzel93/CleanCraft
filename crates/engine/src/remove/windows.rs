@@ -1,7 +1,7 @@
 //! How Windows throws things away. Its shell is asked to, as Explorer does, and it says where in the Recycle Bin a thing
 //! landed. Windows deletes for good what the bin can't take, like a file larger than the bin. It says so right before,
 //! and then CleanCraft calls it off.
-use super::{FileId, RemoveError};
+use super::{Barrier, FileId, RemoveError};
 use crate::progress::Progress;
 use crate::sys::wide;
 use std::io;
@@ -186,6 +186,11 @@ pub(super) fn is_trash(folder: &Path) -> bool {
 /// Nothing is asked for with a password so far.
 pub(super) fn may_ask_for(_: &Path) -> bool {
     false
+}
+
+/// Nothing here asks for a password to empty the Trash.
+pub(super) fn barrier(_: &Path, _: u64, _: u32) -> Barrier {
+    Barrier::None
 }
 
 /// Folders have no rights of this kind here.
