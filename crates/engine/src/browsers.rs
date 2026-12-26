@@ -22,7 +22,7 @@ pub(crate) fn profiles(browser: &Browser, home: &Path) -> Vec<PathBuf> {
         Family::Chromium => std::iter::once(folder.clone()).chain(opened(&folder)).filter(|p| p.join("Preferences").is_file()).collect(),
         Family::Firefox => opened(&folder.join("Profiles")).filter(|p| p.is_dir()).collect(),
     };
-    all.retain(|p| p.canonicalize().is_ok_and(|real| real == *p));
+    all.retain(|p| crate::sys::real(p).is_ok_and(|real| real == *p));
     all
 }
 
@@ -202,6 +202,7 @@ mod tests {
         fs::write(path, vec![1; bytes]).unwrap();
     }
 
+    #[cfg(unix)]
     fn found(home: &Path, machine: &Machine) -> Vec<(String, Trace, usize, Option<u64>, bool)> {
         let items = scan(&Places::of(home.to_path_buf()), machine, &Walker::default());
         let tell = |i: Item| match i.parts.unwrap().about {
@@ -211,10 +212,11 @@ mod tests {
         items.into_iter().map(tell).collect()
     }
 
+    #[cfg(unix)]
     #[test]
     fn adds_up_the_profiles_of_a_browser() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         let chrome = "Library/Application Support/Google/Chrome";
         for profile in ["Default", "Profile 1"] {
             put(&home, &format!("{chrome}/{profile}/Preferences"), 10);
@@ -243,6 +245,7 @@ mod tests {
         assert_eq!(found(&home, &machine).iter().map(|f| f.4).collect::<Vec<_>>(), [true, true, true, false]);
     }
 
+    #[cfg(unix)]
     fn sql(file: &Path, text: &str) -> String {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         let (well, answer) = ask("/usr/bin/sqlite3", &[file.to_str().unwrap(), text]).unwrap();
@@ -250,10 +253,11 @@ mod tests {
         answer.trim().to_owned()
     }
 
+    #[cfg(unix)]
     #[test]
     fn takes_one_kind_out_of_a_database() {
         let t = tempfile::tempdir().unwrap();
-        let places = Places::of(t.path().canonicalize().unwrap());
+        let places = Places::of(crate::sys::real(t.path()).unwrap());
         let brave = places.home.join("Library/Application Support/BraveSoftware/Brave-Browser/Default");
         put(&brave, "Preferences", 10);
         put(&brave, "IndexedDB/https_example.org_0.indexeddb.leveldb/1", 5000);
@@ -301,7 +305,7 @@ mod tests {
     #[test]
     fn an_open_browser_keeps_its_data() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         put(&home, "Library/Safari/History.db", 9000);
         let items = scan(&Places::of(home.clone()), &Machine::default(), &Walker::default());
         assert!(items.len() == 1 && items[0].removable() && !items[0].selected_by_default());

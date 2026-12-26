@@ -1,5 +1,5 @@
-# Auto detect text files and perform LF normalization
-* text=auto
+# Text ends its lines the same way on every system: the tests compare it
+* text=auto eol=lf
 # Written by Cargo: closed in pull requests, and not counted among the languages
 Cargo.lock linguist-generated=true
 # The source of the app icon, a file of VectorCraft

@@ -53,6 +53,7 @@ pub(crate) fn eject(volume: &Path, found: &[Image], progress: &Progress) -> bool
     ask_long(HDIUTIL, &["detach", path], Duration::from_secs(60), progress).is_some_and(|a| a.0)
 }
 
+#[cfg(target_os = "macos")]
 /// Makes an image for a test, beside or in `folder`. One after the other: of several made at the same moment, macOS now
 /// and then leaves one half open, and then nobody can look into it.
 #[cfg(test)]
@@ -88,10 +89,11 @@ mod tests {
     }
 
     /// Makes a small image of its own, opens it without showing it, and closes it again.
+    #[cfg(target_os = "macos")]
     #[test]
     fn an_image_is_closed_again() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         let (inside, file, name) = (home.join("in"), home.join("small.dmg"), format!("cleancraft-test-{}", std::process::id()));
         std::fs::create_dir(&inside).unwrap();
         std::fs::write(inside.join("x"), "x").unwrap();

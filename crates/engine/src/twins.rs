@@ -2,6 +2,7 @@
 //! as a whole: equal files deeper inside usually belong to two projects that both need theirs.
 use crate::machine::Machine;
 use crate::progress::Progress;
+use crate::sys;
 use crate::walk::{Kind, list_dir};
 use rayon::prelude::*;
 use std::cmp::Reverse;
@@ -10,7 +11,6 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Read};
-use std::os::unix::fs::{FileExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 /// Smaller ones aren't worth a question.
@@ -95,7 +95,7 @@ fn same_folder(a: &Path, b: &Path, read: bool, progress: &Progress) -> bool {
 /// different, and so does everything once the work is asked to stop.
 pub fn same(a: &Path, b: &Path, progress: &Progress) -> bool {
     let (Ok(x), Ok(y)) = (a.symlink_metadata(), b.symlink_metadata()) else { return false };
-    if (x.dev(), x.ino()) == (y.dev(), y.ino()) {
+    if matches!((sys::identity(a), sys::identity(b)), (Ok(a), Ok(b)) if a == b) {
         return false;
     }
     match (x.is_dir() && y.is_dir(), x.is_file() && y.is_file()) {
@@ -159,7 +159,7 @@ fn taste(path: &Path, len: u64) -> io::Result<u64> {
     let mut hash = DefaultHasher::new();
     let mut piece = vec![0; PIECE as usize];
     for at in [0, (len / 2).saturating_sub(PIECE / 2), len.saturating_sub(PIECE)] {
-        let n = file.read_at(&mut piece, at)?;
+        let n = sys::taste(&file, &mut piece, at)?;
         hash.write(piece.get(..n).unwrap_or_default());
     }
     Ok(hash.finish())
@@ -250,15 +250,15 @@ pub fn files<'a>(list: impl Iterator<Item = Loose<'a>>, machine: &Machine, progr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::link as symlink;
     use std::fs;
-    use std::os::unix::fs::symlink;
 
     struct Folder(PathBuf, #[allow(dead_code)] tempfile::TempDir);
 
     impl Folder {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self(dir.path().canonicalize().unwrap(), dir)
+            Self(crate::sys::real(dir.path()).unwrap(), dir)
         }
         fn put(&self, name: &str, byte: u8, len: usize) {
             let path = self.0.join(name);
@@ -267,7 +267,7 @@ mod tests {
         }
         /// Name of each extra copy and of the one that stays.
         fn extras(&self, machine: &Machine) -> Vec<(String, String)> {
-            let name = |p: &Path| p.strip_prefix(&self.0).unwrap().to_str().unwrap().to_owned();
+            let name = |p: &Path| crate::sys::below(&self.0, p);
             let mut got: Vec<_> = find(&self.0, machine, &Progress::default()).unwrap().iter().map(|t| (name(&t.path), name(&t.kept))).collect();
             got.sort();
             got
@@ -317,7 +317,7 @@ mod tests {
             let is_fixed = |path: &Path| fixed.iter().any(|n| f.0.join(n) == path);
             let list =
                 paths.iter().map(|path| Loose { path, len: 300_000, modified: 5, spare: path.starts_with(f.0.join("Downloads")), fixed: is_fixed(path) });
-            let name = |p: &Path| p.strip_prefix(&f.0).unwrap().to_str().unwrap().to_owned();
+            let name = |p: &Path| crate::sys::below(&f.0, p);
             let mut got: Vec<_> = files(list, &Machine::default(), &Progress::default()).iter().map(|t| (name(&t.path), name(&t.kept))).collect();
             got.sort();
             got
@@ -329,6 +329,7 @@ mod tests {
         assert_eq!(extras(&["a/1.bin", "c/3.bin", "Downloads/4.bin"]), []);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_clone_is_not_an_extra_copy() {
         let t = tempfile::tempdir().unwrap();

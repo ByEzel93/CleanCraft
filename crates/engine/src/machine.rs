@@ -1,13 +1,17 @@
-//! What is going on on this Mac right now, so that nothing in use is cleaned by mistake.
+//! What is going on on this computer right now, so that nothing in use is cleaned by mistake.
 use crate::progress::Progress;
-use objc2_app_kit::NSWorkspace;
+use crate::sys;
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashSet};
 use std::io::Read;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
+
+#[cfg_attr(target_os = "macos", path = "machine/mac.rs")]
+#[cfg_attr(target_os = "linux", path = "machine/linux.rs")]
+#[cfg_attr(windows, path = "machine/windows.rs")]
+mod own;
 
 /// Where the rules apply.
 #[derive(Clone, Debug)]
@@ -16,18 +20,21 @@ pub struct Places {
     pub home: PathBuf,
     /// The cache folder macOS keeps for this person outside the home folder.
     pub user_cache: Option<PathBuf>,
+    /// The person's own home folder on this computer, not a folder that merely looks like one.
+    pub(crate) real: bool,
 }
 
 impl Places {
     /// For any folder but the person's real home, only that folder.
     pub fn of(home: PathBuf) -> Self {
-        let real = std::env::home_dir().and_then(|h| h.canonicalize().ok()).is_some_and(|h| h == home);
-        Self { user_cache: real.then(|| user_cache(&home)).flatten(), home }
+        let real = std::env::home_dir().and_then(|h| sys::real(&h).ok()).is_some_and(|h| h == home);
+        let user_cache = real.then(|| own::user_cache(&home)).flatten();
+        // Every person on a Mac has one.
+        Self { real: real && (user_cache.is_some() || !cfg!(target_os = "macos")), user_cache, home }
     }
 
-    /// The person's own home folder on this Mac, not a folder that merely looks like one.
     pub(crate) fn is_real(&self) -> bool {
-        self.user_cache.is_some()
+        self.real
     }
 
     /// Where people keep apps.
@@ -35,20 +42,6 @@ impl Places {
         let shared = self.is_real().then(|| PathBuf::from("/Applications"));
         shared.into_iter().chain([self.home.join("Applications")]).collect()
     }
-
-    /// Xcode's simulators belong to the person, not to a folder that merely looks like a home.
-    fn has_simulators(&self) -> bool {
-        self.is_real() && self.home.join("Library/Developer/CoreSimulator/Devices").is_dir()
-    }
-}
-
-/// macOS gives everyone `/var/folders/xx/…/` with a `T` folder, which is `$TMPDIR`, and a `C` folder.
-fn user_cache(home: &Path) -> Option<PathBuf> {
-    let temp = std::env::temp_dir().canonicalize().ok()?;
-    let cache = temp.parent()?.join("C");
-    let owner = |p: &Path| p.symlink_metadata().ok().filter(|m| m.is_dir()).map(|m| m.uid());
-    let ours = temp.starts_with("/private/var/folders") && temp.ends_with("T") && owner(&cache).is_some() && owner(&cache) == owner(home);
-    ours.then_some(cache)
 }
 
 #[derive(Debug, Default)]
@@ -69,33 +62,17 @@ pub struct Machine {
 
 /// Spotlight's helpers, and `lsd`, which notes what each app opens. They look into every new file or app for a moment,
 /// which says nothing about whether somebody needs it.
+#[cfg(any(target_os = "macos", all(test, unix)))]
 const INDEXERS: [&str; 6] = ["mds", "mds_stores", "mdworker", "mdworker_shared", "mdbulkimport", "lsd"];
 
 impl Machine {
     pub fn now(places: &Places) -> Self {
-        let uid = places.home.metadata().map(|m| m.uid().to_string()).unwrap_or_default();
         let mut machine = Self::default();
-        let (files, images, simulators, runtimes) = std::thread::scope(|s| {
-            // -b and -w keep lsof from waiting for a disk that doesn't answer.
-            let images = s.spawn(|| ask("/usr/bin/hdiutil", &["info"]));
-            let simulators = s.spawn(|| if places.has_simulators() { simulators() } else { None });
-            let runtimes = s.spawn(|| if places.has_simulators() { runtimes() } else { Vec::new() });
-            let files = ask("/usr/sbin/lsof", &["-n", "-P", "-w", "-b", "+c", "0", "-u", &uid, "-F", "pcfan"]);
-            (files, images.join().ok().flatten(), simulators.join().ok().flatten(), runtimes.join().unwrap_or_default())
-        });
-        machine.read_files(&files.unwrap_or_default().1);
-        machine.blind = machine.open.is_empty();
-        let images = images.unwrap_or_default().1;
-        machine.open.extend(images.lines().filter_map(|l| l.strip_prefix("image-path")?.split_once(": ")).map(|(_, path)| PathBuf::from(path)));
-        machine.runtimes = runtimes;
-        machine.dead_simulators = simulators.map(|text| dead_simulators(&text)).unwrap_or_default();
-        for app in NSWorkspace::sharedWorkspace().runningApplications().iter() {
-            let id = app.bundleIdentifier().map(|id| id.to_string());
-            machine.add_app(id.as_deref(), app.localizedName().map(|n| n.to_string()).as_deref());
-        }
+        own::look(&mut machine, places);
         machine
     }
 
+    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn add_app(&mut self, id: Option<&str>, name: Option<&str>) {
         if let Some(id) = id {
             // Chrome, com.google.Chrome, keeps its cache in a folder called Google.
@@ -110,6 +87,7 @@ impl Machine {
 
     /// Reads lsof's lines: `p` a process, `c` its program, and for each thing it has open `f` how it is open, `a` for
     /// reading or writing, and `n` its name.
+    #[cfg(any(target_os = "macos", all(test, unix)))]
     fn read_files(&mut self, text: &str) {
         let mut written = HashSet::new();
         let (mut reads, mut indexes, mut passes) = (false, false, false);
@@ -183,13 +161,7 @@ impl Machine {
         if self.blind {
             return u64::MAX;
         }
-        self.held_in(path).filter_map(|p| p.symlink_metadata().ok()).filter(|m| m.is_file()).map(|m| m.blocks() * 512).sum()
-    }
-
-    /// `27.0`; empty when macOS doesn't say.
-    pub(crate) fn system_version() -> String {
-        let about = plist::Value::from_file("/System/Library/CoreServices/SystemVersion.plist").ok().and_then(plist::Value::into_dictionary);
-        about.and_then(|a| a.get("ProductVersion")?.as_string().map(str::to_owned)).unwrap_or_default()
+        self.held_in(path).filter_map(|p| p.symlink_metadata().ok()).filter(|m| m.is_file()).map(|m| sys::room(&m)).sum()
     }
 
     /// A running Chromium app leaves a `SingletonLock` that ends in its process number, in its data
@@ -201,24 +173,17 @@ impl Machine {
     }
 }
 
-/// Whether macOS could run this file, or a program could load it.
+/// Whether the system could run this file, or a program could load it.
 fn is_program(path: &Path) -> bool {
-    use std::io::Read;
-    use std::os::unix::fs::PermissionsExt;
     let mut head = [0; 4];
     let read = std::fs::File::open(path).and_then(|mut file| {
-        let mode = file.metadata()?.permissions().mode();
-        file.read_exact(&mut head).map(|()| mode)
+        let marked = sys::is_marked_to_run(&file.metadata()?);
+        file.read_exact(&mut head).map(|()| marked)
     });
-    let starts = [[0xca, 0xfe, 0xba, 0xbe], [0xcf, 0xfa, 0xed, 0xfe], [0xce, 0xfa, 0xed, 0xfe]];
+    // Of macOS, of Linux and of Windows.
+    let starts = [[0xca, 0xfe, 0xba, 0xbe], [0xcf, 0xfa, 0xed, 0xfe], [0xce, 0xfa, 0xed, 0xfe], *b"\x7fELF"];
     // What can't be looked at counts as one.
-    read.map_or(true, |mode| mode & 0o111 != 0 || starts.contains(&head))
-}
-
-/// `xcrun` offers to install Apple's tools when there are none; `xcode-select -p` only says so.
-fn simulators() -> Option<String> {
-    ask("/usr/bin/xcode-select", &["-p"]).filter(|a| a.0)?;
-    ask("/usr/bin/xcrun", &["simctl", "list", "devices"]).filter(|a| a.0).map(|a| a.1)
+    read.map_or(true, |marked| marked || starts.contains(&head) || head.starts_with(b"MZ"))
 }
 
 /// A system that Xcode's simulators run, as `simctl` describes it.
@@ -229,38 +194,6 @@ pub(crate) struct Runtime {
     pub name: String,
     pub path: PathBuf,
     pub bytes: u64,
-}
-
-/// Those that `simctl` can remove.
-fn runtimes() -> Vec<Runtime> {
-    let listed = || {
-        ask("/usr/bin/xcode-select", &["-p"]).filter(|a| a.0)?;
-        ask("/usr/bin/xcrun", &["simctl", "runtime", "list", "-j"]).filter(|a| a.0).map(|a| a.1)
-    };
-    listed().map(|text| read_runtimes(&text)).unwrap_or_default()
-}
-
-fn read_runtimes(text: &str) -> Vec<Runtime> {
-    let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(text).unwrap_or_default();
-    let read = |r: &serde_json::Value| {
-        let text = |key: &str| r.get(key)?.as_str();
-        // `com.apple.CoreSimulator.SimRuntime.iOS-27-2`
-        let system = text("runtimeIdentifier")?.rsplit('.').next()?.split('-').next()?;
-        r.get("deletable")?.as_bool()?.then_some(())?;
-        Some(Runtime {
-            id: text("identifier")?.to_owned(),
-            name: format!("{system} {}", text("version")?),
-            path: PathBuf::from(text("path")?),
-            bytes: r.get("sizeBytes")?.as_u64()?,
-        })
-    };
-    all.values().filter_map(read).collect()
-}
-
-/// The ids in lines like `iPhone 17 (223EA959-…) (Shutdown) (unavailable, runtime profile not found)`.
-fn dead_simulators(text: &str) -> HashSet<String> {
-    let is_id = |s: &&str| s.len() == 36 && s.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
-    text.lines().filter(|l| l.contains("(unavailable")).filter_map(|l| l.split(['(', ')']).find(is_id)).map(str::to_owned).collect()
 }
 
 /// What is in a folder; nothing when it isn't there or can't be read.
@@ -297,8 +230,12 @@ const QUICK: Duration = Duration::from_secs(15);
 fn listen(program: &str, args: &[&str], errors: bool, limit: Duration, progress: Option<&Progress>) -> Option<(bool, String)> {
     let (mut pipe, end) = std::io::pipe().ok()?;
     let second = if errors { Stdio::from(end.try_clone().ok()?) } else { Stdio::null() };
-    // The command goes at the end of the line: while it lives, its end of the pipe stays open.
-    let mut child = Command::new(program).args(args).env("LC_ALL", "en_US.UTF-8").stdin(Stdio::null()).stdout(end).stderr(second).spawn().ok()?;
+    let mut command = Command::new(program);
+    sys::without_window(&mut command);
+    let child = command.args(args).env("LC_ALL", "en_US.UTF-8").stdin(Stdio::null()).stdout(end).stderr(second).spawn();
+    // While the command lives, its end of the pipe stays open, and reading would never end.
+    drop(command);
+    let mut child = child.ok()?;
     let reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();
         pipe.read_to_end(&mut bytes).map(|_| bytes)
@@ -321,24 +258,7 @@ fn listen(program: &str, args: &[&str], errors: bool, limit: Duration, progress:
     Some((status.success(), String::from_utf8_lossy(&bytes).into_owned()))
 }
 
-/// The last sign that somebody used each of these, in Unix seconds: the latest of when it was made, changed,
-/// put where it is, and opened from Finder. When it was read doesn't count: Spotlight, previews and backups
-/// read files too, and macOS notes only the first reading after a change.
-pub(crate) fn last_used(paths: &[PathBuf]) -> Vec<i64> {
-    let dates = |batch: &[PathBuf]| {
-        let noted = batch.iter().map(|p| p.to_str()).collect::<Option<Vec<_>>>().and_then(|p| spotlight(&p)).filter(|n| n.len() == batch.len());
-        let noted = noted.unwrap_or_else(|| vec![Noted::default(); batch.len()]);
-        let seen = |(path, noted): (&PathBuf, Noted)| {
-            use std::os::macos::fs::MetadataExt;
-            let noted = noted.opened.max(noted.added).unwrap_or(0);
-            path.symlink_metadata().map_or(noted, |m| noted.max(m.st_birthtime()).max(m.st_mtime()))
-        };
-        batch.iter().zip(noted).map(seen).collect::<Vec<_>>()
-    };
-    paths.par_chunks(100).flat_map_iter(dates).collect()
-}
-
-/// What Spotlight noted about a file, in Unix seconds.
+/// What the system noted about a file, in Unix seconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Noted {
     pub opened: Option<i64>,
@@ -346,41 +266,30 @@ pub(crate) struct Noted {
     pub added: Option<i64>,
 }
 
-/// When apps were opened and added.
-pub(crate) fn app_dates(apps: &[PathBuf]) -> Vec<Noted> {
+/// The last sign that somebody used each of these, in Unix seconds: the latest of when it was made, changed, put where
+/// it is, and opened by a person, where the system notes that. When it was read doesn't count: search, previews and
+/// backups read files too.
+pub(crate) fn last_used(paths: &[PathBuf]) -> Vec<i64> {
     let dates = |batch: &[PathBuf]| {
-        let noted = batch.iter().map(|p| p.to_str()).collect::<Option<Vec<_>>>().and_then(|p| spotlight(&p));
-        noted.filter(|n| n.len() == batch.len()).unwrap_or_else(|| vec![Noted::default(); batch.len()])
+        let seen = |(path, noted): (&PathBuf, Noted)| {
+            let noted = noted.opened.max(noted.added).unwrap_or(0);
+            path.symlink_metadata().map_or(noted, |m| noted.max(sys::made(&m).unwrap_or(0)).max(sys::changed(&m)))
+        };
+        batch.iter().zip(own::noted(batch)).map(seen).collect::<Vec<_>>()
     };
-    apps.par_chunks(50).flat_map_iter(dates).collect()
+    paths.par_chunks(100).flat_map_iter(dates).collect()
 }
 
-fn spotlight(paths: &[&str]) -> Option<Vec<Noted>> {
-    let options = ["-name", "kMDItemLastUsedDate", "-name", "kMDItemDateAdded", "-plist", "-"];
-    let (_, text) = ask("/usr/bin/mdls", &[options.as_slice(), paths].concat())?;
-    let seconds = |v: &plist::Value| SystemTime::from(v.as_date()?).duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs() as i64);
-    let date = |v: &plist::Value, key: &str| v.as_dictionary().and_then(|d| d.get(key)).and_then(seconds);
-    let read = |v: &plist::Value| Noted { opened: date(v, "kMDItemLastUsedDate"), added: date(v, "kMDItemDateAdded") };
-    Some(plist::Value::from_reader_xml(text.as_bytes()).ok()?.as_array()?.iter().map(read).collect())
+/// When apps were opened and added.
+pub(crate) fn app_dates(apps: &[PathBuf]) -> Vec<Noted> {
+    apps.par_chunks(50).flat_map_iter(own::noted).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn simulator_systems_are_read() {
-        let entry = |key: &str, deletable: bool| {
-            format!(
-                r#""{key}": {{"identifier": "{key}", "deletable": {deletable}, "runtimeIdentifier": "com.apple.CoreSimulator.SimRuntime.iOS-27-2", "version": "27.2", "path": "/System/x", "sizeBytes": 8315434484}}"#
-            )
-        };
-        // Xcode brings some along that can't be removed.
-        let text = format!(r#"{{{}, {}, "C": {{"state": "Unusable"}}}}"#, entry("A", true), entry("B", false));
-        assert_eq!(read_runtimes(&text), [Runtime { id: "A".into(), name: "iOS 27.2".into(), path: "/System/x".into(), bytes: 8_315_434_484 }]);
-        assert!(read_runtimes("no Xcode").is_empty());
-    }
-
+    #[cfg(unix)]
     #[test]
     fn knows_what_is_open() {
         let mut m = Machine::default();
@@ -400,6 +309,7 @@ mod tests {
         assert!(Machine { blind: true, ..Machine::default() }.uses(Path::new("/b")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_file_that_is_only_read_can_go() {
         use std::os::unix::fs::PermissionsExt;
@@ -413,7 +323,7 @@ mod tests {
         let [i, b, t, n] = [&index, &base, &tool, &note].map(|p| p.display());
         m.read_files(&format!("p1\nca\nftxt\na \nn{i}\nftxt\nn{t}\nftxt\nn{b}\nf5\nar\nn{n}\np2\ncb\nf7\nau\nn{b}\n"));
         assert_eq!([&index, &base, &tool, &note].map(|p| (m.uses(p), m.holds(p))), [(true, false), (true, true), (true, true), (true, false)]);
-        let size = |p: &Path| p.metadata().unwrap().blocks() * 512;
+        let size = |p: &Path| sys::room(&p.metadata().unwrap());
         assert_eq!(m.held_bytes(home.path()), size(&base) + size(&tool));
     }
 
@@ -429,16 +339,9 @@ mod tests {
     }
 
     #[test]
-    fn finds_simulators_without_a_system() {
-        let text = "-- iOS 27.0 --\n    iPhone 17 (223EA959-227E-4B52-A5B7-6FD5B4E8D053) (Shutdown) (unavailable, runtime profile not found)\n    \
-                    iPad (A16) (EABED401-5F15-46FC-9A0D-E872C2F8CFB7) (Shutdown) (unavailable, gone)\n    iPhone 18 (B3E07443-007B-402C-9C36-76C3B23D63ED) (Booted)\n";
-        let want = ["223EA959-227E-4B52-A5B7-6FD5B4E8D053", "EABED401-5F15-46FC-9A0D-E872C2F8CFB7"].map(str::to_owned);
-        assert_eq!(dead_simulators(text), HashSet::from(want));
-    }
-
-    #[test]
     fn a_made_up_home_reaches_nothing_else() {
         let t = tempfile::tempdir().unwrap();
-        assert!(Places::of(t.path().canonicalize().unwrap()).user_cache.is_none());
+        let places = Places::of(sys::real(t.path()).unwrap());
+        assert!(places.user_cache.is_none() && !places.is_real());
     }
 }

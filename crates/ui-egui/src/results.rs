@@ -413,12 +413,16 @@ fn belongings(parts: &Parts, home: &Path) -> String {
     format!("{guarded}{with}{shared}")
 }
 
-/// A path as people write it.
+/// A path as people write it. Windows has no sign for the home folder.
 pub fn short(path: &Path, home: &Path) -> String {
     if is_in_photos(path) {
         return fill("{} in the Photos app", &[&path.file_name().unwrap_or_default().to_string_lossy()]);
     }
-    path.strip_prefix(home).map_or_else(|_| path.display().to_string(), |p| format!("~/{}", p.display()))
+    match path.strip_prefix(home) {
+        Ok(inside) if !cfg!(windows) => format!("~/{}", inside.display()),
+        // Its parts put together anew have the sign between them that belongs there.
+        _ => path.components().collect::<PathBuf>().display().to_string(),
+    }
 }
 
 fn tip(path: &Path, home: &Path, more: &str) -> String {

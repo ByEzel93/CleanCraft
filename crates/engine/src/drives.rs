@@ -7,23 +7,25 @@ use crate::machine::{Machine, Places};
 use crate::progress::Progress;
 use crate::protection::About;
 use crate::remove::FileId;
-use crate::walk::{Kind, Usage, Walker, list_dir, with_cloud};
+use crate::sys;
+use crate::walk::{Kind, Usage, Walker, list_dir};
 use cleancraft_core::clutter::is_closed;
 use cleancraft_core::drives::{LARGE, OLD, SMALLEST, is_pin, is_trash, service};
 use cleancraft_core::{Category, Safety};
-use objc2::rc::{Retained, autoreleasepool};
-use objc2_foundation::{
-    NSNumber, NSString, NSURL, NSURLIsUbiquitousItemKey, NSURLResourceKey, NSURLUbiquitousItemHasUnresolvedConflictsKey, NSURLUbiquitousItemIsSharedKey,
-    NSURLUbiquitousItemIsUploadedKey, NSURLUbiquitousItemIsUploadingKey,
-};
 use rayon::prelude::*;
-use std::ffi::CString;
 use std::io::ErrorKind;
-use std::os::macos::fs::MetadataExt;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
+
+#[cfg(target_os = "macos")]
+pub(crate) use own::is_online_only;
+pub(crate) use own::state;
+use own::{marks, opened, with_cloud};
+
+#[cfg_attr(target_os = "macos", path = "drives/mac.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "drives/none.rs")]
+mod own;
 
 /// Where macOS keeps iCloud Drive and what apps store in iCloud.
 const ICLOUD: &str = "Library/Mobile Documents";
@@ -66,63 +68,9 @@ pub(crate) struct State {
     pub shared: bool,
 }
 
-/// The names of the notes macOS and apps attached to a file.
-fn marks(path: &Path) -> Vec<String> {
-    let Ok(path) = CString::new(path.as_os_str().as_bytes()) else { return Vec::new() };
-    // SAFETY: `path` is a NUL-terminated string; without room for an answer only its length is told.
-    let len = unsafe { libc::listxattr(path.as_ptr(), std::ptr::null_mut(), 0, libc::XATTR_NOFOLLOW) };
-    let mut names = vec![0_u8; usize::try_from(len).unwrap_or(0)];
-    // SAFETY: `names` has as many writable bytes as the call is told.
-    let len = unsafe { libc::listxattr(path.as_ptr(), names.as_mut_ptr().cast(), names.len(), libc::XATTR_NOFOLLOW) };
-    names.truncate(usize::try_from(len).unwrap_or(0));
-    names.split(|b| *b == 0).filter(|n| !n.is_empty()).map(|n| String::from_utf8_lossy(n).into_owned()).collect()
-}
-
-/// When a person last opened it, as macOS notes it on the file itself, in Unix seconds.
-fn opened(path: &Path) -> Option<i64> {
-    let path = CString::new(path.as_os_str().as_bytes()).ok()?;
-    let mut time = [0_u8; 16];
-    // SAFETY: both strings end in NUL and `time` has as many writable bytes as the call is told.
-    let len = unsafe { libc::getxattr(path.as_ptr(), c"com.apple.lastuseddate#PS".as_ptr(), time.as_mut_ptr().cast(), time.len(), 0, libc::XATTR_NOFOLLOW) };
-    let seconds = time.first_chunk().map(|s| i64::from_le_bytes(*s));
-    seconds.filter(|_| len == 16)
-}
-
-/// Whether only its name and size are on this Mac.
-pub(crate) fn is_online_only(path: &Path) -> bool {
-    /// `SF_DATALESS`.
-    const DATALESS: u32 = 0x4000_0000;
-    path.symlink_metadata().is_ok_and(|m| m.st_flags() & DATALESS != 0)
-}
-
 /// Whether somebody wants to always keep it here, or a folder it lies in, up to `root`.
 pub(crate) fn is_pinned(path: &Path, root: &Path) -> bool {
     path.ancestors().take_while(|p| p.starts_with(root)).any(|p| marks(p).iter().any(|m| is_pin(m)))
-}
-
-pub(crate) fn state(path: &Path) -> State {
-    let Some(path) = path.to_str() else { return State::default() };
-    autoreleasepool(|_| {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(path));
-        let says = |key: &NSURLResourceKey| {
-            let mut value = None;
-            // SAFETY: macOS puts an object or nothing there; that it is a number is checked below.
-            let answered = unsafe { url.getResourceValue_forKey_error(&mut value, key) }.is_ok();
-            let number = value.filter(|_| answered).and_then(|v| Retained::downcast::<NSNumber>(v).ok());
-            number.is_some_and(|n| n.boolValue())
-        };
-        // SAFETY: the names of these questions are constants of Foundation.
-        let (in_cloud, uploaded, uploading, torn, shared) = unsafe {
-            (
-                says(NSURLIsUbiquitousItemKey),
-                says(NSURLUbiquitousItemIsUploadedKey),
-                says(NSURLUbiquitousItemIsUploadingKey),
-                says(NSURLUbiquitousItemHasUnresolvedConflictsKey),
-                says(NSURLUbiquitousItemIsSharedKey),
-            )
-        };
-        State { in_cloud, safe: in_cloud && uploaded && !uploading && !torn, shared }
-    })
 }
 
 /// The folders in a folder, by name.
@@ -323,7 +271,7 @@ fn item(file: File, drive: &Drive, machine: &Machine, now: i64) -> Option<Item> 
     let meta = file.path.symlink_metadata().ok()?;
     let used = opened(&file.path).unwrap_or(0).max(file.changed);
     // Without a date from macOS the last reading counts, which may have been the download.
-    let used = if file.online_only { used } else { used.max(meta.st_atime()) };
+    let used = if file.online_only { used } else { used.max(sys::read(&meta)) };
     let state = state(&file.path);
     let (category, bytes, safety) = sort(&file, state, is_pinned(&file.path, &file.root), now - used > OLD)?;
     Some(Item {
@@ -374,7 +322,7 @@ mod tests {
 
     fn home() -> (tempfile::TempDir, PathBuf) {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         (t, home)
     }
 
@@ -385,10 +333,12 @@ mod tests {
         path
     }
 
+    #[cfg(target_os = "macos")]
     fn mark(path: &Path, name: &str) {
         assert!(std::process::Command::new("/usr/bin/xattr").args(["-w", name, "1"]).arg(path).status().unwrap().success());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn finds_the_drives_of_a_home() {
         let (_t, home) = home();
@@ -450,6 +400,7 @@ mod tests {
         assert_eq!(sort(&file(false, large, large), State::default(), false, true), None);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_kept_folder_keeps_its_files() {
         let (_t, home) = home();
@@ -460,6 +411,7 @@ mod tests {
         assert!(is_pinned(&path, &root) && !is_pinned(&path, &home.join("drive/kept/deep")));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn reads_when_a_file_was_opened() {
         let (_t, home) = home();

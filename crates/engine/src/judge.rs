@@ -1,10 +1,10 @@
 //! Whether one candidate really is junk. When something can't be read the answer is no.
 use crate::machine::ask;
+use crate::sys;
 use cleancraft_core::versions::compare;
 use std::cmp::Ordering;
 use std::fs;
 use std::io::ErrorKind;
-use std::os::macos::fs::MetadataExt;
 use std::path::Path;
 
 /// True when the agent names an absolute program that is gone. Programs on an external
@@ -19,9 +19,8 @@ pub fn is_dead_agent(plist_path: &Path) -> bool {
 
 /// Two readers must agree: ours gives up on some files that macOS reads well.
 pub fn is_broken_preference(path: &Path) -> bool {
-    const LOCKED: u32 = 0x2; // UF_IMMUTABLE
     let Ok(meta) = path.symlink_metadata() else { return false };
-    if meta.len() == 0 || meta.st_flags() & LOCKED != 0 || path.file_name().is_none_or(|n| n.as_encoded_bytes().starts_with(b".")) {
+    if meta.len() == 0 || sys::is_locked(&meta) || path.file_name().is_none_or(|n| n.as_encoded_bytes().starts_with(b".")) {
         return false;
     }
     let Ok(bytes) = fs::read(path) else { return false };
@@ -37,12 +36,12 @@ pub fn is_untouched(path: &Path) -> bool {
         return entries.into_iter().all(|e| e.is_ok_and(|e| e.file_name() == ".DS_Store" || is_untouched(&e.path())));
     }
     // Writing a new file takes a moment.
-    meta.is_file() && meta.st_mtime() <= meta.st_birthtime() + 1
+    meta.is_file() && sys::made(&meta).is_some_and(|made| sys::changed(&meta) <= made + 1)
 }
 
 /// Older than the version that `link` starts. Without a working link nobody knows which one is needed.
 pub fn is_old_version(path: &Path, link: &Path) -> bool {
-    let Ok(active) = link.canonicalize() else { return false };
+    let Ok(active) = crate::sys::real(link) else { return false };
     let born = |p: &Path| p.symlink_metadata().and_then(|m| m.created()).ok();
     let older = matches!((born(path), born(&active)), (Some(this), Some(active)) if this < active);
     older && !active.starts_with(path)
@@ -52,7 +51,7 @@ pub fn is_old_version(path: &Path, link: &Path) -> bool {
 /// it by that link too.
 pub fn is_old_keg(path: &Path) -> bool {
     let link = || Some(path.ancestors().nth(3)?.join("opt").join(path.parent()?.file_name()?));
-    link().is_some_and(|link| link.canonicalize().is_ok_and(|active| active.parent() == path.parent()) && is_old_version(path, &link))
+    link().is_some_and(|link| crate::sys::real(&link).is_ok_and(|active| active.parent() == path.parent()) && is_old_version(path, &link))
 }
 
 /// A folder of an extension that the editor put on its list of those to delete, because it has a newer version or the
@@ -96,7 +95,7 @@ pub fn is_superseded(path: &Path) -> bool {
 /// Whether nothing was added to a download for a week. `now` in Unix seconds.
 pub fn is_given_up(path: &Path, now: u64) -> bool {
     const WEEK: i64 = 7 * 24 * 60 * 60;
-    let changed = |p: &Path| p.symlink_metadata().map(|m| m.st_mtime());
+    let changed = |p: &Path| p.symlink_metadata().map(|m| sys::changed(&m));
     let Ok(own) = changed(path) else { return false };
     let inside = fs::read_dir(path).into_iter().flatten().flatten().filter_map(|e| changed(&e.path()).ok());
     inside.chain([own]).all(|time| time + WEEK <= now as i64)
@@ -197,7 +196,8 @@ pub fn is_chromium(folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::symlink;
+    #[cfg(unix)]
+    use crate::sys::link as symlink;
     use std::time::Duration;
 
     #[test]
@@ -256,7 +256,7 @@ mod tests {
         assert_eq!([0, 6, 8].map(|n| is_given_up(&file, day(n))), [false, false, true]);
         assert!(is_given_up(&folder, day(8)));
         fs::write(folder.join("film"), "still coming").unwrap();
-        fs::File::open(folder.join("film")).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(5 * 24 * 60 * 60)).unwrap();
+        crate::sys::date(&folder.join("film"), fs::FileTimes::new().set_modified(std::time::SystemTime::now() + Duration::from_secs(5 * 24 * 60 * 60)));
         assert!(!is_given_up(&folder, day(8)));
     }
 
@@ -298,10 +298,11 @@ mod tests {
         assert_eq!(npx_tool(dir.path()).as_deref(), Some("cowsay"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_package_keeps_the_version_in_use_and_newer_ones() {
         let dir = tempfile::tempdir().unwrap();
-        let brew = dir.path().canonicalize().unwrap();
+        let brew = crate::sys::real(dir.path()).unwrap();
         let kegs = ["1.0", "1.1", "2.0"].map(|v| brew.join("Cellar/tool").join(v));
         for keg in &kegs {
             fs::create_dir_all(keg).unwrap();

@@ -7,14 +7,14 @@ use crate::machine::{Places, opened};
 use crate::net::{self, Drive};
 use crate::prefs::Prefs;
 use crate::progress::Progress;
-use crate::startup::memory_is_short;
+use crate::remove::trash;
+use crate::sys::{memory_is_short, touched};
 use crate::threats::{self, Rules};
 use crate::vitals::{disk, disk_is_well, eaters_now, is_plugged, largest};
 use crate::walk::Walker;
 use cleancraft_core::Category;
 use cleancraft_core::alerts::{LOW_BATTERY, Topic, is_due, is_greedy, is_nearly_full};
 use std::collections::{HashMap, HashSet};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
@@ -102,7 +102,7 @@ struct Sentry {
 }
 
 fn state(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/CleanCraft/alerts.tsv")
+    crate::sys::own_folder(home).join("alerts.tsv")
 }
 
 impl Sentry {
@@ -180,7 +180,7 @@ impl Sentry {
         if self.places.is_real() && disk_is_well() == Some(false) {
             alerts.push(Alert::FailingDisk);
         }
-        let trash = Walker::default().measure(&home.join(".Trash")).bytes;
+        let trash = Walker::default().measure(&trash(home)).bytes;
         if trash >= prefs.full_trash {
             alerts.push(Alert::FullTrash(trash));
         }
@@ -230,7 +230,7 @@ impl Sentry {
     /// Apps that came into the Trash since the last look, but not by CleanCraft, which takes their files along.
     fn watch_the_trash(&mut self, now: u64, alerts: &mut Vec<Alert>) {
         let home = &self.places.home;
-        let apps: HashSet<PathBuf> = opened(&home.join(".Trash")).filter(|p| p.extension().is_some_and(|x| x == "app")).collect();
+        let apps: HashSet<PathBuf> = opened(&trash(home)).filter(|p| p.extension().is_some_and(|x| x == "app")).collect();
         let Some(before) = self.trash.replace(apps.clone()) else { return };
         let ours = |c: &history::Cleaned| c.time + RECENT >= now && matches!(c.category, Category::Apps | Category::UnusedApps);
         if apps.is_subset(&before) || history::load(home).iter().any(ours) {
@@ -257,13 +257,13 @@ impl Sentry {
         let mut new = Vec::new();
         for folder in threats::arrivals(&self.places) {
             // A folder changes when something comes into it.
-            if !folder.symlink_metadata().is_ok_and(|m| m.is_dir() && m.ctime() >= since) {
+            if !folder.symlink_metadata().is_ok_and(|m| m.is_dir() && touched(&m).0 >= since) {
                 continue;
             }
             for path in opened(&folder) {
                 let unfinished = path.extension().is_some_and(|x| ["crdownload", "download", "part", "partial"].iter().any(|e| x.eq_ignore_ascii_case(e)));
-                let Some(meta) = path.symlink_metadata().ok().filter(|m| m.ctime() >= since && !unfinished) else { continue };
-                if self.checked.insert((path.clone(), meta.ctime(), meta.ctime_nsec())) {
+                let Some((time, part)) = path.symlink_metadata().ok().map(|m| touched(&m)).filter(|t| t.0 >= since && !unfinished) else { continue };
+                if self.checked.insert((path.clone(), time, part)) {
                     new.push(path);
                 }
             }
@@ -312,7 +312,7 @@ mod tests {
     }
 
     fn sentry(home: &tempfile::TempDir, now: u64) -> Sentry {
-        Sentry::new(Places::of(home.path().canonicalize().unwrap()), now)
+        Sentry::new(Places::of(crate::sys::real(home.path()).unwrap()), now)
     }
 
     /// Only what doesn't depend on the disk of the Mac the test runs on.
@@ -338,10 +338,11 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn an_app_thrown_away_by_hand_leaves_files() {
         let home = tempfile::tempdir().unwrap();
-        let root = home.path().canonicalize().unwrap();
+        let root = crate::sys::real(home.path()).unwrap();
         let app = |folder: &str, name: &str| {
             let info = format!("<plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>com.maker.{name}</string></dict></plist>");
             put(root.join(folder).join(format!("{name}.app/Contents/Info.plist")), &info);
@@ -399,7 +400,7 @@ mod tests {
     #[test]
     fn a_quick_look_for_threats_comes_once_a_day() {
         let home = tempfile::tempdir().unwrap();
-        let root = home.path().canonicalize().unwrap();
+        let root = crate::sys::real(home.path()).unwrap();
         let prefs = Prefs { live: false, remind: Remind::Never, ..Prefs::default() };
         let rules = || Rules::from_text(threats::tests::MADE_UP);
         let mut sentry = sentry(&home, 1000);
@@ -415,7 +416,7 @@ mod tests {
     #[test]
     fn new_files_are_compared_once() {
         let home = tempfile::tempdir().unwrap();
-        let root = home.path().canonicalize().unwrap();
+        let root = crate::sys::real(home.path()).unwrap();
         let prefs = Prefs { remind: Remind::Never, ..Prefs::default() };
         let rules = || Rules::from_text(threats::tests::MADE_UP);
         let now = history::now();

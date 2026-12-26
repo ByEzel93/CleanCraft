@@ -61,7 +61,7 @@ impl Thrown {
 pub(crate) struct Undo(BTreeMap<u64, Vec<Thrown>>);
 
 fn file(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/CleanCraft/undo.plist")
+    crate::sys::own_folder(home).join("undo.plist")
 }
 
 impl Undo {
@@ -170,7 +170,7 @@ pub fn undo(home: &Path, time: u64, question: &str, progress: &Progress) -> io::
     Ok(restored)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use crate::history::Cleaned;
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn a_cleanup_can_be_undone_as_long_as_it_lies_in_the_trash() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         let trash = home.join(".Trash");
         fs::create_dir_all(&trash).unwrap();
         let throw = |name: &str, category| {

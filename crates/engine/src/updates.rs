@@ -2,7 +2,7 @@
 //! Apple for apps from the App Store. Nothing is downloaded or installed: the app or the App Store does that.
 use crate::apps::can_move;
 use crate::install::{Download, names_its_maker};
-use crate::machine::{Machine, ask};
+use crate::machine::ask;
 use crate::progress::Progress;
 use cleancraft_core::versions::compare;
 use quick_xml::Reader;
@@ -294,7 +294,7 @@ pub(crate) struct Answers {
 
 /// Asks for all of them, a few at a time. `fetch` gets the text behind an address.
 pub(crate) fn check(apps: &[Candidate], progress: &Progress, fetch: impl Fn(&str) -> Option<String> + Sync) -> Answers {
-    let system = Machine::system_version();
+    let system = crate::sys::version();
     // One question about all apps from the App Store, and one for each of the others.
     let ids: Vec<&str> = apps.iter().filter_map(|a| if let Source::Store(id) = &a.source { Some(id.as_str()) } else { None }).collect();
     let plain = |id: &&&str| id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
@@ -388,6 +388,7 @@ mod tests {
         <item><sparkle:version>400</sparkle:version><sparkle:minimumSystemVersion>99.0</sparkle:minimumSystemVersion></item>
         <item><enclosure url="https://x/w.exe" sparkle:version="500" sparkle:os="windows"/></item></channel></rss>"#;
 
+    #[cfg(target_os = "macos")]
     fn candidate(name: &str, version: &str, build: &str, source: Source) -> Candidate {
         Candidate { path: format!("/Applications/{name}.app").into(), name: name.into(), version: version.into(), build: build.into(), source }
     }
@@ -457,6 +458,7 @@ mod tests {
         assert_eq!(Hurdle::of(Path::new("/System/Applications/Calculator.app")), Some(Hurdle::Locked));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn only_newer_versions_are_listed() {
         let apps = [

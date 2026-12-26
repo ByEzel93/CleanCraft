@@ -35,7 +35,7 @@ fn found(places: &Places) -> Vec<(PathBuf, PathBuf)> {
         for (folder, endings) in FOLDERS {
             let folder = library.join(folder);
             // A link leads somewhere else.
-            if !folder.canonicalize().is_ok_and(|real| real == folder) {
+            if !crate::sys::real(&folder).is_ok_and(|real| real == folder) {
                 continue;
             }
             let fits = |p: &PathBuf| p.extension().is_some_and(|x| endings.iter().any(|e| x.eq_ignore_ascii_case(e))) && !p.is_symlink();
@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn plug_ins_of_others_are_listed() {
         let dir = tempfile::tempdir().unwrap();
-        let places = Places::of(dir.path().canonicalize().unwrap());
+        let places = Places::of(crate::sys::real(dir.path()).unwrap());
         let put = |path: &str, id: &str| {
             let file = places.home.join("Library").join(path).join("Contents/Info.plist");
             fs::create_dir_all(file.parent().unwrap()).unwrap();

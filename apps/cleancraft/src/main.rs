@@ -1,27 +1,28 @@
 //! CleanCraft desktop app.
 //!
 //! `--screenshot <file.png>` scans, saves the window as a PNG and exits.
-mod bar;
-mod folder;
-mod keys;
-mod look;
-mod menu;
-mod notify;
-mod overhang;
+// No black window beside the one of the app.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod fit;
+/// What the window does with the system it runs on.
+#[cfg_attr(target_os = "macos", path = "mac/mod.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "plain.rs")]
+mod own;
 mod preferences;
-mod shade;
 
 use clap::Parser;
-use cleancraft_engine::{Alert, Prefs, open_after, watch};
+use cleancraft_engine::{Alert, Prefs, open_after, real_path, watch};
 use cleancraft_ui_egui::menu::Choice;
-use cleancraft_ui_egui::{OVERHANG, Shell, font, i18n};
+use cleancraft_ui_egui::{Shell, font, i18n};
+use own::{bar, folder, keys, look, menu, notify, overhang, shade};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
 #[derive(Parser)]
-#[command(name = "cleancraft", version, about = "CleanCraft: see and clear what takes up space on your Mac")]
+#[command(name = "cleancraft", version, about = "CleanCraft: see and clear what takes up space on your computer")]
 struct Args {
     /// Scan, save a picture of the window to this PNG, then exit.
     #[arg(long)]
@@ -73,6 +74,7 @@ struct App {
     told: HashMap<usize, Option<Alert>>,
     overhang: overhang::Overhang,
     keys: keys::Keys,
+    fit: fit::Fit,
     shade: shade::Shade,
     screenshot: Option<PathBuf>,
     start_page: bool,
@@ -216,6 +218,7 @@ impl eframe::App for App {
 
     /// Runs while the window is hidden, too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.fit.keep(ctx);
         if self.screenshot.is_none() {
             self.shell.follow_work();
             self.make_room(ctx);
@@ -246,7 +249,7 @@ impl eframe::App for App {
             }
             return self.take_picture(&ctx);
         }
-        if self.screenshot.is_none() {
+        if self.screenshot.is_none() || overhang::BAND <= 0.0 {
             self.shell.place = overhang::place(frame);
         }
         self.shell.ui(ui);
@@ -282,41 +285,45 @@ impl eframe::App for App {
     }
 }
 
+/// An empty icon leaves the one of the bundle in the Dock. Without it eframe puts its own there.
+#[cfg(target_os = "macos")]
+fn icon() -> egui::IconData {
+    egui::IconData::default()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../../../crates/ui-egui/assets/icon.png")).unwrap_or_default()
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
     let own_home = args.home.is_none();
-    let home = args.home.or_else(std::env::home_dir).ok_or("no home folder")?.canonicalize()?;
+    let home = real_path(&args.home.or_else(std::env::home_dir).ok_or("no home folder")?)?;
     i18n::set_language(args.lang.as_deref().or_else(|| Prefs::load(&home).language.code()));
-    // A picture shows one window, so there the round button hangs into a clear band under the page.
+    // A picture shows one window, so on a Mac the round button hangs into a clear band under the page there.
     let small = args.about || args.settings.is_some();
     let size = match (&args.screenshot, small) {
         (Some(_), true) => [400.0; 2],
-        (Some(_), false) => [1200.0, 720.0 + OVERHANG],
+        (Some(_), false) => [1200.0, 720.0 + overhang::BAND],
         (None, _) => [1200.0, 720.0],
     };
     let viewport = egui::ViewportBuilder::default()
         .with_title("CleanCraft")
-        // An empty icon leaves the one of the bundle in the Dock. Without it eframe puts its own there.
-        .with_icon(egui::IconData::default())
+        .with_icon(icon())
         // The backdrop runs under the window buttons; there is no separate title bar.
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)
         .with_title_shown(false)
-        // The page rounds the corners itself.
-        .with_transparent(true)
+        // On a Mac the page rounds the corners itself.
+        .with_transparent(cfg!(target_os = "macos"))
         .with_inner_size(size)
         .with_min_inner_size(size)
         .with_visible(!args.background)
         .with_active(own_home && args.screenshot.is_none() && !args.background);
-    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
-    #[cfg(target_os = "macos")]
-    if !own_home || args.screenshot.is_some() || args.background {
-        // Trying it out or taking a picture must not pull the person out of what they are doing.
-        options.event_loop_builder = Some(Box::new(|builder| {
-            use egui_winit::winit::platform::macos::EventLoopBuilderExtMacOS;
-            builder.with_activate_ignoring_other_apps(false);
-        }));
-    }
+    // Trying it out or taking a picture must not pull the person out of what they are doing.
+    let quiet = !own_home || args.screenshot.is_some() || args.background;
+    let options = eframe::NativeOptions { viewport, event_loop_builder: quiet.then(look::stay_behind).flatten(), ..Default::default() };
     eframe::run_native(
         "CleanCraft",
         options,
@@ -329,7 +336,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(part) = args.part.filter(|n| !shell.show_part(*n)) {
                 return Err(format!("there is no page {part}").into());
             }
-            if let Some(accent) = preferences::accent() {
+            if let Some(accent) = look::accent() {
                 shell.set_accent(accent);
             }
             if let Some(tab) = args.settings.filter(|n| !shell.show_settings_tab(*n)) {
@@ -352,6 +359,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 told: HashMap::new(),
                 overhang: overhang::Overhang::default(),
                 keys: keys::Keys::default(),
+                fit: fit::Fit::new(size.into()),
                 shade: shade::Shade::default(),
                 screenshot: args.screenshot,
                 start_page,

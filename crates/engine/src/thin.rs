@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn a_smaller_copy_still_has_a_good_signature() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         let app = app(&home);
         let (program, whole) = (app.join("Contents/MacOS/Wide"), app.join("Contents/Resources/sealed.bin"));
         assert!(slice(&program).is_some() && slice(&whole).is_some());
@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn an_app_that_changed_stays() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         let app = app(&home);
         let other = FileId::of(&home).unwrap();
         let bench = Bench::new(&app).unwrap();

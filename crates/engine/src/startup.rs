@@ -7,9 +7,10 @@ use crate::lists;
 use crate::machine::{Machine, Places, ask, ask_as_administrator, ask_long, opened};
 use crate::progress::{Mark, Progress};
 use crate::protection::{forget_script, networks};
-use crate::remove::{FileId, Handover, RemoveError, free_purgeable, move_to_trash, purgeable};
+use crate::remove::{FileId, Handover, RemoveError, free_purgeable, move_to_trash, purgeable, trash};
 use crate::rights;
 use crate::servers::{self, Server};
+use crate::sys::{memory_is_short, user};
 use crate::tabs::{self, TabKey};
 use cleancraft_core::apps::Holds;
 use cleancraft_core::apps::maker;
@@ -171,7 +172,7 @@ pub struct Tuned {
 // ---- When tasks ran ----
 
 fn log(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/CleanCraft/maintenance.tsv")
+    crate::sys::own_folder(home).join("maintenance.tsv")
 }
 
 fn last_runs(home: &Path) -> HashMap<String, i64> {
@@ -197,16 +198,6 @@ fn mail_index(home: &Path) -> Option<(PathBuf, u64)> {
     let index = newest.join("MailData/Envelope Index");
     let size = index.symlink_metadata().ok().filter(|m| m.is_file())?.len();
     Some((index, size))
-}
-
-/// Whether macOS itself says that memory is short.
-pub(crate) fn memory_is_short() -> bool {
-    let (mut level, mut size) = (0_i32, size_of::<i32>());
-    // SAFETY: the name is a constant with a zero at its end, `level` has room for the `size` bytes that are written.
-    let answered =
-        unsafe { libc::sysctlbyname(c"kern.memorystatus_vm_pressure_level".as_ptr(), (&raw mut level).cast(), &raw mut size, std::ptr::null_mut(), 0) };
-    // 1 is normal, 2 a warning, 4 critical.
-    answered == 0 && level > 1
 }
 
 /// The tasks that make sense on this Mac.
@@ -301,7 +292,7 @@ fn recipes(folder: &Path) -> Vec<(PathBuf, Recipe)> {
 }
 
 pub(crate) fn all_recipes(folder: &Path) -> Vec<(PathBuf, Recipe)> {
-    if folder.canonicalize().is_ok_and(|real| real != folder) {
+    if crate::sys::real(folder).is_ok_and(|real| real != folder) {
         return Vec::new();
     }
     let files = opened(folder).filter(|p| p.extension().is_some_and(|x| x == "plist") && !p.is_symlink());
@@ -459,11 +450,6 @@ fn stop_agent(agent: &Agent, home: &Path, is_real: bool) -> Result<(), WorkError
     Ok(())
 }
 
-pub(crate) fn user() -> u32 {
-    // SAFETY: takes nothing and always succeeds.
-    unsafe { libc::getuid() }
-}
-
 /// Does what was chosen from the last scan, `found`. What needs the password comes first, all at once, while
 /// the person is still there.
 /// Takes entries off the lists of recent items, all of a list together: macOS takes its time to hand one out.
@@ -518,7 +504,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
         let named: Vec<&str> = nets.iter().filter_map(|w| if let Work::ForgetNetwork(n) = w { Some(n.as_str()) } else { None }).collect();
         let files = |w: &Work| found.services.iter().find(|s| matches!(w, Work::StopService(p) if s.paths.first() == Some(p))).map_or(&[][..], |s| &s.files);
         let things: Vec<_> = services.iter().flat_map(files).map(|f| (f.path.as_path(), f.root.as_path(), f.id)).collect();
-        let plan = Handover::new(&things, &places.home.join(".Trash"));
+        let plan = Handover::new(&things, &trash(&places.home));
         let script = script(&names) + &forget_script(&named) + &plan.script;
         let answer = if script.is_empty() { None } else { ask_as_administrator(&script, question, progress) };
         let Tuned { done, failed } = endings(&names, answer.as_ref());
@@ -593,7 +579,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self(Places::of(dir.path().canonicalize().unwrap()), dir)
+            Self(Places::of(crate::sys::real(dir.path()).unwrap()), dir)
         }
         fn at(&self, file: &str) -> PathBuf {
             self.0.home.join(file)
@@ -625,6 +611,7 @@ mod tests {
         assert!(out.done.is_empty() && out.failed.len() == 2 && out.failed.iter().all(|f| f.1 == WorkError::OtherHome));
     }
 
+    #[cfg(unix)]
     #[test]
     fn agents_go_by_their_app() {
         let h = Home::new();
@@ -684,6 +671,7 @@ mod tests {
         assert_eq!(reasons, [WorkError::OtherHome, WorkError::OtherHome, WorkError::OtherHome, WorkError::File(RemoveError::Changed)]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_large_mail_index_is_packed_while_mail_is_closed() {
         let h = Home::new();
@@ -713,6 +701,7 @@ mod tests {
         assert_eq!(last_runs(&h.0.home).get("speed-up-mail"), Some(&999_999_999));
     }
 
+    #[cfg(unix)]
     #[test]
     fn one_script_tells_how_each_task_ended() {
         let tasks = [Task::FlushDns, Task::RepairHome, Task::ReindexSpotlight];

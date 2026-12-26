@@ -44,7 +44,7 @@ impl Shelf {
 pub struct Ignored(BTreeSet<(Shelf, PathBuf)>);
 
 fn file(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/CleanCraft/ignored.tsv")
+    crate::sys::own_folder(home).join("ignored.tsv")
 }
 
 impl Ignored {
@@ -118,7 +118,7 @@ mod tests {
     #[test]
     fn hidden_things_stay_hidden() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         for name in ["Logs/a", "Logs/b", "Logs/c/inner", "Caches/com.example.a/x"] {
             let path = home.join("Library").join(name);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -135,7 +135,7 @@ mod tests {
         ignored.save(&home).unwrap();
         assert_eq!(Ignored::load(&home), ignored);
 
-        let places = Places { home: home.clone(), user_cache: None };
+        let places = Places { home: home.clone(), user_cache: None, real: false };
         let mut report = scan(&places, &Machine::default(), &Walker::default(), &Prefs::default());
         assert!(report.items.iter().any(|i| i.category == Category::AppCaches));
         ignored.hide(&mut report);

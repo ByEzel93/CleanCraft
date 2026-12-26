@@ -84,9 +84,9 @@ fn repository(project: &Path, home: &Path) -> Option<(PathBuf, PathBuf)> {
 /// Whether git keeps something in it. Not knowing counts as yes.
 fn is_kept(path: &Path, repository: Option<&(PathBuf, PathBuf)>) -> bool {
     let Some((notes, top)) = repository else { return false };
-    let Some(folder) = path.strip_prefix(top).ok().and_then(Path::to_str) else { return true };
+    let Some(folder) = crate::sys::inside(top, path) else { return true };
     match fs::read(notes.join("index")) {
-        Ok(index) => is_tracked(&index, folder).unwrap_or(true),
+        Ok(index) => is_tracked(&index, &folder).unwrap_or(true),
         Err(e) => e.kind() != ErrorKind::NotFound || !notes.is_dir(),
     }
 }
@@ -100,7 +100,7 @@ fn last_work(project: &Path, notes: Option<&Path>) -> Option<i64> {
         }
     });
     let log = notes.and_then(|n| n.join("logs/HEAD").symlink_metadata().ok());
-    last.max(log.map(|m| std::os::unix::fs::MetadataExt::mtime(&m)))
+    last.max(log.map(|m| crate::sys::changed(&m)))
 }
 
 /// Measures one of the folders that [`find`] found.
@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn only_what_a_project_can_make_again_is_found() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         let big = 1_500_000;
         // A project, one without its file, the home folder itself, a small one and one inside another.
         for file in ["work/shop/package.json", "work/shop/web/package.json", "package.json", "tiny/package.json", "Library/x/package.json"] {
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn what_git_keeps_stays() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         let project = home.join("work/site");
         put(project.join("package.json"), 10);
         put(project.join("node_modules/a.js"), 1_500_000);
@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(count(), 1);
         put(home.join("work/.git/index"), 100);
         assert_eq!(count(), 0, "an index nobody can read says nothing");
-        let git = |args: &[&str]| std::process::Command::new("/usr/bin/git").current_dir(home.join("work")).args(args).output().unwrap().status.success();
+        let git = |args: &[&str]| std::process::Command::new("git").current_dir(home.join("work")).args(args).output().unwrap().status.success();
         fs::remove_dir_all(home.join("work/.git")).unwrap();
         assert!(git(&["init", "-q"]) && git(&["add", "site/package.json"]));
         assert_eq!(count(), 1);

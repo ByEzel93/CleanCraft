@@ -1,8 +1,7 @@
 //! The small windows: the settings, as high as their open tab, and the one that says what CleanCraft is. Both are
-//! ordinary windows of macOS. Their title bar is clear, so that what they show reaches to the top.
+//! ordinary windows. On a Mac their title bar is clear, so that what they show reaches to the top.
 use cleancraft_ui_egui::Shell;
 use egui::{Context, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
-use objc2_app_kit::{NSColor, NSColorSpace};
 
 /// Shows a window for as long as this is called with every frame. Returns whether somebody closes it.
 fn window(ctx: &Context, name: &str, title: &str, size: Vec2, mut draw: impl FnMut(&mut Ui)) -> bool {
@@ -45,10 +44,4 @@ pub fn show(ctx: &Context, shell: &mut Shell) {
             to_front(ctx, "about");
         }
     }
-}
-
-/// The colour that is set for picked things in macOS.
-pub fn accent() -> Option<[f32; 3]> {
-    let color = NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
-    Some([color.redComponent(), color.greenComponent(), color.blueComponent()].map(|c| c as f32))
 }

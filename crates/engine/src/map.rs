@@ -3,9 +3,9 @@ use crate::apps::{Parts, can_move};
 use crate::cleanup::Item;
 use crate::machine::Places;
 use crate::remove::FileId;
-use crate::walk::{Kind, Usage, Walker, list_dir, used_space};
+use crate::sys;
+use crate::walk::{Kind, Usage, Walker, list_dir};
 use cleancraft_core::{Category, Safety, clutter, map};
-use objc2_foundation::{NSNumber, NSString, NSURL, NSURLVolumeAvailableCapacityForImportantUsageKey, NSURLVolumeAvailableCapacityKey};
 use rayon::prelude::*;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -88,7 +88,7 @@ impl Scan<'_> {
         let mut rest = node(String::new(), Shape::Rest, NOWHERE);
         let mut folders = Vec::new();
         let listed = list_dir(path, |e| {
-            let (name, id) = (e.name.to_string_lossy(), FileId { dev: e.dev as u64, ino: e.ino });
+            let (name, id) = (e.name.to_string_lossy(), FileId { dev: e.dev, ino: e.ino });
             folder.held |= e.held || e.is_mount;
             if e.kind == Kind::Dir {
                 if !e.is_mount {
@@ -177,7 +177,7 @@ fn grandchildren(folder: &Path) -> usize {
 /// Draws the map of `folder`. Stays on its disk and never follows symlinks.
 pub fn scan(places: &Places, folder: &Path, walker: &Walker) -> Map {
     let whole = folder == Path::new("/");
-    let used = if whole { used_space(folder).unwrap_or(0) } else { 0 };
+    let used = if whole { sys::disk_of(folder).map_or(0, |disk| disk.used()) } else { 0 };
     walker.progress.expect(if whole { used as usize } else { grandchildren(folder) });
     let mut scan = Scan { walker, home: &places.home, small: map::SMALL, steps: if whole { Steps::Bytes } else { Steps::Folders }, blocked: Mutex::default() };
     let id = FileId::of(folder).unwrap_or(NOWHERE);
@@ -191,24 +191,9 @@ pub fn scan(places: &Places, folder: &Path, walker: &Walker) -> Map {
     let mut blocked = scan.blocked.into_inner().unwrap_or_else(PoisonError::into_inner);
     blocked.sort();
     let mut map = Map { folder: folder.to_path_buf(), hidden: used.saturating_sub(root.bytes), purgeable: 0, root, blocked, home: places.home.clone() };
-    map.purgeable = if whole { purgeable(folder).min(map.hidden) } else { 0 };
+    map.purgeable = if whole { sys::purgeable(folder).min(map.hidden) } else { 0 };
     map.judge();
     map
-}
-
-/// What macOS counts as free for something important, but not as free.
-fn purgeable(disk: &Path) -> u64 {
-    let room = |key| {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(disk.to_str()?));
-        let mut value = None;
-        // SAFETY: both keys stand for numbers, and the value is only used as one after a look at its class.
-        unsafe { url.getResourceValue_forKey_error(&mut value, key) }.ok()?;
-        value?.downcast::<NSNumber>().ok().map(|n| n.unsignedLongLongValue())
-    };
-    // SAFETY: constants of macOS.
-    let keys = unsafe { [NSURLVolumeAvailableCapacityForImportantUsageKey, NSURLVolumeAvailableCapacityKey] };
-    let [all, free] = keys.map(|key| room(key).unwrap_or(0));
-    all.saturating_sub(free)
 }
 
 /// The disk under `/Volumes` that a path is on.
@@ -353,8 +338,8 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::link as symlink;
     use std::fs;
-    use std::os::unix::fs::symlink;
 
     struct Home {
         places: Places,
@@ -364,7 +349,7 @@ mod tests {
     impl Home {
         fn new(files: &[(&str, usize)]) -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let home = Self { places: Places { home: dir.path().canonicalize().unwrap(), user_cache: None }, _dir: dir };
+            let home = Self { places: Places { home: crate::sys::real(dir.path()).unwrap(), user_cache: None, real: false }, _dir: dir };
             for (file, size) in files {
                 fs::create_dir_all(home.at(file).parent().unwrap()).unwrap();
                 fs::write(home.at(file), vec![1; *size]).unwrap();
@@ -428,6 +413,7 @@ mod tests {
         assert!(scan(&h.places, Path::new("/usr/share/man"), &Walker::default()).root.children.iter().all(|c| !c.free && !c.opens));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_locked_file_holds_the_folders_around_it() {
         let h = Home::new(&FILES);
@@ -457,6 +443,7 @@ mod tests {
         assert_eq!(map.path(9999), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn small_things_are_added_up_and_locked_folders_named() {
         use std::os::unix::fs::PermissionsExt;

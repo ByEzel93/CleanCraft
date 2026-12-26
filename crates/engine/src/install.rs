@@ -3,7 +3,7 @@
 //! What comes from the network is only used when macOS says that it is signed by the maker of the installed app and
 //! accepts it like any new app. The old version goes to the Trash, so it can be put back.
 use crate::crowd::is_open_at;
-use crate::machine::{Machine, ask, ask_all, ask_long};
+use crate::machine::{ask, ask_all, ask_long};
 use crate::progress::{Mark, Progress};
 use crate::remove::{Bench, FileId, RemoveError};
 use crate::startup::{Tuned, Work, WorkError};
@@ -182,7 +182,7 @@ fn prepare(update: &Update, id: &str, bench: &Path, progress: &Progress) -> Resu
         return Err(WorkError::NotTrusted);
     }
     let new = unpack(&file, bench, id, progress).ok_or(WorkError::Unfinished)?;
-    let newer = info(&new).is_some_and(|new| is_newer(&new, &old, &Machine::system_version()));
+    let newer = info(&new).is_some_and(|new| is_newer(&new, &old, &crate::sys::version()));
     if newer && fits(&new, &rule, progress) && is_accepted(&new) { Ok(new) } else { Err(WorkError::NotTrusted) }
 }
 
@@ -248,8 +248,10 @@ pub(crate) fn all(works: Vec<Work>, known: &[Update], closed: &HashSet<PathBuf>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use std::process::Command;
 
+    #[cfg(target_os = "macos")]
     fn app(folder: &Path, version: &str) -> PathBuf {
         let app = folder.join("Some App.app");
         fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
@@ -263,15 +265,17 @@ mod tests {
         app
     }
 
+    #[cfg(target_os = "macos")]
     fn run(program: &str, args: &[&str]) {
         let out = Command::new(program).args(args).output().unwrap();
         assert!(out.status.success(), "{program}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn every_kind_of_archive_gives_its_app() {
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = crate::sys::real(dir.path()).unwrap();
         let source = base.join("source");
         let labelled = app(&source, "2.0");
         let label = format!("{:0<64}", "4150504C3F3F3F3F");
@@ -298,6 +302,7 @@ mod tests {
         assert_eq!(unpack(&base.join("a.zip"), &source, "com.example.missing", &Progress::default()), None);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_signature_that_names_nobody_is_not_enough() {
         let dir = tempfile::tempdir().unwrap();
@@ -305,6 +310,7 @@ mod tests {
         assert!(requirement(Path::new("/System/Applications/Calculator.app")).is_some_and(|r| r.contains("anchor apple")));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn only_newer_versions_for_this_mac_go_in() {
         let dir = tempfile::tempdir().unwrap();
@@ -314,6 +320,7 @@ mod tests {
         assert!(!is_newer(&new, &old, "11.7"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_wrong_sum_is_noticed() {
         let dir = tempfile::tempdir().unwrap();
@@ -349,7 +356,7 @@ mod tests {
             hurdle: None,
         };
         let dir = tempfile::tempdir().unwrap();
-        let new = prepare(&update, &id, &dir.path().canonicalize().unwrap(), &Progress::default());
+        let new = prepare(&update, &id, &crate::sys::real(dir.path()).unwrap(), &Progress::default());
         println!("{new:?}");
         assert!(new.is_ok());
     }

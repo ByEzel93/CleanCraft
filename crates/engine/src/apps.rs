@@ -7,6 +7,7 @@ use crate::plugins;
 use crate::progress::Progress;
 use crate::protection::About;
 use crate::remove::FileId;
+use crate::sys;
 use crate::updates::{self, Answers, Candidate, Update};
 use crate::walk::{Kind, Usage, Walker, list_dir};
 use cleancraft_core::apps::{
@@ -14,12 +15,9 @@ use cleancraft_core::apps::{
 };
 use cleancraft_core::origin::{Chip, Store, chip, maker};
 use cleancraft_core::{Category, Safety, is_apple};
-use objc2_app_kit::NSWorkspace;
-use objc2_foundation::NSString;
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap};
 use std::io::{ErrorKind, Read};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 /// Something that goes to the Trash together with an item.
@@ -144,7 +142,7 @@ fn bundles(folder: &Path, deeper: usize, found: &mut Vec<PathBuf>) {
     // A folder that isn't there has no apps.
     let _ = list_dir(folder, |e| {
         let path = folder.join(e.name);
-        if e.kind != Kind::Dir || e.is_mount || e.name.as_bytes().starts_with(b".") {
+        if e.kind != Kind::Dir || e.is_mount || e.name.as_encoded_bytes().starts_with(b".") {
             return;
         }
         if has_ending(&path, &["app"]) { found.push(path) } else { folders.push(path) }
@@ -210,7 +208,7 @@ pub(crate) fn app_paths(places: &Places) -> Vec<(PathBuf, PathBuf)> {
     let mut found = Vec::new();
     for folder in places.app_folders() {
         // The folder itself may not be a link to somewhere else.
-        if folder.canonicalize().is_ok_and(|real| real == folder) {
+        if crate::sys::real(&folder).is_ok_and(|real| real == folder) {
             let mut paths = Vec::new();
             bundles(&folder, 1, &mut paths);
             found.extend(paths.into_iter().map(|p| (p, folder.clone())));
@@ -256,7 +254,7 @@ fn shelves(home: &Path) -> (Vec<(&'static Shelf, String, PathBuf)>, Vec<PathBuf>
     let (mut found, mut blocked) = (Vec::new(), Vec::new());
     for shelf in SHELVES {
         let folder = home.join(shelf.folder);
-        if folder.canonicalize().is_ok_and(|real| real != folder) {
+        if crate::sys::real(&folder).is_ok_and(|real| real != folder) {
             continue;
         }
         let mut paths = Vec::new();
@@ -332,8 +330,7 @@ fn in_trash(path: &Path) -> bool {
 
 /// Whether macOS knows an app with this id that is still there.
 fn is_registered(id: &str) -> bool {
-    let place = NSWorkspace::sharedWorkspace().URLForApplicationWithBundleIdentifier(&NSString::from_str(id));
-    place.and_then(|u| u.path()).map(|p| PathBuf::from(p.to_string())).is_some_and(|p| p.exists() && !in_trash(&p))
+    sys::app_with_id(id).is_some_and(|p| p.exists() && !in_trash(&p))
 }
 
 /// Whether an app with this id is on this Mac, other than in the Trash.
@@ -466,10 +463,9 @@ fn sum(pieces: &[(Piece, Usage)]) -> Usage {
 
 /// When an app last wrote this. macOS itself writes in containers, so there only the app's settings count.
 fn written(piece: &Piece, usage: &Usage) -> Option<i64> {
-    use std::os::unix::fs::MetadataExt;
     if piece.root.ends_with("Library/Containers") {
         let name = piece.path.file_name()?.to_str()?;
-        return Some(piece.path.join(format!("Data/Library/Preferences/{name}.plist")).symlink_metadata().ok()?.mtime());
+        return Some(sys::changed(&piece.path.join(format!("Data/Library/Preferences/{name}.plist")).symlink_metadata().ok()?));
     }
     let shared = casks::is_room(&piece.root) || piece.root.ends_with("Library/Group Containers") || piece.root.ends_with("Library/Application Scripts");
     Some(usage.newest).filter(|newest| !shared && *newest > 0)
@@ -477,12 +473,7 @@ fn written(piece: &Piece, usage: &Usage) -> Option<i64> {
 
 /// Moving a folder needs the right to change both the folder and the one it lies in.
 pub(crate) fn can_move(path: &Path) -> bool {
-    let writable = |p: &Path| {
-        let Ok(text) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return false };
-        // SAFETY: `text` is a NUL-terminated string that outlives the call.
-        unsafe { libc::access(text.as_ptr(), libc::W_OK) == 0 }
-    };
-    writable(path) && path.parent().is_some_and(writable)
+    path.parent().is_some_and(|folder| sys::may_change(path) && sys::may_change(folder))
 }
 
 /// What removed apps left, for Smart Care. Caches and logs are left out: the cleanup rules find those.
@@ -516,7 +507,7 @@ fn belongings(places: &Places, apps: &[App], known: &Known, shelves: &[(&'static
         for shelf in SHELVES.iter().filter(|s| s.named) {
             let root = places.home.join(shelf.folder).join(maker);
             let fits = |p: &PathBuf| p.is_dir() && !p.is_symlink() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| is_maker_entry(entry, n));
-            if root.canonicalize().is_ok_and(|real| real == root) {
+            if crate::sys::real(&root).is_ok_and(|real| real == root) {
                 with.extend(opened(&root).filter(fits).map(|path| Found { path, root: root.clone(), holds: shelf.holds }));
             }
         }
@@ -628,7 +619,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self(Places::of(dir.path().canonicalize().unwrap()), dir)
+            Self(Places::of(crate::sys::real(dir.path()).unwrap()), dir)
         }
         fn at(&self, file: &str) -> PathBuf {
             self.0.home.join(file)
@@ -656,7 +647,7 @@ mod tests {
         /// The item with this label: its category, whether it can go, and what goes with it.
         fn found(&self, report: &Report, label: &str) -> (Category, bool, Vec<String>) {
             let item = report.items.iter().find(|i| i.label == label).unwrap();
-            let mut with: Vec<_> = item.with().iter().map(|p| p.path.strip_prefix(&self.0.home).unwrap().to_str().unwrap().to_owned()).collect();
+            let mut with: Vec<_> = item.with().iter().map(|p| crate::sys::below(&self.0.home, &p.path)).collect();
             with.sort();
             (item.category, item.removable(), with)
         }
@@ -809,7 +800,7 @@ mod tests {
         }
         // Folders have dates too.
         for folder in ["HTTPStorages/com.gone.player", "Saved Application State/com.gone.player.savedState"] {
-            fs::File::open(h.at("Library").join(folder)).unwrap().set_modified(SystemTime::now() - Duration::from_secs(90 * DAY as u64)).unwrap();
+            crate::sys::date(&h.at("Library").join(folder), fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(90 * DAY as u64)));
         }
         let report = h.scan(&Machine::default());
         let mut left: Vec<_> = report

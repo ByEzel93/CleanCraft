@@ -8,6 +8,7 @@ use crate::photos::{self, Alike};
 use crate::projects;
 use crate::protection::About;
 use crate::remove::FileId;
+use crate::sys::note;
 use crate::twins::{self, Loose, Twin};
 use crate::walk::{Kind, Usage, Walker, list_dir};
 use crate::worktrees;
@@ -83,7 +84,8 @@ impl Scan<'_> {
         if self.walker.progress.is_stopped() {
             return files;
         }
-        let inside = folder.strip_prefix(self.home).ok().and_then(Path::to_str);
+        let inside = crate::sys::inside(self.home, folder);
+        let inside = inside.as_deref();
         if inside.is_some_and(|f| CLOSED_FOLDERS.contains(&f)) || self.builds.contains(folder) {
             return files;
         }
@@ -256,16 +258,6 @@ fn pictured(asset: &Asset, category: Category, usage: Usage) -> Item {
     }
 }
 
-/// What macOS wrote down at a file under this name.
-fn note(path: &Path, name: &CStr) -> Option<Vec<u8>> {
-    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
-    let mut note = vec![0u8; 512];
-    // SAFETY: both names are NUL-terminated and the length given is that of the buffer.
-    let len = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), note.as_mut_ptr().cast(), note.len(), 0, libc::XATTR_NOFOLLOW) };
-    note.truncate(usize::try_from(len).ok()?);
-    Some(note)
-}
-
 /// Whether a note is a property list that says yes.
 fn is_yes(note: &[u8]) -> bool {
     plist::Value::from_reader(std::io::Cursor::new(note)).is_ok_and(|v| v.as_boolean() == Some(true))
@@ -299,7 +291,7 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
     let mut scan = Scan { home: &places.home, machine, walker, builds: BTreeSet::new() };
     let mut report = Report::default();
     // A folder that can't be resolved for lack of permission is kept, so that listing it reports it.
-    let real = |folder: &Path| folder.canonicalize().map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == folder);
+    let real = |folder: &Path| crate::sys::real(folder).map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == folder);
     if !folder.starts_with(scan.home) || !real(folder) {
         return report;
     }
@@ -367,10 +359,11 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::link as symlink;
     use crate::walk::Kind::File;
     use std::fs;
-    use std::os::unix::fs::symlink;
 
+    #[cfg(target_os = "macos")]
     const DAY: i64 = 24 * 60 * 60;
 
     struct Home(Places, #[allow(dead_code)] tempfile::TempDir);
@@ -378,7 +371,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self(Places { home: dir.path().canonicalize().unwrap(), user_cache: None }, dir)
+            Self(Places { home: crate::sys::real(dir.path()).unwrap(), user_cache: None, real: false }, dir)
         }
         fn at(&self, file: &str) -> PathBuf {
             self.0.home.join(file)
@@ -392,7 +385,7 @@ mod tests {
         fn found(&self, folder: &str) -> Vec<(Category, String, bool, String)> {
             let folder = if folder.is_empty() { self.0.home.clone() } else { self.at(folder) };
             let report = scan(&self.0, &folder, &Machine::default(), &Walker::default());
-            let name = |p: &Path| p.strip_prefix(&self.0.home).unwrap().to_str().unwrap().to_owned();
+            let name = |p: &Path| crate::sys::below(&self.0.home, p);
             let kept = |i: &Item| i.kept.as_ref().map(|k| name(&k.path)).unwrap_or_default();
             let mut got: Vec<_> = report.items.iter().map(|i| (i.category, name(&i.path), i.selected_by_default(), kept(i))).collect();
             got.sort();
@@ -460,6 +453,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn downloads_are_listed_with_the_app_they_came_with() {
         let h = Home::new();
@@ -487,7 +481,7 @@ mod tests {
 
         // Somebody worked in the folder since.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(20 * DAY as u64);
-        fs::File::open(h.at("Downloads/set/a.txt")).unwrap().set_modified(later).unwrap();
+        crate::sys::date(&h.at("Downloads/set/a.txt"), fs::FileTimes::new().set_modified(later));
         let mut mark = std::process::Command::new("/usr/bin/xattr");
         assert!(
             mark.args(["-w", "com.apple.quarantine", "0083;5f000000;Telegram\\x20Lite;", h.at("Downloads/set").to_str().unwrap()]).status().unwrap().success()

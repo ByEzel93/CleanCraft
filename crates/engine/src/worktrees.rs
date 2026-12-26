@@ -10,7 +10,6 @@ use crate::walk::Walker;
 use cleancraft_core::projects::builds;
 use cleancraft_core::{Category, Safety};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -21,6 +20,7 @@ const WEEK: i64 = 7 * 24 * 60 * 60;
 const UNFINISHED: &[&str] = &["locked", "modules", "rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"];
 
 /// macOS has a stand-in for git that asks to install the real one, so only a real one is run.
+#[cfg(target_os = "macos")]
 fn program() -> Option<&'static str> {
     static FOUND: OnceLock<Option<&'static str>> = OnceLock::new();
     const PLACES: [&str; 4] = [
@@ -32,6 +32,18 @@ fn program() -> Option<&'static str> {
     *FOUND.get_or_init(|| PLACES.into_iter().find(|p| Path::new(p).exists()))
 }
 
+/// The git that a terminal would run. A folder that isn't named in full could be anywhere.
+#[cfg(not(target_os = "macos"))]
+fn program() -> Option<&'static str> {
+    static FOUND: OnceLock<Option<String>> = OnceLock::new();
+    let find = || {
+        let folders = std::env::var_os("PATH")?;
+        let places = std::env::split_paths(&folders).filter(|f| f.is_absolute()).map(|f| f.join(if cfg!(windows) { "git.exe" } else { "git" }));
+        places.into_iter().find(|p| p.is_file())?.into_os_string().into_string().ok()
+    };
+    FOUND.get_or_init(find).as_deref()
+}
+
 /// Asks git about a working copy. It writes nothing and runs nothing that a repository may have set up.
 fn git(top: &Path, args: &[&str]) -> Option<String> {
     let own = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-C", top.to_str()?];
@@ -41,10 +53,10 @@ fn git(top: &Path, args: &[&str]) -> Option<String> {
 /// The folder in which git keeps its notes about the working copy at `top`. `None` when the two don't belong together.
 fn notes(top: &Path) -> Option<PathBuf> {
     let pointer = top.join(".git");
-    let notes = top.join(fs::read_to_string(&pointer).ok()?.strip_prefix("gitdir:")?.trim()).canonicalize().ok()?;
-    let back = notes.join(fs::read_to_string(notes.join("gitdir")).ok()?.trim()).canonicalize().ok()?;
+    let notes = crate::sys::real(&top.join(fs::read_to_string(&pointer).ok()?.strip_prefix("gitdir:")?.trim())).ok()?;
+    let back = crate::sys::real(&notes.join(fs::read_to_string(notes.join("gitdir")).ok()?.trim())).ok()?;
     let is_second = notes.parent()?.file_name()? == "worktrees";
-    (is_second && back == pointer.canonicalize().ok()?).then_some(notes)
+    (is_second && back == crate::sys::real(&pointer).ok()?).then_some(notes)
 }
 
 /// The name of its branch, or the start of the commit it is at, if git keeps that commit without this working copy.
@@ -81,7 +93,7 @@ fn overlooked(top: &Path) -> Option<Vec<String>> {
 /// The working copies of the repository at `top`, as far as they still exist.
 pub(crate) fn of(top: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(top.join(".git/worktrees")) else { return Vec::new() };
-    let place = |entry: PathBuf| entry.join(fs::read_to_string(entry.join("gitdir")).ok()?.trim()).parent()?.canonicalize().ok();
+    let place = |entry: PathBuf| crate::sys::real(entry.join(fs::read_to_string(entry.join("gitdir")).ok()?.trim()).parent()?).ok();
     entries.flatten().filter_map(|e| place(e.path())).collect()
 }
 
@@ -107,7 +119,7 @@ pub(crate) fn item(top: PathBuf, others: &[PathBuf], machine: &Machine, walker: 
     }
     let notes = notes(&top)?;
     // Every commit and every change of branch is written there.
-    let log = notes.join("logs/HEAD").symlink_metadata().map_or(0, |m| m.mtime());
+    let log = notes.join("logs/HEAD").symlink_metadata().map_or(0, |m| crate::sys::changed(&m));
     let is_old = |last: i64| now - last > WEEK;
     is_old(log).then_some(())?;
     walker.progress.look_at(&top.to_string_lossy());
@@ -147,7 +159,7 @@ mod tests {
     #[test]
     fn only_a_working_copy_that_git_has_everything_of_can_go() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         let shop = home.join("shop");
         fs::create_dir(&shop).unwrap();
         fs::write(shop.join("a.txt"), "a").unwrap();

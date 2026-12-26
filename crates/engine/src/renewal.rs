@@ -166,6 +166,7 @@ pub fn open_after(app: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use std::fs;
 
     fn answer(tag: &str, asset: &str) -> String {
@@ -190,10 +191,12 @@ mod tests {
         assert_eq!((look(), renew("9.9.9", &Progress::default())), (Renewal::Homemade, Renewal::Homemade));
     }
 
+    #[cfg(target_os = "macos")]
     fn run(program: &str, args: &[&str]) {
         assert!(Command::new(program).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success(), "{program} {args:?}");
     }
 
+    #[cfg(target_os = "macos")]
     fn app(folder: &Path, version: &str) -> PathBuf {
         let app = folder.join("CleanCraft.app");
         fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
@@ -208,10 +211,11 @@ mod tests {
     }
 
     /// Every way it can go wrong. None gets as far as the Trash.
+    #[cfg(target_os = "macos")]
     #[test]
     fn nothing_strange_takes_its_place() {
         let t = tempfile::tempdir().unwrap();
-        let base = t.path().canonicalize().unwrap();
+        let base = crate::sys::real(t.path()).unwrap();
         let old = app(&base.join("old"), "0.0.3");
         app(&base.join("new"), "0.0.4");
         let image = base.join("a.dmg");

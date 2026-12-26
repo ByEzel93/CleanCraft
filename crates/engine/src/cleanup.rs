@@ -10,15 +10,16 @@ use crate::prefs::{Care, Prefs};
 use crate::progress::{Mark, Progress};
 use crate::protection::{Malware, malware};
 use crate::remove::{
-    FileId, Handover, RemoveError, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash,
+    FileId, Handover, RemoveError, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash, trash,
 };
 use crate::startup::{self, Chore, Tuned, Work};
+use crate::sys;
 use crate::thin;
 use crate::threats::{self, Look};
 use crate::twins::{self, Twin};
 use crate::undo::Thrown;
 use crate::updates::Update;
-use crate::walk::{Entry, Kind, Usage, Walker, list_dir, other_disks};
+use crate::walk::{Entry, Kind, Usage, Walker, list_dir};
 use crate::worktrees;
 use cleancraft_core::apps::Holds;
 use cleancraft_core::startup::Task;
@@ -199,7 +200,7 @@ fn roots(rule: &'static Rule, base: &Path, blocked: &mut Vec<PathBuf>) -> Vec<(P
         found = next;
     }
     // A place that can't be resolved for lack of permission is kept, so that listing it reports it.
-    found.retain(|(path, _)| path.canonicalize().map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == *path));
+    found.retain(|(path, _)| crate::sys::real(path).map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == *path));
     found
 }
 
@@ -261,8 +262,7 @@ fn judge(root: &Root, path: &Path, home: &Path, machine: &Machine) -> Option<Str
 }
 
 pub(crate) fn usage(path: &Path, meta: &std::fs::Metadata, walker: &Walker) -> Usage {
-    use std::os::unix::fs::MetadataExt;
-    if meta.is_dir() { walker.measure(path) } else { Usage { bytes: meta.blocks() * 512, files: 1, newest: meta.mtime(), ..Usage::default() } }
+    if meta.is_dir() { walker.measure(path) } else { Usage { bytes: sys::room(meta), files: 1, newest: sys::changed(meta), ..Usage::default() } }
 }
 
 /// Measures one candidate. `None` when there is nothing in it to clean.
@@ -318,7 +318,7 @@ fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Wal
 /// The extra copies in Downloads. A folder may be one somebody works in, so a person decides about those.
 fn extras(places: &Places, machine: &Machine, walker: &Walker, blocked: &mut Vec<PathBuf>) -> Vec<Item> {
     let root = places.home.join("Downloads");
-    if root.canonicalize().is_ok_and(|real| real != root) {
+    if crate::sys::real(&root).is_ok_and(|real| real != root) {
         return Vec::new();
     }
     let found = twins::find(&root, machine, &walker.progress).unwrap_or_else(|e| {
@@ -430,9 +430,9 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
 /// A person's own Trash on each connected disk, with what lies in it.
 fn other_trashes(rule: &'static Rule) -> Vec<(Root, Vec<PathBuf>)> {
     let look = |disk: PathBuf| {
-        let path = disk.join(".Trashes").join(startup::user().to_string());
+        let path = disk.join(".Trashes").join(sys::user().to_string());
         // Not somebody else's place by way of a link.
-        path.canonicalize().ok().filter(|real| *real == path)?;
+        crate::sys::real(&path).ok().filter(|real| *real == path)?;
         let mut paths = Vec::new();
         list_dir(&path, |e| {
             if wanted(rule.pick, &e) {
@@ -443,7 +443,7 @@ fn other_trashes(rule: &'static Rule) -> Vec<(Root, Vec<PathBuf>)> {
         let app = disk.file_name().map(|n| n.to_string_lossy().into_owned());
         (!paths.is_empty()).then_some((Root { rule, path, app, busy: false }, paths))
     };
-    other_disks().into_iter().filter_map(look).collect()
+    sys::other_disks().into_iter().filter_map(look).collect()
 }
 
 /// Installers waiting in Downloads and on the Desktop, for the Applications page.
@@ -715,7 +715,7 @@ fn with_password(guarded: Vec<Item>, shared: Vec<(Item, Piece)>, tasks: &[Task],
     let pieces = guarded.iter().flat_map(Item::shared).chain(shared.iter().map(|s| &s.1)).map(|p| (p.path.as_path(), p.root.as_path(), p.id));
     let things: Vec<_> = own.chain(pieces).collect();
     let Some(home) = std::env::home_dir().filter(|_| !things.is_empty() || !tasks.is_empty()) else { return };
-    let plan = Handover::new(&things, &home.join(".Trash"));
+    let plan = Handover::new(&things, &trash(&home));
     let script = startup::script(tasks) + &plan.script;
     // The tasks run first.
     let marks: Vec<Mark> = tasks.iter().map(|t| Mark::Work(Work::Run(*t))).chain(guarded.iter().map(|i| Mark::Item(i.path.clone()))).collect();
@@ -795,8 +795,8 @@ fn take(mut item: Item, mut first_end: Option<Result<PathBuf, RemoveError>>, out
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::link as symlink;
     use std::fs;
-    use std::os::unix::fs::symlink;
 
     struct Home {
         places: Places,
@@ -806,7 +806,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self { places: Places { home: dir.path().canonicalize().unwrap(), user_cache: None }, _dir: dir }
+            Self { places: Places { home: crate::sys::real(dir.path()).unwrap(), user_cache: None, real: false }, _dir: dir }
         }
         fn at(&self, file: &str) -> PathBuf {
             self.places.home.join(file)
@@ -826,7 +826,7 @@ mod tests {
         fn found(&self, machine: &Machine) -> Vec<(String, String, bool)> {
             let report = self.scan(machine);
             assert!(report.blocked.is_empty());
-            let name = |i: &Item| i.path.strip_prefix(&self.places.home).unwrap().to_str().unwrap().to_owned();
+            let name = |i: &Item| crate::sys::below(&self.places.home, &i.path);
             // What removed apps left has its own tests.
             let items = report.items.iter().filter(|i| i.category != Category::AppLeftovers);
             let mut got: Vec<_> = items.map(|i| (name(i), i.label.clone(), i.selected_by_default())).collect();
@@ -843,6 +843,7 @@ mod tests {
         format!("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>{entries}</dict></plist>")
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn simulator_systems_go_only_when_somebody_picks_them() {
         let runtime = |path: &str| crate::machine::Runtime { id: "A".into(), name: "iOS 27.2".into(), path: path.into(), bytes: 5 };
@@ -860,6 +861,7 @@ mod tests {
     }
 
     /// In a home folder of its own, so this never goes near the real Trash.
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_trash_is_emptied_for_good() {
         let h = Home::new();
@@ -990,6 +992,7 @@ mod tests {
                 ("Library/Caches/com.example.open.helper", "com.example.open.helper", true),
                 ("Library/Caches/held", "held", false),
                 ("Library/Caches/ms-playwright/chromium-1", "Playwright · chromium-1", false),
+                #[cfg(not(windows))] // Its programs lie on a disk with a letter.
                 ("Library/LaunchAgents/dead.plist", "dead.plist", false),
             ],
         );
@@ -1158,6 +1161,7 @@ mod tests {
         h.expect(&Machine::default(), &[("Library/Application Support/MobileSync/Backup/a-old", "Phone a, 2025-01-02", false)]);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn damaged_settings_and_changed_attachments_are_told_apart() {
         let h = Home::new();

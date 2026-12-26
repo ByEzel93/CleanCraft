@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(target_os = "macos")]
 use cleancraft_core::protection::Depth;
 use cleancraft_engine::Look;
 use egui::{Event as Input, Key, PointerButton, Pos2};
@@ -26,7 +27,7 @@ impl Robot {
             std::fs::write(path, [1; 9000]).unwrap();
         }
         let ctx = egui::Context::default();
-        let shell = Shell::new(&ctx, home.path().canonicalize().unwrap());
+        let shell = Shell::new(&ctx, cleancraft_engine::real_path(home.path()).unwrap());
         let mut robot = Self { ctx, shell, time: 0.0, focused: true, next_frame: Duration::ZERO, _home: home };
         robot.wait(0.5);
         robot
@@ -169,6 +170,7 @@ fn smart_care_shows_extra_copies() {
 }
 
 /// The extra pictures lie under the one that stays, and that one can't be chosen.
+#[cfg(target_os = "macos")]
 #[test]
 fn my_clutter_shows_what_stays_next_to_what_goes() {
     let mut r = Robot::new();
@@ -312,6 +314,7 @@ fn parts_scan_one_after_the_other() {
 }
 
 /// Only the Trash of this test's own home folder is emptied.
+#[cfg(target_os = "macos")]
 #[test]
 fn the_trash_goes_for_good_after_a_clear_question() {
     let mut r = Robot::new();
@@ -488,7 +491,8 @@ fn applications_list_apps_with_their_files() {
     assert_eq!(groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [0, 1, 0, 0, 1, 0, 1]);
     assert!(groups[3].opens && groups.iter().all(|g| g.picked().count() == 0));
     let (paint, left) = (&groups[1].items[0], &groups[4].items[0]);
-    assert!(paint.name == "Paint" && paint.tip.contains("~/Library/Preferences/com.maker.paint.plist"), "{}", paint.tip);
+    let settings = crate::results::short(&home.join("Library/Preferences/com.maker.paint.plist"), &home);
+    assert!(paint.name == "Paint" && paint.tip.contains(&settings), "{}", paint.tip);
     assert_eq!((left.name.as_str(), left.detail.as_str()), ("org.gone.writer", tr("App data")));
 
     // An app that was replaced since the scan stays, and so do its files.
@@ -597,7 +601,7 @@ fn the_disk_map_can_start_anywhere() {
     pick(&mut r, 2);
     assert_eq!(choice(&mut r), (3, "Home Folder".to_owned()));
     assert!(r.shell.asks_for_folder() && !r.shell.asks_for_folder());
-    let folder = other.path().canonicalize().unwrap();
+    let folder = cleancraft_engine::real_path(other.path()).unwrap();
     r.shell.choose_folder(folder.clone());
     r.shell.choose_folder(folder.clone());
     assert_eq!(choice(&mut r), (4, folder.file_name().unwrap().to_string_lossy().into_owned()));
@@ -673,6 +677,7 @@ fn smart_care_asks_before_it_runs_tasks() {
 }
 
 /// Results that miss something say so themselves, with a way to change it.
+#[cfg(target_os = "macos")]
 #[test]
 fn a_page_says_that_it_may_not_look_everywhere() {
     use std::os::unix::fs::PermissionsExt;
@@ -739,6 +744,7 @@ fn steps_add_up() {
 }
 
 /// A folder that merely looks like a home: its own files and lists are shown, nothing of this Mac is.
+#[cfg(target_os = "macos")]
 #[test]
 fn protection_leaves_every_choice_to_the_person() {
     let mut r = Robot::new();
@@ -1161,6 +1167,7 @@ fn tools_open_their_list_and_keep_their_star() {
     assert!(!stars(&r.shell).contains(&true));
 }
 
+#[cfg(target_os = "macos")]
 #[test]
 fn an_earlier_cleanup_can_be_undone_from_my_activity() {
     use std::os::unix::fs::MetadataExt;
@@ -1176,7 +1183,7 @@ fn an_earlier_cleanup_can_be_undone_from_my_activity() {
         thrown.metadata().unwrap().ino(),
         Category::LargeFiles.key(),
     );
-    let data = home.join("Library/Application Support/CleanCraft");
+    let data = cleancraft_engine::own_folder(&home);
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("undo.plist"), text).unwrap();
     std::fs::write(data.join("history.tsv"), format!("77\t{}\t9000\n", Category::LargeFiles.key())).unwrap();

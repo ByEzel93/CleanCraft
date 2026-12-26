@@ -1,7 +1,7 @@
 //! The settings window: what its tabs show, and what each of their controls does.
 use crate::care::family;
 use crate::i18n::{fill, tr};
-use crate::pages::Page;
+use crate::pages::{MAC, Page};
 use buton3d::pages::settings::{Body, Change, Line, Menu, Node, Part, Pile, Set, Settings, Side, Tab, Thing, Words};
 use buton3d::pages::size_text;
 use buton3d::{Icon, Outline, Theme};
@@ -171,13 +171,19 @@ fn general(book: &mut Book, session: &Session, access: bool) -> Body {
             Line::Note(tr("Without it macOS keeps some folders shut, such as Mail and the Trash.").to_owned()),
         ]
     };
-    let all = vec![
+    let window = vec![
         book.set(tr("Play a sound when a scan or a cleanup is finished"), prefs.sounds, |p, on| p.sounds = on),
         book.set(tr("Keep the icon in the Dock while the window is closed"), prefs.dock, |p, on| p.dock = on)
             .tip(tr("Without it CleanCraft is only in the menu bar until you open its window again.")),
+    ];
+    let looks = [
         book.pick(tr("Reduce motion:"), &[tr("System"), tr("On"), tr("Off")], place(&MOTION, &prefs.motion), |p, n| choose(&mut p.motion, &MOTION, n)),
         book.pick(tr("Language:"), &[tr("System"), "English", "Türkçe"], place(&LANGUAGE, &prefs.language), |p, n| choose(&mut p.language, &LANGUAGE, n)),
     ];
+    if !MAC {
+        return Body::Plain(vec![part(tr("General"), "", looks.into())]);
+    }
+    let all = window.into_iter().chain(looks).collect();
     let touch = tweaks.touch.map(|on| {
         Line::check(book.note(Deed::Tweak(Tweak::Touch)), tr("Use Touch ID for sudo in the terminal"), on)
             .tip(tr("The password still works. macOS asks for it once to change this."))
@@ -449,8 +455,13 @@ fn ignored(book: &mut Book, session: &Session) -> Body {
 pub fn tabs(session: &Session, access: bool) -> (Vec<Tab>, Vec<Deed>) {
     let (prefs, mut book) = (session.prefs(), Book::default());
     let tab = |icon, name: &str, body| Tab { icon, name: name.to_owned(), body };
+    let first = tab(Outline::Gear, tr("General"), general(&mut book, session, access));
+    // The others belong to pages that aren't there yet.
+    if !MAC {
+        return (vec![first], book.0);
+    }
     let tabs = vec![
-        tab(Outline::Gear, tr("General"), general(&mut book, session, access)),
+        first,
         tab(Outline::Screen, tr("Scanning"), scanning(&mut book, prefs)),
         tab(Outline::Bell, tr("Notifications"), notifications(&mut book, prefs)),
         tab(Outline::Window, tr("Menu"), menu(&mut book, prefs, session.starts_at_login())),
