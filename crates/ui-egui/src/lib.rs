@@ -21,7 +21,7 @@ use buton3d::{Icon, Theme};
 use cleancraft_core::Category;
 use cleancraft_core::alerts::Topic;
 use cleancraft_core::startup::Task;
-use cleancraft_engine::{Access, Alert, Care, Command, Face, Favour, ICON_SIDE, Motion, OpenApp, Part, Phase, Picture, Session, Shelf, Speed, Work};
+use cleancraft_engine::{Access, Alert, Care, Command, Face, Favour, ICON_SIDE, Motion, OpenApp, Part, Phase, Picture, Renewal, Session, Shelf, Speed, Work};
 use egui::load::SizedTexture;
 use egui::{Align2, Color32, Rect, Sense, TextureHandle, Ui, UiBuilder, ViewportCommand, pos2, vec2};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -118,6 +118,10 @@ enum Tip {
     /// Let it look at the pictures in Photos.
     Photos,
     Cleanup,
+    /// Put the new version of CleanCraft in place.
+    Renew,
+    /// Show how that goes.
+    Settings,
     Nothing,
 }
 
@@ -237,6 +241,10 @@ pub struct Shell {
     news: Option<String>,
     /// What a speed test said, until it is passed on.
     speed: Option<String>,
+    /// When a newer CleanCraft was last looked for by itself, in seconds since 1970.
+    looked: Option<u64>,
+    /// The newer version somebody has heard about, and whether that still has to be passed on.
+    newer: Option<(String, bool)>,
 }
 
 impl Shell {
@@ -301,6 +309,8 @@ impl Shell {
             chime: false,
             news: None,
             speed: None,
+            looked: None,
+            newer: None,
         };
         shell.count_activity();
         shell.start_map_at(1);
@@ -333,6 +343,10 @@ impl Shell {
         // Somebody waits for this one, so it comes even when others are switched off.
         if let Some(speed) = self.speed.take() {
             return Some([tr("The speed test is finished").to_owned(), speed]);
+        }
+        if let Some((version, news @ true)) = &mut self.newer {
+            *news = false;
+            return Some([fill("CleanCraft {} is here", &[version]), tr("Open CleanCraft to install it.").to_owned()]);
         }
         let title = self.news.take()?;
         (!self.session.prefs().quiet.contains(&Topic::Finished)).then(|| [title, tr("Open CleanCraft to see it.").to_owned()])
@@ -386,6 +400,55 @@ impl Shell {
             menu::Choice::Trash => self.dispatch(Command::OpenTrash),
             menu::Choice::Memory => self.open(Page::Performance),
             menu::Choice::Settings => self.open_settings(),
+            menu::Choice::Renew => self.renew(),
+        }
+    }
+
+    /// The version of a newer CleanCraft that can be installed.
+    pub fn newer(&self) -> Option<&str> {
+        if let Renewal::Ready(version) | Renewal::Failed(version, _) = self.session.renewal() { Some(version) } else { None }
+    }
+
+    /// Puts the newer CleanCraft in place. The settings show how it goes.
+    fn renew(&mut self) {
+        self.dispatch(Command::Renew);
+        self.show_settings_tab(1);
+    }
+
+    /// The new CleanCraft that lies where this one was, once nothing is going on any more: time to end this one and open it.
+    pub fn successor(&self) -> Option<&Path> {
+        let idle = self.running.is_none() && self.waiting.is_empty() && !matches!(self.session.phase(), Phase::Scanning | Phase::Cleaning);
+        match self.session.renewal() {
+            Renewal::Done(app) if idle => Some(app),
+            _ => None,
+        }
+    }
+
+    /// Looks for a newer CleanCraft once a day, and says so when there is one.
+    fn follow_renewal(&mut self) {
+        const DAY: u64 = 86_400;
+        let now = cleancraft_engine::now();
+        if self.session.prefs().renew {
+            if self.looked.is_none_or(|at| now.abs_diff(at) >= DAY) {
+                self.looked = Some(now);
+                self.dispatch(Command::LookForRenewal);
+            }
+            self.ctx.request_repaint_after(Duration::from_secs(DAY));
+        }
+        if !self.session.poll_renewal() {
+            return;
+        }
+        if let Renewal::Ready(version) = self.session.renewal()
+            && self.newer.as_ref().is_none_or(|(known, _)| known != version)
+        {
+            let version = version.clone();
+            if self.note.is_none() {
+                self.say(fill("CleanCraft {} is here. See the bell.", &[&version]));
+            }
+            self.newer = Some((version, true));
+        }
+        if self.settings_open {
+            self.read_settings();
         }
     }
 
@@ -1235,6 +1298,7 @@ impl Shell {
         self.show_progress();
         self.show_opened();
         self.follow_crowd();
+        self.follow_renewal();
     }
 
     /// Shows Smart Care's scan card by card. True once nothing is left to show of it.
@@ -1662,6 +1726,17 @@ impl Shell {
             .chain(map)
             .collect();
         let mut tips = Vec::new();
+        match self.session.renewal() {
+            Renewal::Ready(version) | Renewal::Failed(version, _) => {
+                let note = tr("Click to install and reopen.").to_owned();
+                tips.push((Theme::BLUE, Icon::Down, fill("CleanCraft {} is here", &[version]), note, Tip::Renew));
+            }
+            Renewal::Loading(version) => {
+                let note = tr("CleanCraft opens again when it is done.").to_owned();
+                tips.push((Theme::BLUE, Icon::Down, fill("Installing CleanCraft {}…", &[version]), note, Tip::Settings));
+            }
+            _ => {}
+        }
         if !blocked.is_empty() {
             let note = fill("{} folders couldn't be opened.", &[&blocked.len().to_string()]);
             tips.push((Theme::ORANGE, Icon::Lock, tr("Give Full Disk Access").to_owned(), note, Tip::DiskAccess));
@@ -1691,7 +1766,8 @@ impl Shell {
 
     fn bell(&mut self, ui: &mut Ui, window: Rect, body: Rect) {
         let place = Rect::from_min_size(body.right_top() + vec2(-48.0, 12.0), vec2(32.0, 32.0));
-        if at(ui, "bell", place, GlassButton::new(Icon::Bell, tr("Suggestions"))) {
+        let dot = self.newer().map(|_| Theme::ORANGE.accent);
+        if at(ui, "bell", place, GlassButton::new(Icon::Bell, tr("Suggestions")).dot(dot)) {
             self.tips = !self.tips;
         }
         if at(ui, "settings", place.translate(vec2(-40.0, 0.0)), GlassButton::new(Icon::Nut, tr("Settings"))) {
@@ -1711,6 +1787,8 @@ impl Shell {
             Some(Tip::AppManagement) => self.dispatch(Command::OpenAppManagement),
             Some(Tip::Photos) => self.dispatch(Command::OpenPhotosAccess),
             Some(Tip::Cleanup) => self.open(Page::Cleanup),
+            Some(Tip::Renew) => self.renew(),
+            Some(Tip::Settings) => self.open_settings(),
             Some(Tip::Nothing) | None => {}
         }
     }

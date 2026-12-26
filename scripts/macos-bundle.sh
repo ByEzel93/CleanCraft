@@ -24,8 +24,9 @@ fi
 # Apple silicon runs only signed code, and the bundle's resources join the signature. With a certificate macOS knows the
 # app again after each build, and rights like Full Disk Access stay. The free one that Xcode makes for any Apple ID will
 # do, so it is taken from the keychain when there is one. Its name says the address of that Apple ID, so a build for
-# others needs the ad-hoc signature. Else the signature is an ad-hoc one: it works, but macOS takes
-# each build for another app. CLEANCRAFT_SIGN names another certificate, or "-" for the ad-hoc signature.
+# others needs another one: scripts/release.sh takes our own. Else the signature is an ad-hoc one: it works, but macOS takes
+# each build for another app. CLEANCRAFT_SIGN names another certificate, or "-" for the ad-hoc signature, and
+# CLEANCRAFT_KEYCHAIN the keychain it is in.
 sign=${CLEANCRAFT_SIGN:-$(security find-identity -v -p codesigning | awk '/"Apple Development: /{print $2; exit}')}
-codesign --force --sign "${sign:--}" "$app" >/dev/null || { echo "macos-bundle.sh: codesign failed for $app" >&2; exit 1; }
+codesign --force --sign "${sign:--}" ${CLEANCRAFT_KEYCHAIN:+--keychain "$CLEANCRAFT_KEYCHAIN"} "$app" >/dev/null || { echo "macos-bundle.sh: codesign failed for $app" >&2; exit 1; }
 echo "$app"

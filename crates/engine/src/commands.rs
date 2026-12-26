@@ -18,6 +18,7 @@ use crate::map::{self, Map};
 use crate::prefs::{Care, Prefs};
 use crate::protection::{self, About, Protection};
 use crate::remove::RemoveError;
+use crate::renewal::{self, Renewal};
 use crate::startup::{self, Startup, Tuned, Work};
 use crate::tabs::{self, Tabs};
 use crate::threats::Look;
@@ -129,6 +130,12 @@ pub enum Command {
     OpenLoginItems,
     /// Opens the page of System Settings where this protection is switched on.
     OpenProtection(Weak),
+    /// Asks GitHub whether there is a newer CleanCraft; see [`Session::renewal`].
+    LookForRenewal,
+    /// Puts the newer CleanCraft that was found in the place of this one. The old one goes to the Trash.
+    Renew,
+    /// Opens the page on GitHub about the newest CleanCraft.
+    OpenRelease,
 }
 
 /// Which ones of a set of copies go. One always stays: the one that is the least of it.
@@ -367,6 +374,9 @@ pub struct Session {
     /// Folders that are being looked into.
     opening: Vec<Receiver<Opened>>,
     history: Vec<Cleaned>,
+    renewal: Renewal,
+    /// Goes on beside all other work.
+    renewing: Option<Receiver<Renewal>>,
 }
 
 impl Session {
@@ -408,6 +418,8 @@ impl Session {
             error: None,
             walker: Arc::default(),
             events: None,
+            renewal: Renewal::default(),
+            renewing: None,
             home,
         }
     }
@@ -614,6 +626,13 @@ impl Session {
                 self.ignored.clear();
                 self.keep_ignored();
             }
+            Command::LookForRenewal => self.start_renewal(None),
+            Command::Renew => {
+                if let Renewal::Ready(version) | Renewal::Failed(version, _) = &self.renewal {
+                    self.start_renewal(Some(version.clone()));
+                }
+            }
+            Command::OpenRelease => self.open(&[OsStr::new(renewal::PAGE)]),
             _ if busy => {}
             Command::Scan(part) => self.start_scan(part),
             Command::LookFor(look) => self.prefer(Prefs { look, ..self.prefs.clone() }),
@@ -666,6 +685,39 @@ impl Session {
             Command::PutBack(time, question) => self.start_putting_back(time, question),
             Command::Tune(works, question) => self.start_tuning(works, question),
         }
+    }
+
+    /// What is known about a newer CleanCraft.
+    pub fn renewal(&self) -> &Renewal {
+        &self.renewal
+    }
+
+    /// Looks for a newer CleanCraft, or puts this version in place. One thing at a time, and nothing once one is in place.
+    fn start_renewal(&mut self, version: Option<String>) {
+        if self.renewing.is_some() || matches!(self.renewal, Renewal::Done(_)) {
+            return;
+        }
+        let (send, receive) = channel();
+        let wake = Arc::clone(&self.wake);
+        self.renewing = Some(receive);
+        self.renewal = version.clone().map_or(Renewal::Looking, Renewal::Loading);
+        std::thread::spawn(move || {
+            let _ = send.send(version.map_or_else(renewal::look, |v| renewal::renew(&v, &crate::Progress::default())));
+            wake();
+        });
+    }
+
+    /// Takes in news about a newer CleanCraft. Returns true when there were some.
+    pub fn poll_renewal(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let Some(renewing) = &self.renewing else { return false };
+        self.renewal = match renewing.try_recv() {
+            Ok(renewal) => renewal,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Renewal::Silent,
+        };
+        self.renewing = None;
+        true
     }
 
     /// Takes in finished work. Returns true when something changed.

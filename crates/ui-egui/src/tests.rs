@@ -1006,6 +1006,48 @@ fn a_setting_of_macos_goes_to_macos() {
     assert!(matches!(&outcome.commands[..], [Command::Tweak(Tweak::Touch(true), question)] if question.contains("sudo")));
 }
 
+/// Something is only installed by a button that says so, and there is always a way to the page on GitHub when it failed.
+#[test]
+fn a_new_version_waits_for_a_click() {
+    use crate::settings::{Book, Deed, renewal};
+    use buton3d::pages::settings::Line;
+    use cleancraft_engine::{Command, Hitch, Prefs, Renewal};
+    let buttons = |state: &Renewal| -> Vec<(String, Command)> {
+        let mut book = Book::default();
+        let lines = renewal(&mut book, &Prefs::default(), state);
+        let button = |line: &Line| match line {
+            Line::State { key, button, .. } if !button.is_empty() => match &book.0[*key] {
+                Deed::Do(commands) => Some((button.clone(), commands[0].clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        lines.iter().filter_map(button).collect()
+    };
+    let new = || "9.9".to_owned();
+    let page = ("Open GitHub".to_owned(), Command::OpenRelease);
+    assert_eq!(buttons(&Renewal::Ready(new())), [("Install and Reopen".to_owned(), Command::Renew), page.clone()]);
+    for hitch in [Hitch::Load, Hitch::Signature, Hitch::Place] {
+        assert_eq!(buttons(&Renewal::Failed(new(), hitch)), [("Try Again".to_owned(), Command::Renew), page.clone()]);
+    }
+    for state in [Renewal::Unknown, Renewal::Newest, Renewal::Silent] {
+        assert!(buttons(&state).iter().all(|b| b.1 == Command::LookForRenewal) && buttons(&state).len() == 1);
+    }
+    for state in [Renewal::Homemade, Renewal::Looking, Renewal::Loading(new()), Renewal::Done("/x".into())] {
+        assert_eq!(buttons(&state), []);
+    }
+    // A test is no release: it asks nobody, and nothing tells it to make room.
+    let mut r = Robot::new();
+    for _ in 0..200 {
+        r.wait(0.05);
+        if *r.shell.session.renewal() == Renewal::Homemade {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!((r.shell.session.renewal(), r.shell.newer(), r.shell.successor()), (&Renewal::Homemade, None, None));
+}
+
 /// Every control of every tab does something, and only what it says.
 #[test]
 fn every_control_of_the_settings_has_a_deed() {

@@ -63,11 +63,11 @@ fn has_sum(file: &Path, sum: &str) -> bool {
     answer.is_some_and(|(well, text)| well && text.split_whitespace().next() == Some(wanted.as_str()))
 }
 
-fn text(info: &plist::Dictionary, key: &str) -> Option<String> {
+pub(crate) fn text(info: &plist::Dictionary, key: &str) -> Option<String> {
     info.get(key).and_then(|v| v.as_string()).map(str::to_owned)
 }
 
-fn info(app: &Path) -> Option<plist::Dictionary> {
+pub(crate) fn info(app: &Path) -> Option<plist::Dictionary> {
     plist::Value::from_file(app.join("Contents/Info.plist")).ok()?.into_dictionary()
 }
 
@@ -83,7 +83,7 @@ fn app_in(folder: &Path, id: &str) -> Option<PathBuf> {
 }
 
 /// Unpacks an archive or a disk image into `bench` and returns the app in it. What the file is, its content says.
-fn unpack(file: &Path, bench: &Path, id: &str, progress: &Progress) -> Option<PathBuf> {
+pub(crate) fn unpack(file: &Path, bench: &Path, id: &str, progress: &Progress) -> Option<PathBuf> {
     let mut head = [0; 6];
     let mut open = File::open(file).ok()?;
     open.read_exact(&mut head).ok()?;
@@ -123,7 +123,7 @@ fn requirement(app: &Path) -> Option<String> {
     (rule.contains("anchor") && !rule.contains("cdhash")).then(|| rule.to_owned())
 }
 
-fn fits(app: &Path, requirement: &str, progress: &Progress) -> bool {
+pub(crate) fn fits(app: &Path, requirement: &str, progress: &Progress) -> bool {
     let rule = format!("={requirement}");
     app.to_str().is_some_and(|app| ask_long("/usr/bin/codesign", &["--verify", "--deep", "--strict", "-R", &rule, app], LONG, progress).is_some_and(|a| a.0))
 }
@@ -143,16 +143,21 @@ fn is_newer(new: &plist::Dictionary, old: &plist::Dictionary, system: &str) -> b
     newer && text(new, "LSMinimumSystemVersion").is_none_or(|lowest| compare(system, &lowest) != Ordering::Less)
 }
 
+/// Fetches a file. Only https, no cookies, and nothing about the person or this Mac.
+pub(crate) fn load(url: &str, to: &Path, progress: &Progress) -> bool {
+    let Some(to) = to.to_str() else { return false };
+    let options = ["-q", "-s", "-f", "-L", "-g", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "8", "--connect-timeout", "15"];
+    let what = ["--speed-limit", "1000", "--speed-time", "30", "-A", "CleanCraft", "-o", to, "--url", url];
+    ask_long("/usr/bin/curl", &[options.as_slice(), &what].concat(), LONG, progress).is_some_and(|a| a.0)
+}
+
 /// Fetches the new version into `bench` and checks it. The installed app is only read.
 fn prepare(update: &Update, id: &str, bench: &Path, progress: &Progress) -> Result<PathBuf, WorkError> {
     let download = update.download.as_ref().ok_or(WorkError::NoDownload)?;
     let old = info(&update.path).ok_or(WorkError::File(RemoveError::Gone))?;
     let rule = requirement(&update.path).ok_or(WorkError::NotTrusted)?;
     let file = bench.join("download");
-    let to = file.to_str().ok_or(WorkError::NoDownload)?;
-    let options = ["-q", "-s", "-f", "-L", "-g", "--proto", "=https", "--proto-redir", "=https", "--max-redirs", "8", "--connect-timeout", "15"];
-    let what = ["--speed-limit", "1000", "--speed-time", "30", "-A", "CleanCraft", "-o", to, "--url", &download.url];
-    if !ask_long("/usr/bin/curl", &[options.as_slice(), &what].concat(), LONG, progress).is_some_and(|a| a.0) {
+    if !load(&download.url, &file, progress) {
         return Err(WorkError::NoDownload);
     }
     if download.sum.as_ref().is_some_and(|sum| !has_sum(&file, sum)) {

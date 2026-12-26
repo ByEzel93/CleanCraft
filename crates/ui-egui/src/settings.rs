@@ -1,6 +1,6 @@
 //! The settings window: what its tabs show, and what each of their controls does.
 use crate::care::family;
-use crate::i18n::tr;
+use crate::i18n::{fill, tr};
 use crate::pages::Page;
 use buton3d::pages::settings::{Body, Change, Line, Menu, Node, Part, Pile, Set, Settings, Side, Tab, Thing, Words};
 use buton3d::pages::size_text;
@@ -8,7 +8,7 @@ use buton3d::{Icon, Outline, Theme};
 use cleancraft_core::Category;
 use cleancraft_core::alerts::{FULL_TRASH_CHOICES, LOW_DISK_CHOICES, Topic};
 use cleancraft_core::protection::Depth;
-use cleancraft_engine::{Care, Command, Language, Motion, Prefs, Remind, Session, Shelf, Tweak, Tweaks};
+use cleancraft_engine::{Care, Command, Hitch, Language, Motion, Prefs, Remind, Renewal, Session, Shelf, Tweak, VERSION};
 use std::path::PathBuf;
 
 /// What a control does. A page knows its controls by their place among these.
@@ -69,7 +69,7 @@ impl Deed {
 
 /// Gives each deed its number.
 #[derive(Default)]
-struct Book(Vec<Deed>);
+pub(crate) struct Book(pub(crate) Vec<Deed>);
 
 impl Book {
     fn note(&mut self, deed: Deed) -> usize {
@@ -110,7 +110,42 @@ fn choose<T: Copy>(value: &mut T, all: &[T], nth: usize) {
     }
 }
 
-fn general(book: &mut Book, prefs: &Prefs, access: bool, tweaks: Tweaks) -> Body {
+/// What is known about a newer CleanCraft, and what can be done about it.
+pub(crate) fn renewal(book: &mut Book, prefs: &Prefs, renewal: &Renewal) -> Vec<Line> {
+    let own = format!("CleanCraft {VERSION}");
+    let (good, text, button, deed) = match renewal {
+        Renewal::Unknown => (true, own, tr("Look Now"), Command::LookForRenewal),
+        Renewal::Homemade => (true, own, "", Command::LookForRenewal),
+        Renewal::Looking => (true, tr("Looking for a new version…").to_owned(), "", Command::LookForRenewal),
+        Renewal::Silent => (false, tr("GitHub couldn't be reached").to_owned(), tr("Look Again"), Command::LookForRenewal),
+        Renewal::Newest => (true, fill("CleanCraft {} is the newest version", &[VERSION]), tr("Look Now"), Command::LookForRenewal),
+        Renewal::Ready(new) => (false, fill("CleanCraft {} is here", &[new]), tr("Install and Reopen"), Command::Renew),
+        Renewal::Loading(new) => (true, fill("Installing CleanCraft {}…", &[new]), "", Command::Renew),
+        Renewal::Done(_) => (true, tr("The new version is in place and opens in a moment").to_owned(), "", Command::Renew),
+        Renewal::Failed(_, Hitch::Load) => (false, tr("The new version couldn't be loaded").to_owned(), tr("Try Again"), Command::Renew),
+        Renewal::Failed(_, Hitch::Signature) => (false, tr("The new version isn't signed by us").to_owned(), tr("Try Again"), Command::Renew),
+        Renewal::Failed(_, Hitch::Place) => (false, tr("CleanCraft can't be replaced where it is").to_owned(), tr("Try Again"), Command::Renew),
+    };
+    let note = match renewal {
+        Renewal::Homemade => tr("This copy isn't from a release, so no new version takes its place."),
+        Renewal::Failed(_, Hitch::Signature) => tr("It wasn't installed. You can tell us about it on GitHub."),
+        Renewal::Failed(_, Hitch::Place) => tr("Move CleanCraft to the Applications folder and open it there, or get the new version from GitHub."),
+        Renewal::Ready(_) => tr("The version you have now goes to the Trash."),
+        _ => "",
+    };
+    let mut lines = vec![Line::State { key: book.note(Deed::Do(vec![deed])), good, text, button: button.to_owned() }];
+    lines.extend((!note.is_empty()).then(|| Line::Note(note.to_owned())));
+    if matches!(renewal, Renewal::Ready(_) | Renewal::Failed(..)) {
+        let key = book.note(Deed::Do(vec![Command::OpenRelease]));
+        lines.push(Line::State { key, good: true, text: tr("What has changed").to_owned(), button: tr("Open GitHub").to_owned() });
+    }
+    let daily = book.set(tr("Look for new versions once a day"), prefs.renew, |p, on| p.renew = on);
+    lines.push(daily.tip(tr("CleanCraft asks GitHub which version is the newest. Nothing about you or your files is sent.")));
+    lines
+}
+
+fn general(book: &mut Book, session: &Session, access: bool) -> Body {
+    let (prefs, tweaks) = (session.prefs(), session.tweaks());
     let open = book.note(Deed::Do(vec![Command::OpenDiskAccess]));
     let state = |good, text: &str, button: &str| Line::State { key: open, good, text: text.to_owned(), button: button.to_owned() };
     let access = if access {
@@ -137,6 +172,7 @@ fn general(book: &mut Book, prefs: &Prefs, access: bool, tweaks: Tweaks) -> Body
             .tip(tr("Finder keeps the look of a folder in them. It counts after you log in again."))
     });
     let mut parts = vec![part(tr("General"), "", all), part(tr("Full Disk Access"), "", access)];
+    parts.push(part("CleanCraft", "", renewal(book, prefs, session.renewal())));
     let own: Vec<Line> = touch.into_iter().chain(tidy).collect();
     if !own.is_empty() {
         parts.push(part("macOS", "", own));
@@ -399,7 +435,7 @@ pub fn tabs(session: &Session, access: bool) -> (Vec<Tab>, Vec<Deed>) {
     let (prefs, mut book) = (session.prefs(), Book::default());
     let tab = |icon, name: &str, body| Tab { icon, name: name.to_owned(), body };
     let tabs = vec![
-        tab(Outline::Gear, tr("General"), general(&mut book, prefs, access, session.tweaks())),
+        tab(Outline::Gear, tr("General"), general(&mut book, session, access)),
         tab(Outline::Screen, tr("Scanning"), scanning(&mut book, prefs)),
         tab(Outline::Bell, tr("Notifications"), notifications(&mut book, prefs)),
         tab(Outline::Window, tr("Menu"), menu(&mut book, prefs, session.starts_at_login())),

@@ -11,7 +11,7 @@ mod preferences;
 mod shade;
 
 use clap::Parser;
-use cleancraft_engine::{Alert, Prefs, watch};
+use cleancraft_engine::{Alert, Prefs, open_after, watch};
 use cleancraft_ui_egui::menu::Choice;
 use cleancraft_ui_egui::{OVERHANG, Shell, font, i18n};
 use std::collections::HashMap;
@@ -94,6 +94,7 @@ impl App {
             self.notices = self.menu.is_some().then(|| notify::Notices::new(ctx.clone())).flatten();
         }
         let Some(bar) = &self.menu else { return };
+        bar.offer(self.shell.newer());
         if let Some(speed) = bar.take_speed() {
             self.shell.say_speed(speed);
         }
@@ -138,6 +139,17 @@ impl App {
             }
         } else {
             alerts.iter().for_each(|a| self.shell.tell(a));
+        }
+    }
+
+    /// Ends CleanCraft when a newer one lies in its place, which then opens.
+    fn make_room(&mut self, ctx: &egui::Context) {
+        if let Some(app) = self.shell.successor().filter(|_| !self.quitting) {
+            if let Err(e) = open_after(app) {
+                eprintln!("Couldn't open {}: {e}", app.display());
+            }
+            self.quitting = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
@@ -188,6 +200,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if self.screenshot.is_none() {
             self.shell.follow_work();
+            self.make_room(ctx);
             if std::mem::take(&mut self.unseen) {
                 // The window waits behind the hidden app, so that a click on the Dock shows it.
                 menu::hide();

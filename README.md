@@ -23,7 +23,7 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 - **Careful.** A scan only looks. What you clean goes to the Trash, and one click puts a whole cleanup back. Only what already lies in the Trash, and a few things macOS can't move there, are deleted for good, and the question before says how much that is. Pictures from the Photos app go to its own Recently Deleted album.
 - **Native and fast.** Written in Rust from scratch. Folders are read many files at a time with macOS's bulk call, on all cores.
 - **Free, without limits.** No licence key, no trial, no account. The code is MIT or Apache-2.0.
-- **Private.** Nothing about you or your files is reported anywhere. Only three things go online, and they are listed [below](#what-goes-online).
+- **Private.** Nothing about you or your files is reported anywhere. Only four things go online, and they are listed [below](#what-goes-online).
 
 ## Features
 
@@ -113,12 +113,15 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 - **Applications** and Smart Care ask your apps' own update addresses and the App Store for newer versions. A new version is loaded only when you choose to update.
 - **Cloud** has macOS ask your own cloud what is in folders you never opened on this Mac.
 - **The speed test** in the menu bar runs macOS's own test, and only when you start it.
+- **New versions of CleanCraft.** Once a day it asks GitHub which one is the newest. You can turn that off in the settings.
 
 ## Install
 
 1. Get the disk image from the [latest release](https://github.com/ByEzel93/CleanCraft/releases/latest). It runs on Macs with Apple silicon and with Intel, from macOS 14 on.
 2. Open it and drag CleanCraft onto Applications.
-3. Open CleanCraft. Apple hasn't checked the app (that needs a paid developer account), so macOS blocks it the first time. Go to **System Settings › Privacy & Security**, scroll down and choose **Open Anyway**. You do this once for each version.
+3. Open CleanCraft. Apple hasn't checked the app (that needs a paid developer account), so macOS blocks it the first time. Go to **System Settings › Privacy & Security**, scroll down and choose **Open Anyway**. You do this once.
+
+From version 0.0.3 on CleanCraft updates itself: a dot on the bell says that a new version is there, and one click installs it. Nothing is installed without that click. Versions 0.0.1 and 0.0.2 can't do this yet, so please replace them by hand.
 
 For the best results also turn CleanCraft on under **Privacy & Security › Full Disk Access**: macOS hides the Trash, Mail and some other folders without it.
 

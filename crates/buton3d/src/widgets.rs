@@ -429,15 +429,21 @@ pub struct GlassButton<'a> {
     icon: Icon,
     label: &'a str,
     size: f32,
+    dot: Option<Rgb>,
 }
 
 impl<'a> GlassButton<'a> {
     /// `label` ekranda görünmez; ipucu ve ekran okuyucu içindir.
     pub fn new(icon: Icon, label: &'a str) -> Self {
-        Self { icon, label, size: 32.0 }
+        Self { icon, label, size: 32.0, dot: None }
     }
     pub fn size(mut self, s: f32) -> Self {
         self.size = s.max(12.0);
+        self
+    }
+    /// Köşede yeni bir şey olduğunu söyleyen nokta.
+    pub fn dot(mut self, color: Option<Rgb>) -> Self {
+        self.dot = color;
         self
     }
 }
@@ -450,6 +456,9 @@ impl Widget for GlassButton<'_> {
         let scale = ui.ctx().pixels_per_point();
         let area = Rect::from_center_size(rect.center(), rect.size() * (1.0 - 0.06 * look.press));
         draw(ui, r.id.with("g"), format!("{:?}{}{look:?}{scale}", self.icon, self.size), area, || crate::glass(self.icon, self.size, scale, look));
+        if let Some(dot) = self.dot {
+            ui.painter().circle_filled(rect.right_top() + Vec2::new(-0.17, 0.17) * self.size, self.size * 0.125, color(dot));
+        }
         focus_ring(ui, &r, rect, self.size * 0.31);
         r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(self.label)
     }

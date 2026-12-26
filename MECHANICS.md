@@ -240,6 +240,12 @@ The rules are in `crates/core/src/apps.rs`, the scan in `crates/engine/src/apps.
   and their apps may be open. Each app's own update address is asked with `curl`, over https and without cookies. Apple
   is asked about all apps from the App Store in one question, which holds their bundle ids and the country of the App
   Store.
+- **CleanCraft itself.** Once a day it asks GitHub's `releases/latest` which version is the newest, and again when
+  somebody clicks "Look Now". A new version is only loaded after a click, from the release's own address. It takes the
+  place of the running app only if it is signed with our own certificate (`crates/engine/assets/signer.txt`), has our
+  bundle id, is the version that was offered, and is newer than the one in place. Both apps trade places in one step and
+  the old one goes to the Trash; then CleanCraft ends and the new one opens, but not while a scan or a cleanup runs.
+  Copies that weren't signed with that certificate ask nobody and are never replaced.
 - **Which version counts.** The newest one that runs on this macOS and is not a beta.
 
 Not taken over: matching by words of a name (`Notes` would find the notes of every app), the downloaded list, resetting
