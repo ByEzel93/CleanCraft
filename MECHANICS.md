@@ -9,8 +9,8 @@ here, and neither is the list of exceptions it downloads. The look is a differen
 
 ## The look
 
-The pages, icons and buttons in `crates/buton3d` come from the design in `tasarim/`. Its own sheet,
-`tasarim/app/MECHANICS.md`, says that its measurements, colours, timings and the order of its pages were read from
+The pages, icons and buttons in `crates/buton3d` come from the project owner's own design. The notes that
+came with it say that its measurements, colours, timings and the order of its pages were read from
 CleanMyMac 5, from pictures of the running program and from its code. The shapes and icons were then drawn again in
 Rust; no picture or file was copied. The result still looks close to CleanMyMac, which matters before a public
 release: the layout, colours and page names should first be made more CleanCraft's own.
