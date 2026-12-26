@@ -159,10 +159,16 @@ impl Flow {
     }
 
     /// Disk haritası taraması bitti.
-    pub fn map_done(&mut self, root: super::Node) {
+    pub fn map_done(&mut self, root: super::Node, grown: Option<super::Grown>) {
         self.section.map = Some(root);
         self.map = MapView::default();
+        self.map.grown = grown;
         self.show_results();
+    }
+
+    /// Haritada açık olan klasöre giden numaralar.
+    pub fn map_place(&self) -> &[usize] {
+        self.map.place()
     }
 
     /// Haritadaki bir şey uygulamanın başka yerinde değişti. İşaretler ve açık olan klasör kalır.

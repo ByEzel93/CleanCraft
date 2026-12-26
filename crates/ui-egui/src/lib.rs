@@ -1377,8 +1377,9 @@ impl Shell {
         if part == Part::Map {
             let Some(map) = self.session.map() else { return };
             let (blocked, root) = (map.blocked.len(), results::map(map, self.session.home()));
+            let grown = self.session.growth().and_then(|g| results::grown(g, map, self.session.home(), cleancraft_engine::now()));
             if let Some(flow) = self.flow(Page::DiskMap) {
-                flow.map_done(root);
+                flow.map_done(root, grown);
             }
             return self.say_blocked(part, blocked);
         }

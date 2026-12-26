@@ -8,6 +8,7 @@ use crate::cleanup::{Item, Kept, Outcome, Report, clean_and_run, scan, scan_in_t
 use crate::clutter;
 use crate::crowd::{OpenApp, show_info};
 use crate::drives::{self, Cloud, Drive};
+use crate::growth::{self, Growth, growth};
 use crate::history::{self, Cleaned, Freed, Watch};
 use crate::ignored::{Ignored, Shelf};
 use crate::inside;
@@ -314,7 +315,7 @@ enum Event {
     Tuned(Tuned),
     Guarded(Report, Protection),
     Clouded(Report, Cloud),
-    Mapped(Map),
+    Mapped(Map, Option<Growth>),
     Cleaned(Outcome),
     Restored(Restored),
 }
@@ -332,6 +333,7 @@ pub struct Session {
     picks: Results,
     apps: Results,
     map: Option<Map>,
+    growth: Option<Growth>,
     startup: Startup,
     startup_report: Results,
     tabs: Tabs,
@@ -388,6 +390,7 @@ impl Session {
             picks: Results::default(),
             apps: Results::default(),
             map: None,
+            growth: None,
             startup: Startup::default(),
             tabs: Tabs::default(),
             tabs_report: Results::default(),
@@ -447,6 +450,10 @@ impl Session {
     /// The Disk Map as of its last scan, without what CleanCraft moved since.
     pub fn map(&self) -> Option<&Map> {
         self.map.as_ref()
+    }
+    /// What takes up more room on the Disk Map than some time ago. `None` when there is nothing to compare with.
+    pub fn growth(&self) -> Option<&Growth> {
+        self.growth.as_ref()
     }
     /// What the last scan of the startup part found, without what was stopped since.
     pub fn startup(&self) -> &Startup {
@@ -799,7 +806,7 @@ impl Session {
 
     fn finish(&mut self, event: Event) {
         match event {
-            Event::Scanned(..) | Event::Mapped(_) | Event::Started(_) | Event::Tabbed(_) | Event::Guarded(..) | Event::Clouded(..)
+            Event::Scanned(..) | Event::Mapped(..) | Event::Started(_) | Event::Tabbed(_) | Event::Guarded(..) | Event::Clouded(..)
                 if self.walker.progress.is_stopped() =>
             {
                 self.phase = Phase::Idle;
@@ -817,8 +824,8 @@ impl Session {
                 self.tabs = tabs;
                 self.phase = Phase::Ready;
             }
-            Event::Mapped(map) => {
-                self.map = Some(map);
+            Event::Mapped(map, growth) => {
+                (self.map, self.growth) = (Some(map), growth);
                 self.phase = Phase::Ready;
             }
             Event::Scanned(part, mut report) => {
@@ -982,7 +989,14 @@ impl Session {
         if part == Part::Map {
             self.map = None;
             let top = self.top.clone();
-            return self.run(move || Event::Mapped(map::scan(&Places::of(home), &top, &walker)));
+            return self.run(move || {
+                let map = map::scan(&Places::of(home.clone()), &top, &walker);
+                let now = history::now();
+                let grown = growth(&home, &map, now);
+                // What couldn't be written down is only missing the next time.
+                let _ = if walker.progress.is_stopped() { Ok(()) } else { growth::note(&home, &map, now) };
+                Event::Mapped(map, grown)
+            });
         }
         let prefs = self.prefs.clone();
         self.run_telling(move |tell| {

@@ -37,7 +37,7 @@ mod tools;
 
 pub use activity::{thousands, Activity, Slice};
 pub use ask::{dialog, Answer, Opener, Quitting};
-pub use data::{decimal_comma, size_text, Control, Family, Group, Headline, Item, Node, Section, Shelf};
+pub use data::{decimal_comma, size_text, Control, Family, Group, Grown, GrownRow, Headline, Item, Node, Section, Shelf};
 pub use flow::{Event, Flow, Stage};
 pub use kit::{backdrop, backdrop_rounded, popover, sidebar, Entry, Row, Style, Words};
 pub use settings::Settings;

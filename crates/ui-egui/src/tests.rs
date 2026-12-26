@@ -547,7 +547,7 @@ fn the_disk_map_keeps_up_with_other_pages() {
     let mut flow = Flow::new(pages::section(Page::DiskMap, Look::default()));
     let mut before = root(true);
     before.children[0].picked = true;
-    flow.map_done(before);
+    flow.map_done(before, None);
     // The page has no cards; that must not send it back to the start.
     assert!(!settle(&mut flow, &HashSet::new(), &HashMap::new(), false));
     assert_eq!(flow.stage, Stage::Results);
@@ -1132,4 +1132,23 @@ fn an_earlier_cleanup_can_be_undone_from_my_activity() {
     r.work();
     assert!(before.exists() && !thrown.exists());
     assert!(r.shell.activity.back.is_none() && r.shell.activity.storage.is_empty(), "it no longer counts as cleaned");
+}
+
+#[test]
+fn what_grew_leads_to_its_folder_on_the_map() {
+    let mut r = Robot::new();
+    let child = |tag, name: &str| buton3d::pages::Node::file(name, 5_000_000_000 + tag as u64).tag(tag);
+    let folder = buton3d::pages::Node::folder("Movies", vec![child(3, "film"), child(4, "other")]).tag(2);
+    let root = buton3d::pages::Node::folder("Home", vec![child(1, "notes"), folder]);
+    let row = buton3d::pages::GrownRow { name: "film".into(), note: "+4 GB".into(), folder: false, way: vec![2, 3] };
+    let grown = buton3d::pages::Grown { button: "What Grew · +4 GB".into(), title: "Since".into(), rows: vec![row] };
+    r.shell.open(Page::DiskMap);
+    r.shell.flow(Page::DiskMap).unwrap().map_done(root, Some(grown));
+    r.wait(1.0);
+    r.click(960.0, 668.0);
+    r.wait(0.3);
+    assert_eq!(r.shell.flow(Page::DiskMap).unwrap().map_place(), [0; 0]);
+    // The only row of the list above the button.
+    r.click(1000.0, 584.0);
+    assert_eq!(r.shell.flow(Page::DiskMap).unwrap().map_place(), [2]);
 }
