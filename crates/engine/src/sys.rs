@@ -84,11 +84,16 @@ pub(crate) fn read(meta: &Metadata) -> i64 {
 #[cfg(unix)]
 mod unix;
 
-/// A path below `folder` with `/` between its names on every system, for tests.
+/// The way from `folder` to something in it, with `/` between the names on every system, as rules and git write it.
+pub(crate) fn inside(folder: &Path, path: &Path) -> Option<String> {
+    let names: Option<Vec<&str>> = path.strip_prefix(folder).ok()?.iter().map(|name| name.to_str()).collect();
+    Some(names?.join("/"))
+}
+
+/// The same for tests, which know that it is in there.
 #[cfg(test)]
 pub(crate) fn below(folder: &Path, path: &Path) -> String {
-    let names = path.strip_prefix(folder).ok().and_then(|p| p.iter().map(|name| name.to_str()).collect::<Option<Vec<_>>>());
-    names.unwrap_or_else(|| panic!("{} isn't in {}", path.display(), folder.display())).join("/")
+    inside(folder, path).unwrap_or_else(|| panic!("{} isn't in {}", path.display(), folder.display()))
 }
 
 /// Gives a file or a folder other dates, for tests. Windows wants to know that they are to be written.

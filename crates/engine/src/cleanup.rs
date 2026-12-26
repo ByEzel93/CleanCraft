@@ -967,6 +967,7 @@ mod tests {
                 ("Library/Caches/com.example.open.helper", "com.example.open.helper", true),
                 ("Library/Caches/held", "held", false),
                 ("Library/Caches/ms-playwright/chromium-1", "Playwright · chromium-1", false),
+                #[cfg(not(windows))] // Its programs lie on a disk with a letter.
                 ("Library/LaunchAgents/dead.plist", "dead.plist", false),
             ],
         );

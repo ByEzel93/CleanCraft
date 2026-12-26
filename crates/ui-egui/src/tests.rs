@@ -491,7 +491,8 @@ fn applications_list_apps_with_their_files() {
     assert_eq!(groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [0, 1, 0, 0, 1, 0, 1]);
     assert!(groups[3].opens && groups.iter().all(|g| g.picked().count() == 0));
     let (paint, left) = (&groups[1].items[0], &groups[4].items[0]);
-    assert!(paint.name == "Paint" && paint.tip.contains("~/Library/Preferences/com.maker.paint.plist"), "{}", paint.tip);
+    let settings = crate::results::short(&home.join("Library/Preferences/com.maker.paint.plist"), &home);
+    assert!(paint.name == "Paint" && paint.tip.contains(&settings), "{}", paint.tip);
     assert_eq!((left.name.as_str(), left.detail.as_str()), ("org.gone.writer", tr("App data")));
 
     // An app that was replaced since the scan stays, and so do its files.

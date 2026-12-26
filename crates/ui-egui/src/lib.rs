@@ -1431,7 +1431,7 @@ impl Shell {
         let steps = self.session.steps();
         // A card has room for a name, not for a path.
         let sight = if shown == real { self.session.sight() } else { String::new() };
-        let sight = sight.rsplit('/').next().unwrap_or_default().to_owned();
+        let sight = sight.rsplit(['/', std::path::MAIN_SEPARATOR]).next().unwrap_or_default().to_owned();
         let cards = news.then(|| care::summary(self.session.report(Part::Care), self.session.home(), cleancraft_engine::now() as i64, self.session.prefs()));
         if let Some(flow) = self.flow(Page::SmartCare).filter(|f| f.stage == Stage::Scanning) {
             if let Some(cards) = cards {
@@ -1502,7 +1502,7 @@ impl Shell {
     fn show_progress(&mut self) {
         let (done, total) = self.session.steps();
         let sight = self.session.sight();
-        let sight = if sight.starts_with('/') { results::short(Path::new(&sight), self.session.home()) } else { sight };
+        let sight = if Path::new(&sight).is_absolute() { results::short(Path::new(&sight), self.session.home()) } else { sight };
         match self.running {
             Some(Running::Scan(Part::Care)) => {}
             Some(Running::Scan(part)) => {

@@ -84,9 +84,9 @@ fn repository(project: &Path, home: &Path) -> Option<(PathBuf, PathBuf)> {
 /// Whether git keeps something in it. Not knowing counts as yes.
 fn is_kept(path: &Path, repository: Option<&(PathBuf, PathBuf)>) -> bool {
     let Some((notes, top)) = repository else { return false };
-    let Some(folder) = path.strip_prefix(top).ok().and_then(Path::to_str) else { return true };
+    let Some(folder) = crate::sys::inside(top, path) else { return true };
     match fs::read(notes.join("index")) {
-        Ok(index) => is_tracked(&index, folder).unwrap_or(true),
+        Ok(index) => is_tracked(&index, &folder).unwrap_or(true),
         Err(e) => e.kind() != ErrorKind::NotFound || !notes.is_dir(),
     }
 }

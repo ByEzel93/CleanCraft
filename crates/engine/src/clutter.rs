@@ -84,8 +84,7 @@ impl Scan<'_> {
         if self.walker.progress.is_stopped() {
             return files;
         }
-        let names = folder.strip_prefix(self.home).ok().and_then(|p| p.iter().map(|name| name.to_str()).collect::<Option<Vec<_>>>());
-        let inside = names.map(|names| names.join("/"));
+        let inside = crate::sys::inside(self.home, folder);
         let inside = inside.as_deref();
         if inside.is_some_and(|f| CLOSED_FOLDERS.contains(&f)) || self.builds.contains(folder) {
             return files;

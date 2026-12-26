@@ -4,6 +4,7 @@
 // No black window beside the one of the app.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod fit;
 /// What the window does with the system it runs on.
 #[cfg_attr(target_os = "macos", path = "mac/mod.rs")]
 #[cfg_attr(not(target_os = "macos"), path = "plain.rs")]
@@ -73,6 +74,7 @@ struct App {
     told: HashMap<usize, Option<Alert>>,
     overhang: overhang::Overhang,
     keys: keys::Keys,
+    fit: fit::Fit,
     shade: shade::Shade,
     screenshot: Option<PathBuf>,
     start_page: bool,
@@ -216,6 +218,7 @@ impl eframe::App for App {
 
     /// Runs while the window is hidden, too.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.fit.keep(ctx);
         if self.screenshot.is_none() {
             self.shell.follow_work();
             self.make_room(ctx);
@@ -356,6 +359,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 told: HashMap::new(),
                 overhang: overhang::Overhang::default(),
                 keys: keys::Keys::default(),
+                fit: fit::Fit::new(size.into()),
                 shade: shade::Shade::default(),
                 screenshot: args.screenshot,
                 start_page,
