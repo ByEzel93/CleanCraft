@@ -28,7 +28,7 @@ pub(crate) struct MapView {
     marks: Option<Marks>,
     pub grown: Option<Grown>,
     /// Büyüyenlerin listesi açık.
-    listing: bool,
+    pub listing: bool,
 }
 
 /// İşaretlilerin özeti. Ağaç büyük olabilir; her karede yeniden gezilmez.
@@ -356,7 +356,7 @@ impl MapView {
             if p.button("harita-buyuyen", left, 653.0, &grown.button, Some(Icon::Chart), Kind::Glass, true) {
                 self.listing = true;
             } else if self.listing {
-                let line = |r: &super::GrownRow| if r.folder { Icon::Folder } else { Icon::Copy };
+                let line = |r: &super::GrownRow| if r.folder { Icon::Folder } else { Icon::Paper };
                 let lines: Vec<Row> = grown.rows.iter().map(|r| Row { theme, icon: line(r), title: &r.name, note: &r.note }).collect();
                 // Liste düğmenin üstünde biter.
                 let top = p.rect(1176.0, 628.0 - 58.0 - lines.len() as f32 * 66.0, 0.0, 0.0).min;

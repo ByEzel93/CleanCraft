@@ -1,7 +1,7 @@
 //! What the menu in the menu bar says. The app draws it with macOS's own menu.
 use crate::i18n::{fill, tr};
 use buton3d::pages::size_text;
-use cleancraft_engine::{DeviceKind, Eater, Guard, Link, Network, Prefs, Speed, Vitals};
+use cleancraft_engine::{DeviceKind, Eater, Guard, Link, Network, Prefs, Speed, Verdict, Vitals};
 
 /// What a line of the menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,16 +99,30 @@ fn connected(now: &Vitals) -> Vec<Row> {
     if all.is_empty() { all } else { [vec![Row::Line, Row::Head(tr("Connected"))], all].concat() }
 }
 
+/// The first line: whether something slows this Mac down, and what.
+fn verdict(now: &Vitals) -> Option<Row> {
+    let text = match now.verdict()? {
+        Verdict::FailingDisk => tr("Your disk is failing: back up your files now").to_owned(),
+        Verdict::Hot => tr("Your Mac is hot and slows itself down to cool off").to_owned(),
+        Verdict::ShortMemory(Some((app, bytes))) => fill("Memory is running short: {} takes {}", &[&app, &size_text(bytes)]),
+        Verdict::ShortMemory(None) => tr("Memory is running short").to_owned(),
+        Verdict::FullDisk(free) => fill("Your disk is nearly full: {} left", &[&size_text(free)]),
+        Verdict::Hog(app) => fill("{} keeps your Mac busy", &[&app]),
+        Verdict::LowPower => return Some(Row::Fact("leaf", tr("Low Power Mode makes your Mac slower").to_owned())),
+        Verdict::Well => return Some(Row::Fact("checkmark.seal", tr("Nothing slows your Mac down").to_owned())),
+    };
+    Some(Row::Fact("exclamationmark.triangle", text))
+}
+
 /// `before` are the numbers read before these; how much runs through the network is known only between two looks.
 pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test, prefs: &Prefs) -> Vec<Row> {
-    let mut rows = Vec::new();
+    let mut rows: Vec<Row> = verdict(now).into_iter().flat_map(|v| [v, Row::Line]).collect();
     if let Some((free, whole)) = now.disk {
         rows.push(Row::Fact("internaldrive", fill("Disk: {} free of {}", &[&size_text(free), &size_text(whole)])));
     }
-    match now.well {
-        Some(true) => rows.push(Row::Fact("checkmark.circle", tr("Disk health: good").to_owned())),
-        Some(false) => rows.push(Row::Fact("exclamationmark.triangle", tr("Your disk is failing: back up your files now").to_owned())),
-        None => {}
+    // Bad news about it is the first line.
+    if now.well == Some(true) {
+        rows.push(Row::Fact("checkmark.circle", tr("Disk health: good").to_owned()));
     }
     if let Some((used, all)) = now.memory {
         let text = fill("Memory: {} of {} in use", &[&size_text(used), &size_text(all)]);
@@ -197,6 +211,7 @@ mod tests {
         let now = Vitals {
             awake: Some(8 * 86_400),
             well: Some(false),
+            disk: Some((500, 1000)),
             devices: vec![device("Mouse", Some(12)), device("Keys", None)],
             drives: vec![Volume { name: "Backup".into(), free: 5_000_000_000, whole: 9_000_000_000 }],
             ..Vitals::default()
@@ -212,6 +227,7 @@ mod tests {
             assert!(all.iter().any(|t| t == line), "{line} isn't in {all:?}");
         }
         assert!(all.iter().any(|t| t.starts_with("Backup: ") && t.contains("free of")));
+        assert_eq!(all[0], "Your disk is failing: back up your files now");
         let bare = Prefs { hints: false, drives: false, ..Prefs::default() };
         let fewer = rows(&now, None, Test::Never, &bare);
         assert!(!fewer.iter().any(|r| *r == Row::Head("Connected") || matches!(r, Row::Fact(_, t) if t.contains("restart"))));
