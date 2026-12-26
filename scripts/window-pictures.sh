@@ -22,5 +22,6 @@ picture map --part 7
 picture cleanup --part 2
 picture cleanup-list --part 2 --list-page
 picture startup --part 4
+picture apps --part 5
 picture settings --settings 1
 picture scans --settings 2

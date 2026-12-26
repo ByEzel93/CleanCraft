@@ -1,0 +1,100 @@
+# Packages for Windows and Linux, to try out and to put beside a release by hand. Nothing is published here. Each package is
+# opened once, so that a program that doesn't start is noticed.
+
+name: Packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["beta/**"]
+  pull_request:
+    paths:
+      - ".github/workflows/packages.yml"
+      - "packaging/linux/**"
+      - "packaging/windows/**"
+      - "scripts/package-*.sh"
+      - "apps/cleancraft/build.rs"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux
+    # The oldest one there is: the programs also run where the C library is newer, not older.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Tools
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends desktop-file-utils squashfs-tools xvfb mesa-vulkan-drivers libgl1-mesa-dri
+      - name: Build
+        run: scripts/package-linux.sh
+      - name: Open each one
+        run: |
+          python3 scripts/demo-home.py "$RUNNER_TEMP/demo"
+          cd target/dist/*/
+          pictures="$GITHUB_WORKSPACE/target/pictures"
+          mkdir -p "$pictures"
+          sudo apt-get install -qy --no-install-recommends ./*.deb
+          xvfb-run -a cleancraft --home "$RUNNER_TEMP/demo" --screenshot "$pictures/deb.png"
+          cleancraft-cli scan | tail -3
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a ./*.AppImage --home "$RUNNER_TEMP/demo" --screenshot "$pictures/appimage.png" --part 2
+          tar -C "$RUNNER_TEMP" -xzf ./*.tar.gz
+          cd "$RUNNER_TEMP"/CleanCraft-*/
+          HOME="$RUNNER_TEMP/person" XDG_DATA_HOME= ./install.sh
+          desktop-file-validate "$RUNNER_TEMP"/person/.local/share/applications/*.desktop
+          HOME="$RUNNER_TEMP/person" XDG_DATA_HOME= ./install.sh --remove
+          test -z "$(find "$RUNNER_TEMP/person" -type f)"
+          ls -l "$pictures"
+          test -s "$pictures/deb.png" && test -s "$pictures/appimage.png"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: packages-linux
+          path: |
+            target/dist
+            target/pictures
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build
+        run: scripts/package-windows.sh
+      - name: Open it
+        run: |
+          python scripts/demo-home.py "$RUNNER_TEMP/demo"
+          mkdir -p target/pictures
+          # Windows's own way, as somebody who downloads it does it.
+          powershell -NoProfile -Command "Expand-Archive -Path '$(ls target/dist/*/*.zip)' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/unpacked")'"
+          cd "$RUNNER_TEMP"/unpacked/*/
+          ls -l
+          ./CleanCraft.exe --home "$RUNNER_TEMP/demo" --screenshot "$GITHUB_WORKSPACE/target/pictures/zip.png"
+          ./cleancraft-cli.exe scan | tail -3
+          test -s "$GITHUB_WORKSPACE/target/pictures/zip.png"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: packages-windows
+          path: |
+            target/dist
+            target/pictures
+          if-no-files-found: error

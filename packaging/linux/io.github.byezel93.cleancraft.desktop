@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=CleanCraft
+GenericName=Disk Cleaner
+GenericName[tr]=Disk Temizleyici
+Comment=See what takes up space and clear it safely
+Comment[tr]=Neyin yer kapladığını gör, güvenle temizle
+Exec=cleancraft
+Icon=io.github.byezel93.cleancraft
+Terminal=false
+Categories=Utility;FileTools;
+Keywords=clean;junk;cache;disk;space;temizlik;
+StartupWMClass=io.github.byezel93.cleancraft

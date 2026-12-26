@@ -24,6 +24,9 @@ clap = { workspace = true }
 # The windows for choosing a folder or a file.
 rfd = { workspace = true }
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = { workspace = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true }
 objc2-foundation = { workspace = true }

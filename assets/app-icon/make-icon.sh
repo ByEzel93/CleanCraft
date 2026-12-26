@@ -1,5 +1,5 @@
-#!/bin/sh
-# Makes the pictures and cleancraft.icns from cleancraft.svg with VectorCraft's command-line tool (macOS only).
+#!/bin/bash
+# Makes the pictures and the icons for every system from cleancraft.svg with VectorCraft's command-line tool (macOS only).
 set -eu
 cd "$(dirname "$0")"
 folder=$(mktemp -d)
@@ -19,3 +19,10 @@ for size in 16 32 128 256 512; do
   sips --resampleHeightWidth $((size * 2)) $((size * 2)) macos/cleancraft-mac-1024.png --out "$folder/cleancraft.iconset/icon_${size}x$size@2x.png" >/dev/null
 done
 iconutil --convert icns --output cleancraft.icns "$folder/cleancraft.iconset"
+
+# Windows and Linux show the tile itself.
+for size in 16 24 32 48 64 128 256; do
+  sips --resampleHeightWidth $size $size cleancraft-1024.png --out "$folder/$size.png" >/dev/null
+done
+python3 ico.py ../../packaging/windows/cleancraft.ico "$folder"/{16,24,32,48,64,128,256}.png
+cp "$folder/256.png" ../../packaging/linux/io.github.byezel93.cleancraft.png
