@@ -467,6 +467,8 @@ pub const RULES: &[Rule] = &[
     rule(Category::BrokenPreferences, "Library/Preferences", Pick::BrokenPreferences, Review),
     rule(Category::BrokenPreferences, "Library/Preferences/ByHost", Pick::BrokenPreferences, Review),
     rule(Category::OldBackups, "Library/Application Support/MobileSync/Backup", Pick::OldBackups, Review),
+    // macOS doesn't make this folder again, and without it no app's crash is written down any more.
+    rule(Logs, "Library/Logs/DiagnosticReports", Files(&["ips", "crash", "diag", "spin", "hang"]), Safe),
     rule(Logs, "Library/Logs", Children, Safe),
     rule(Logs, "Library/Containers/*/Data/Library/Logs", Children, Safe),
     // Media that is fetched again when it is needed, which can take long.

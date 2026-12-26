@@ -990,6 +990,23 @@ mod tests {
     }
 
     #[test]
+    fn the_folder_for_crash_reports_stays() {
+        let h = Home::new();
+        h.junk(&[
+            "Library/Logs/DiagnosticReports/Some App-2026-12-26-131137.ips",
+            "Library/Logs/DiagnosticReports/Retired/old.ips",
+            "Library/Logs/Some App/a.log",
+        ]);
+        h.expect(
+            &Machine::default(),
+            &[
+                ("Library/Logs/DiagnosticReports/Some App-2026-12-26-131137.ips", "Some App-2026-12-26-131137.ips", true),
+                ("Library/Logs/Some App", "Some App", true),
+            ],
+        );
+    }
+
+    #[test]
     fn ai_tools_keep_their_chats_and_the_version_in_use() {
         let h = Home::new();
         let versions = ".local/share/claude/versions";
