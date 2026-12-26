@@ -208,7 +208,7 @@ impl Map {
         let may_go = |path: &Path| {
             let below = |top: &Path| path.strip_prefix(top).ok().map(|p| p.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>());
             match (below(&home), &other) {
-                (Some(names), _) => map::may_go(host, &names) && !path.strip_prefix(&home).is_ok_and(|p| folders.named.iter().any(|f| f == p)),
+                (Some(names), _) => map::may_go(host, &names) && !path.strip_prefix(&home).is_ok_and(|p| folders.has_one(&home, p)),
                 (None, Some(disk)) => below(disk).is_some_and(|names| map::may_go_from_disk(&names)),
                 (None, None) => below(Path::new("/")).is_some_and(|names| map::may_go_for_all(host, &names)),
             }

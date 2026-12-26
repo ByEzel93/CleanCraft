@@ -37,7 +37,8 @@ impl Places {
         // Every person on a Mac has one.
         let real = real && (user_cache.is_some() || !cfg!(target_os = "macos"));
         let host = if real { Host::HERE } else { homes::host_of(&home) };
-        let mut folders = Folders::of(&home, host);
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|config| real && config.is_absolute());
+        let mut folders = Folders::of(&home, host, config);
         if real {
             own::name_folders(&mut folders);
         }
@@ -47,7 +48,7 @@ impl Places {
     /// A folder that is no home folder, with the rules for a Mac.
     #[cfg(test)]
     pub(crate) fn like_a_mac(home: PathBuf) -> Self {
-        Self { real: false, user_cache: None, host: Host::Mac, folders: Folders::of(&home, Host::Mac), home }
+        Self { real: false, user_cache: None, host: Host::Mac, folders: Folders::of(&home, Host::Mac, None), home }
     }
 
     pub(crate) fn is_real(&self) -> bool {

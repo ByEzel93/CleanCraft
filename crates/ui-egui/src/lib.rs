@@ -14,7 +14,7 @@ mod theme;
 
 use crate::crowd::Crowd;
 use crate::i18n::{fill, tr};
-use crate::pages::{Goal, Page};
+use crate::pages::{Goal, MAC, Page};
 pub use crate::theme::{OVERHANG, font};
 use buton3d::pages::settings::Change;
 use buton3d::pages::{Activity, Answer, Carousel, Control, Event, Flow, Pick, Place, Row, Settings, Slot, Stage, Style, Tools, size_text};
@@ -321,7 +321,7 @@ impl Shell {
         browser.button.band = OVERHANG;
         let (tools, goals) = pages::tools(&session.prefs().stars);
         let home = session.home();
-        let tops = vec![home.ancestors().last().unwrap_or(home).to_path_buf(), home.to_path_buf()];
+        let tops = vec![cleancraft_engine::main_disk(home), home.to_path_buf()];
         let mut shell = Self {
             ctx: ctx.clone(),
             session,
@@ -1670,7 +1670,7 @@ impl Shell {
 
     /// Without Full Disk Access a page finds less than there is, so it says so itself, with a way to change it.
     fn say_blocked(&mut self, part: Part, blocked: usize) {
-        let shut = blocked > 0 && !self.session.has_disk_access();
+        let shut = MAC && blocked > 0 && !self.session.has_disk_access();
         let text = || [fill("Without Full Disk Access, {} folders stayed unseen.", &[&blocked.to_string()]), tr("Give Access").to_owned()];
         if let Some(flow) = self.showing(part) {
             flow.section.hint = shut.then(text);
@@ -1864,7 +1864,9 @@ impl Shell {
         }
         if !blocked.is_empty() {
             let note = fill("{} folders couldn't be opened.", &[&blocked.len().to_string()]);
-            tips.push((Theme::ORANGE, Icon::Lock, tr("Give Full Disk Access").to_owned(), note, Tip::DiskAccess));
+            // Elsewhere no switch opens them: they belong to the system or to somebody else.
+            let (title, tip) = if MAC { (tr("Give Full Disk Access"), Tip::DiskAccess) } else { (tr("Some folders stay closed"), Tip::Nothing) };
+            tips.push((Theme::ORANGE, Icon::Lock, title.to_owned(), note, tip));
         }
         if self.session.last_clean().is_some_and(|l| l.apps_guarded) {
             let note = tr("Turn on CleanCraft under App Management.").to_owned();

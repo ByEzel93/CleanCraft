@@ -5,16 +5,19 @@ use super::{FileId, RemoveError};
 use crate::progress::Progress;
 use crate::sys::wide;
 use std::io;
+use std::os::windows::fs::OpenOptionsExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use windows::Win32::Foundation::E_ABORT;
+use windows::Win32::Foundation::{E_ABORT, E_ACCESSDENIED};
 use windows::Win32::System::Com::{
     CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx,
 };
 use windows::Win32::UI::Shell::{
-    FILEOPERATION_FLAGS, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_EARLYFAILURE, FileOperation, IFileOperation,
-    IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
+    COPYENGINE_E_ACCESS_DENIED_SRC, COPYENGINE_E_ACCESSDENIED_READONLY, COPYENGINE_E_RECYCLE_BIN_NOT_FOUND, COPYENGINE_E_RECYCLE_FORCE_NUKE,
+    COPYENGINE_E_RECYCLE_PATH_TOO_LONG, COPYENGINE_E_RECYCLE_SIZE_TOO_BIG, COPYENGINE_E_REQUIRES_ELEVATION, FILEOPERATION_FLAGS, FOF_ALLOWUNDO,
+    FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_EARLYFAILURE, FileOperation, IFileOperation, IFileOperationProgressSink,
+    IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
 };
 use windows::core::{HRESULT, PCWSTR, Ref, Result as Answer, implement};
 use windows_sys::Win32::Foundation::LocalFree;
@@ -176,17 +179,37 @@ fn recycle(path: &Path) -> Answer<Option<PathBuf>> {
     Ok(landed)
 }
 
+/// Whether a program has this file, or one in this folder, open in a way that keeps it where it is.
+fn is_held(path: &Path) -> bool {
+    const DELETE: u32 = 0x0001_0000;
+    const EVERYBODY_MAY: u32 = 7;
+    const SHARING_VIOLATION: i32 = 32;
+    if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return std::fs::read_dir(path).is_ok_and(|all| all.flatten().any(|e| is_held(&e.path())));
+    }
+    // Only asks for the right to delete it, and lets go at once.
+    let asked = std::fs::OpenOptions::new().access_mode(DELETE).share_mode(EVERYBODY_MAY).open(path);
+    asked.is_err_and(|e| e.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
+/// What the shell's answer means for a person. It says no more than "denied" about a folder with an open file in it.
+fn meaning(e: &windows::core::Error, path: &Path) -> RemoveError {
+    match e.code() {
+        E_ABORT
+        | COPYENGINE_E_RECYCLE_FORCE_NUKE
+        | COPYENGINE_E_RECYCLE_SIZE_TOO_BIG
+        | COPYENGINE_E_RECYCLE_PATH_TOO_LONG
+        | COPYENGINE_E_RECYCLE_BIN_NOT_FOUND => RemoveError::NoRoom,
+        _ if is_held(path) => RemoveError::InUse,
+        E_ACCESSDENIED | COPYENGINE_E_ACCESS_DENIED_SRC | COPYENGINE_E_ACCESSDENIED_READONLY | COPYENGINE_E_REQUIRES_ELEVATION => RemoveError::NotAllowed,
+        // The shell's own answers come without words.
+        code => RemoveError::System(Some(e.message()).filter(|m| !m.is_empty()).unwrap_or_else(|| format!("Windows: {:#010x}", code.0))),
+    }
+}
+
 pub(super) fn throw_away(path: &Path) -> Result<Option<PathBuf>, RemoveError> {
-    const DENIED: i32 = 0x8007_0005_u32.cast_signed();
-    /// Somebody has it open: `ERROR_SHARING_VIOLATION`, and the shell's own word for it.
-    const IN_USE: [i32; 2] = [0x8007_0020_u32.cast_signed(), 0x8027_0027_u32.cast_signed()];
     let _stay = Stay::begin();
-    recycle(path).map_err(|e| match e.code() {
-        E_ABORT => RemoveError::NoRoom,
-        code if code.0 == DENIED => RemoveError::NotAllowed,
-        code if IN_USE.contains(&code.0) => RemoveError::InUse,
-        _ => RemoveError::System(e.message()),
-    })
+    recycle(path).map_err(|e| meaning(&e, path))
 }
 
 /// The bin calls a thing `$RABC123.txt` and the note about it `$IABC123.txt`.
@@ -268,7 +291,6 @@ mod tests {
     /// Programs mostly don't let others touch what they have open. Uses the real bin, so it only runs on GitHub's machines.
     #[test]
     fn a_folder_with_an_open_file_stays_whole() {
-        use std::os::windows::fs::OpenOptionsExt;
         if std::env::var_os("GITHUB_ACTIONS").is_none() {
             return;
         }
