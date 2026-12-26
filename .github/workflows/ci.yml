@@ -1,0 +1,80 @@
+# The checks AGENTS.md lists, on every pull request and every push to main: formatting, clippy with warnings as errors,
+# the tests, and the dependencies (licences, advisories, sources). The app is built too, so that a pull request can be
+# tried. It is signed ad hoc: the key of our releases isn't on GitHub.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup toolchain install && rustup target add x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Formatting
+        run: cargo fmt-check
+      - name: Clippy
+        run: cargo lint --workspace
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Compiles for Macs with Intel
+        run: cargo check --workspace --locked --target x86_64-apple-darwin
+
+  app:
+    name: App
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build
+        run: cargo build --release --locked -p cleancraft
+      - name: Make CleanCraft.app
+        run: |
+          app=$(CLEANCRAFT_SIGN=- scripts/macos-bundle.sh release)
+          codesign --verify --deep --strict "$app"
+          # A plain zip of the files would lose which of them may run.
+          ditto -c -k --keepParent "$app" CleanCraft.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: CleanCraft for Apple silicon
+          path: CleanCraft.zip
+          retention-days: 14
+
+  dependencies:
+    name: Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2
+        with:
+          # The action passes --all-features itself; its container needs the pinned Rust.
+          command: check
+          rust-version: "1.100.0"
+      - name: Every action is pinned to a full commit SHA
+        run: |
+          if grep -rhE '^\s*(- )?uses:' .github/workflows | grep -vE '@[0-9a-f]{40}([[:space:]]|$)'; then
+            echo "::error::Pin the action lines above to a full commit SHA."
+            exit 1
+          fi
