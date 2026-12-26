@@ -61,6 +61,8 @@ pub enum Event {
     Choose(usize, usize),
     /// Açılacak satırlar seçildi; [`Flow::take_openings`] numaralarını verir. Temizlik başlarken de bakılmalı.
     Open,
+    /// Biten temizlik geri alınsın.
+    PutBack,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -88,6 +90,8 @@ pub struct Flow {
     pub(super) ask: Option<Ask>,
     /// Temizlik sorusunun altında duran açık uygulamalar.
     pub apps: Vec<Opener>,
+    /// Bitiş sayfasında temizliği geri alan düğme olsun mu?
+    pub undo: bool,
     open: bool,
     pub(super) log: bool,
     pub(super) cleaned: Vec<(Icon, String, u64, usize)>,
@@ -114,6 +118,7 @@ impl Flow {
             manager: Manager::default(),
             ask: None,
             apps: Vec::new(),
+            undo: false,
             open: false,
             log: false,
             cleaned: Vec::new(),
@@ -229,6 +234,7 @@ impl Flow {
         }
         self.progress = 1.0;
         self.log = false;
+        self.undo = false;
         self.stage = Stage::Done;
     }
 
@@ -740,6 +746,8 @@ impl Flow {
         if p.button("kayit", bx, top + 118.0, label, None, Kind::Glass, true) {
             self.log = !self.log;
         }
+        bx += p.button_width(label, None) + 10.0;
+        let back = self.undo && p.button("geri-al", bx, top + 118.0, w.put_back, None, Kind::Glass, true);
         if self.log {
             let h = self.cleaned.len() as f32 * 44.0 + 16.0;
             let r = p.rect(x, top + 166.0, 400.0, h);
@@ -764,7 +772,7 @@ impl Flow {
             self.restart();
             return Some(Event::Restarted);
         }
-        None
+        back.then_some(Event::PutBack)
     }
 
     // ---- Boş sonuç ----

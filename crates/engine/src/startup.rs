@@ -523,7 +523,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
         for work in services {
             let all: Vec<_> = moved.by_ref().take(files(&work).len()).collect();
             let known = !all.is_empty();
-            let result = all.into_iter().collect::<Result<(), _>>().map_err(WorkError::File);
+            let result = all.into_iter().map(|r| r.map(drop)).collect::<Result<(), _>>().map_err(WorkError::File);
             end(work, if known { result } else { Err(WorkError::File(RemoveError::Gone)) });
         }
     }

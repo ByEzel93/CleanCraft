@@ -16,6 +16,7 @@ use crate::startup::{self, Chore, Tuned};
 use crate::thin;
 use crate::threats::{self, Look};
 use crate::twins::{self, Twin};
+use crate::undo::Thrown;
 use crate::updates::Update;
 use crate::walk::{Entry, Kind, Usage, Walker, list_dir, other_disks};
 use cleancraft_core::apps::Holds;
@@ -539,6 +540,8 @@ pub struct Outcome {
     pub failed: Vec<(Item, RemoveError)>,
     /// The tasks that ran with the same password.
     pub ran: Tuned,
+    /// Where each thing lies in the Trash, as far as it may go back from there.
+    pub thrown: Vec<Thrown>,
 }
 
 /// Moves the given items to the Trash; ones already there are deleted for good. What an app started
@@ -674,7 +677,8 @@ fn with_password(guarded: Vec<Item>, shared: Vec<(Item, Piece)>, tasks: &[Task],
     }
     for ((item, piece), end) in later.into_iter().chain(shared).zip(ends) {
         match end {
-            Ok(()) => {
+            Ok(to) => {
+                out.thrown.extend(Thrown::new(&piece, to, item.category));
                 if let Some(whole) = out.moved.iter_mut().find(|i| i.path == item.path) {
                     whole.usage.bytes += piece.bytes;
                     whole.parts.get_or_insert_default().with.push(piece);
@@ -690,7 +694,7 @@ fn with_password(guarded: Vec<Item>, shared: Vec<(Item, Piece)>, tasks: &[Task],
 
 /// Moves one item with everything that goes with it. An app whose own folder stays keeps its files; of
 /// what a removed app left, each part goes for itself. `first` is how the item itself ended, if that was already tried.
-fn take(mut item: Item, mut first_end: Option<Result<(), RemoveError>>, out: &mut Outcome) {
+fn take(mut item: Item, mut first_end: Option<Result<PathBuf, RemoveError>>, out: &mut Outcome) {
     let mut parts = item.parts.take().map(|p| *p).unwrap_or_default();
     let own = item.usage.bytes.saturating_sub(parts.with.iter().map(|p| p.bytes).sum());
     let with: Vec<Piece> = std::mem::take(&mut parts.with).into_iter().filter(|p| parts.takes(p)).collect();
@@ -701,12 +705,15 @@ fn take(mut item: Item, mut first_end: Option<Result<(), RemoveError>>, out: &mu
     for piece in first.into_iter().chain(with) {
         let whole = piece.path == item.path;
         let gone = match item.category {
-            _ if whole && first_end.is_some() => first_end.take().unwrap_or(Ok(())),
-            Category::LocalCopies => leave_in_cloud(&piece.path, &piece.root, piece.id),
-            _ => move_to_trash(&piece.path, &piece.root, piece.id).map(drop),
+            _ if whole && first_end.is_some() => first_end.take().transpose(),
+            Category::LocalCopies => leave_in_cloud(&piece.path, &piece.root, piece.id).map(|()| None),
+            _ => move_to_trash(&piece.path, &piece.root, piece.id),
         };
         match gone {
-            Ok(()) => moved.push(piece),
+            Ok(landed) => {
+                out.thrown.extend(landed.and_then(|to| Thrown::new(&piece, to, item.category)));
+                moved.push(piece);
+            }
             // A cleanup may have taken it first.
             Err(RemoveError::Gone) if !whole => {}
             Err(e) => {

@@ -37,6 +37,7 @@ mod thin;
 mod threats;
 mod tweaks;
 mod twins;
+mod undo;
 mod updates;
 mod vitals;
 mod walk;
@@ -70,6 +71,7 @@ pub use startup::{Agent, Chore, Login, Service, Startup, Tuned, Work, WorkError,
 pub use tabs::{Tab, TabKey, Tabs, scan as scan_tabs};
 pub use threats::Look;
 pub use tweaks::{Tweak, Tweaks};
+pub use undo::{Restored, Thrown, undo, undoable};
 pub use updates::Update;
 pub use vitals::{Battery, Eater, Vitals, vitals};
 pub use walk::{Usage, Walker};

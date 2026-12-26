@@ -946,3 +946,13 @@ Leave no .DS_Store files on network and USB disks	Ağ ve USB disklerinde .DS_Sto
 Finder keeps the look of a folder in them. It counts after you log in again.	Finder klasörün görünümünü bu dosyalarda tutar. Oturumu yeniden açtıktan sonra geçerli olur.
 Tell me when an app keeps the processor busy in the background	Bir uygulama arka planda işlemciyi yorunca haber ver
 That is a whole processor core or more, for ten minutes.	Yani on dakika boyunca en az bir işlemci çekirdeğinin tamamı.
+CleanCraft wants to put back what it moved to the Trash.	CleanCraft, Çöp Sepeti'ne taşıdıklarını yerine koymak istiyor.
+Put {} back where it was?	{} eski yerine konsun mu?
+It leaves the Trash and takes up its room again. What has been made anew since isn't replaced.	Çöp Sepeti'nden çıkar ve yeniden yer kaplar. Bu arada yenisi oluşanlara dokunulmaz.
+{} is back where it was	{} eski yerinde
+{} is back. {} items couldn't go back: {}	{} geri geldi. {} öğe geri konamadı: {}
+Nothing could go back: {}	Hiçbiri geri konamadı: {}
+Put Back {}	{} Geri Al
+Last cleanup: {}	Son temizlik: {}
+a newer one is in its place	yerinde yenisi var
+{} items	{} öğe

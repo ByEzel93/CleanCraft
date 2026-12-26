@@ -66,6 +66,7 @@ fn words() -> Words {
         review_rest: tr("Review the Rest"),
         show_log: tr("Show Log"),
         hide_log: tr("Hide Log"),
+        put_back: tr("Put Back"),
         search: tr("Search…"),
         smart: tr("Smartly"),
         all: tr("All"),
