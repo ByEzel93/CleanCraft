@@ -1096,3 +1096,40 @@ fn tools_open_their_list_and_keep_their_star() {
     r.click(551.0, 264.0);
     assert!(!stars(&r.shell).contains(&true));
 }
+
+#[test]
+fn an_earlier_cleanup_can_be_undone_from_my_activity() {
+    use std::os::unix::fs::MetadataExt;
+    let mut r = Robot::new();
+    let home = r.shell.session.home().to_path_buf();
+    let (thrown, before) = (home.join(".Trash/thrown"), home.join("Documents/thrown"));
+    assert!(r.shell.activity.back.is_none());
+    let text = format!(
+        "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>77</key><array><dict><key>from</key><string>{}</string><key>to</key><string>{}</string>\
+         <key>number</key><integer>{}</integer><key>category</key><string>{}</string><key>bytes</key><integer>9000</integer></dict></array></dict></plist>",
+        before.display(),
+        thrown.display(),
+        thrown.metadata().unwrap().ino(),
+        Category::LargeFiles.key(),
+    );
+    let data = home.join("Library/Application Support/CleanCraft");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("undo.plist"), text).unwrap();
+    std::fs::write(data.join("history.tsv"), format!("77\t{}\t9000\n", Category::LargeFiles.key())).unwrap();
+    r.shell = Shell::new(&r.ctx, home);
+    r.shell.open(Page::Activity);
+    r.wait(1.5);
+    assert!(r.shell.activity.back.is_some() && r.shell.activity.storage.len() == 1);
+
+    // The button asks first, and Esc leaves everything as it is.
+    r.click(1130.0, 77.0);
+    assert!(r.shell.returning.is_some());
+    r.key(Key::Escape);
+    assert!(r.shell.returning.is_none() && thrown.exists());
+    r.click(1130.0, 77.0);
+    let time = r.shell.returning.take().unwrap();
+    r.shell.waiting.push_back(Job::Back(time));
+    r.work();
+    assert!(before.exists() && !thrown.exists());
+    assert!(r.shell.activity.back.is_none() && r.shell.activity.storage.is_empty(), "it no longer counts as cleaned");
+}

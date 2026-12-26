@@ -4,7 +4,7 @@ use cleancraft_core::tabs::Fate;
 use cleancraft_core::{Category, human_size as human};
 use cleancraft_engine::{
     About, Cleaned, Ignored, Item, Look, Machine, Node, Online, Places, Prefs, Progress, Protection, Report, Shape, Startup, Walker, clean, find_drives,
-    load_history, now, remember, scan, scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, vitals,
+    load_history, now, remember, scan, scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, undo, undoable, vitals,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -115,6 +115,12 @@ enum Command {
         #[arg(long)]
         empty_trash: bool,
     },
+    /// Put back what the last cleanup moved to the Trash
+    PutBack {
+        /// Without this, only say what would happen
+        #[arg(long)]
+        yes: bool,
+    },
     /// Measure the space a folder takes on disk
     Size { path: PathBuf },
 }
@@ -160,6 +166,23 @@ fn history(home: &std::path::Path, json: bool) {
         println!("   {:>9}  {}", human(e.bytes), e.category.title());
     }
     println!("{} in all", human(all.iter().map(|e| e.bytes).sum()));
+}
+
+fn put_back(home: &std::path::Path, yes: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let Some((time, count, bytes)) = undoable(home) else {
+        println!("nothing of an earlier cleanup lies in the Trash any more");
+        return Ok(());
+    };
+    if !yes {
+        println!("{count} items, {}, would go back where they were. Confirm with --yes", human(bytes));
+        return Ok(());
+    }
+    let done = undo(home, time, "CleanCraft wants to put back what it moved to the Trash.", &Progress::default())?;
+    println!("{} items, {}, are back where they were", done.back.len(), human(done.bytes()));
+    for (thing, why) in &done.failed {
+        eprintln!("stayed in the Trash: {} ({why})", thing.from.display());
+    }
+    Ok(())
 }
 
 fn list(report: &Report, categories: &[Category], top: usize) {
@@ -276,6 +299,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         history(&home, json);
         return Ok(());
     }
+    if let Command::PutBack { yes } = args.command {
+        return put_back(&home, yes);
+    }
     let machine = Machine::now(&places);
     let (prefs, ignored) = (Prefs::load(&places.home), Ignored::load(&places.home));
     match args.command {
@@ -385,9 +411,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             let out = clean(chosen, &Machine::now(&places), "CleanCraft wants to move what was found to the Trash.", &Progress::default());
-            if remember(&places.home, &out.moved).is_err() {
-                eprintln!("this cleanup couldn't be added to your activity");
-            }
             let [moved, gone] = sums(&out.moved);
             println!("{} items moved to the Trash", moved.0);
             if gone.0 > 0 {
@@ -396,8 +419,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for (item, why) in &out.failed {
                 eprintln!("skipped: {} ({why})", item.path.display());
             }
+            if remember(&places.home, out).is_err() {
+                eprintln!("this cleanup couldn't be added to your activity");
+            }
         }
-        Command::Size { .. } | Command::Map { .. } | Command::History { .. } => unreachable!(),
+        Command::Size { .. } | Command::Map { .. } | Command::History { .. } | Command::PutBack { .. } => unreachable!(),
     }
     Ok(())
 }

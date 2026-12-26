@@ -25,6 +25,8 @@ pub struct Words {
     pub review_rest: &'static str,
     pub show_log: &'static str,
     pub hide_log: &'static str,
+    /// Biten temizliği geri alır.
+    pub put_back: &'static str,
     pub search: &'static str,
     pub smart: &'static str,
     pub all: &'static str,
@@ -99,6 +101,7 @@ impl Default for Words {
             review_rest: "Kalanları İncele",
             show_log: "Kaydı Göster",
             hide_log: "Kaydı Gizle",
+            put_back: "Geri Al",
             search: "Ara…",
             smart: "Akıllıca",
             all: "Tümü",

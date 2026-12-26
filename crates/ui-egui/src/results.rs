@@ -485,7 +485,7 @@ pub fn map(map: &Map, home: &Path) -> Node {
 }
 
 /// How long ago a moment was, in whole days, months or years.
-fn ago(seconds: i64) -> String {
+pub(crate) fn ago(seconds: i64) -> String {
     let days = seconds / (24 * 60 * 60);
     match days {
         ..1 => tr("today").to_owned(),

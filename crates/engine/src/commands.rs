@@ -21,6 +21,7 @@ use crate::startup::{self, Startup, Tuned, Work};
 use crate::tabs::{self, Tabs};
 use crate::threats::Look;
 use crate::tweaks::{self, Tweak, Tweaks};
+use crate::undo::{Restored, Thrown, Undo, restore};
 use crate::walk::{Usage, Walker};
 use cleancraft_core::protection::Weak;
 use cleancraft_core::startup::Task;
@@ -85,6 +86,11 @@ pub enum Command {
     /// The tasks run along with it, so that macOS asks for the password once for everything. How they went is said by
     /// the next [`Command::Tune`] that asks for them.
     Clean(Part, String, Vec<Task>),
+    /// Whatever is cleaned from here on counts as one cleanup, until this is said again.
+    Begin,
+    /// Puts back what the cleanup of this time moved to the Trash, as far as it still lies there; see
+    /// [`Session::undoable`]. The text is what macOS says if it has to ask for the password.
+    PutBack(u64, String),
     /// Does these things from the last scan of the startup or the protection part. The text is what macOS says if it has to ask for the password.
     Tune(Vec<Work>, String),
     /// Opens these apps so that they update themselves; for ones from the App Store, its page of updates.
@@ -310,6 +316,7 @@ enum Event {
     Clouded(Report, Cloud),
     Mapped(Map),
     Cleaned(Outcome),
+    Restored(Restored),
 }
 
 type Wake = Arc<dyn Fn() + Send + Sync>;
@@ -348,6 +355,10 @@ pub struct Session {
     /// Where the Disk Map starts.
     top: PathBuf,
     last_clean: Option<LastClean>,
+    /// The time that cleanups get which belong together.
+    begun: Option<u64>,
+    undo: Undo,
+    restored: Option<Restored>,
     error: Option<String>,
     walker: Arc<Walker>,
     events: Option<Receiver<Event>>,
@@ -388,6 +399,9 @@ impl Session {
             tuned: None,
             ran: Tuned::default(),
             last_clean: None,
+            begun: None,
+            undo: Undo::load(&home),
+            restored: None,
             error: None,
             walker: Arc::default(),
             events: None,
@@ -487,6 +501,18 @@ impl Session {
     }
     pub fn last_clean(&self) -> Option<&LastClean> {
         self.last_clean.as_ref()
+    }
+    /// The last cleanup that can still be undone: its time, how many things of it lie in the Trash, and their size.
+    pub fn undoable(&self) -> Option<(u64, usize, u64)> {
+        self.undo.last()
+    }
+    /// How the last [`Command::PutBack`] went.
+    pub fn restored(&self) -> Option<&Restored> {
+        self.restored.as_ref()
+    }
+    /// When the cleanups that belong together began.
+    pub fn begun(&self) -> Option<u64> {
+        self.begun
     }
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
@@ -629,6 +655,8 @@ impl Session {
             Command::SelectRecommended(part) => self.results_mut(part).select(Item::selected_by_default),
             Command::SelectNone(part) => self.results_mut(part).selected.clear(),
             Command::Clean(part, question, tasks) => self.start_clean(part, question, tasks),
+            Command::Begin => self.begun = Some(history::now()),
+            Command::PutBack(time, question) => self.start_putting_back(time, question),
             Command::Tune(works, question) => self.start_tuning(works, question),
         }
     }
@@ -852,7 +880,7 @@ impl Session {
                 if let Some(map) = &mut self.map {
                     gone.iter().for_each(|path| map.forget(path));
                 }
-                self.remember(&outcome.moved);
+                self.remember(&outcome.moved, std::mem::take(&mut outcome.thrown));
                 self.last_clean = Some(LastClean {
                     moved: gone.into_iter().cloned().collect(),
                     bytes: outcome.moved.iter().map(|i| i.usage.bytes).sum(),
@@ -862,11 +890,23 @@ impl Session {
                 });
                 self.phase = Phase::Ready;
             }
+            Event::Restored(restored) => {
+                let kept = history::correct(&self.home, &restored).and_then(|()| self.undo.settle(&self.home, &restored));
+                if kept.is_err() {
+                    self.error = Some("This cleanup couldn't be added to your activity.".into());
+                }
+                self.history = history::load(&self.home);
+                self.restored = Some(restored);
+                self.phase = Phase::Ready;
+            }
         }
     }
 
-    fn remember(&mut self, moved: &[Item]) {
-        let time = history::now();
+    fn remember(&mut self, moved: &[Item], thrown: Vec<Thrown>) {
+        let time = self.begun.unwrap_or_else(history::now);
+        if self.undo.add(&self.home, time, thrown).is_err() {
+            self.error = Some("This cleanup couldn't be added to your activity.".into());
+        }
         let entries = history::entries(moved, time);
         if !entries.is_empty() && history::add(&self.home, &entries).is_err() {
             self.error = Some("This cleanup couldn't be added to your activity.".into());
@@ -995,6 +1035,19 @@ impl Session {
             }
             Event::Tuned(out)
         });
+    }
+
+    fn start_putting_back(&mut self, time: u64, question: String) {
+        let things = self.undo.of(time);
+        if things.is_empty() {
+            return;
+        }
+        self.walker = Arc::default();
+        self.restored = None;
+        self.error = None;
+        self.phase = Phase::Cleaning;
+        let walker = Arc::clone(&self.walker);
+        self.run(move || Event::Restored(restore(time, things, &question, &walker.progress)));
     }
 
     fn start_clean(&mut self, part: Part, question: String, tasks: Vec<Task>) {
