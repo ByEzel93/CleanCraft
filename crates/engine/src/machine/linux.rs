@@ -40,6 +40,9 @@ fn files_of(process: &Path) -> Vec<(PathBuf, bool)> {
     found
 }
 
+/// They lie where everybody expects them, or where the home folder says.
+pub(super) fn name_folders(_: &mut crate::homes::Folders) {}
+
 /// Only the programs of this person: Linux keeps those of others to itself.
 pub(super) fn look(machine: &mut Machine, _: &Places) {
     let mut written = HashSet::new();
@@ -49,7 +52,10 @@ pub(super) fn look(machine: &mut Machine, _: &Places) {
             continue;
         }
         machine.processes.insert(number);
-        machine.names.extend(fs::read_to_string(process.join("comm")).ok().map(|n| n.trim().to_lowercase()));
+        let name = fs::read_to_string(process.join("comm")).unwrap_or_default().trim().to_lowercase();
+        // Some say what they are doing right after their name: `npm install`.
+        machine.names.extend(name.split_once(' ').map(|(first, _)| first.to_owned()));
+        machine.names.insert(name);
         machine.names.extend(sys::program_of(number).and_then(|p| Some(p.file_name()?.to_str()?.to_lowercase())));
         for (path, only_read) in files_of(&process) {
             if only_read {

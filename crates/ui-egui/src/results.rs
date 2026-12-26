@@ -124,7 +124,7 @@ fn clutter_kinds() -> [Kind; 6] {
 pub(crate) fn kinds() -> [Kind; 6] {
     use Category::{
         AiModels, AiTools, AppCaches, AppExtras, BrokenAgents, BrokenPreferences, DeletedUsers, DevTools, DiskImages, HalfDownloads, Logs, MailDownloads,
-        OldBackups, OldVersions, SystemCaches, SystemLogs, Trash, Xcode,
+        OldBackups, OldVersions, SystemCaches, SystemLogs, Temporary, Trash, Xcode,
     };
     let kind = |icon, name, note, holds, found| Kind { icon, name, note, holds, found };
     [
@@ -137,6 +137,7 @@ pub(crate) fn kinds() -> [Kind; 6] {
                 SystemCaches,
                 Logs,
                 SystemLogs,
+                Temporary,
                 BrokenAgents,
                 BrokenPreferences,
                 OldBackups,
@@ -876,11 +877,20 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
     let weekly =
         if due { tr("Your weekly maintenance is ready. Run it in one go.") } else { tr("This week's maintenance is done. You can run it again if you like.") };
     let settings = tr("These start from inside an app. Only System Settings can switch them off.");
+    let logins = Group::new(Icon::Power, tr("Login Items"), tr("Apps that open by themselves when you log in."), "", logins)
+        .unit(tr("apps"))
+        .counted(tr("{} Login Item Found"), tr("{} Login Items Found"));
+    let services = Group::new(Icon::Lock, tr("In System Settings"), settings, tr("Open"), services)
+        .unit(tr("programs"))
+        .counted(tr("{} Item in System Settings"), tr("{} Items in System Settings"))
+        .opens();
+    // The rest is only looked for on a Mac so far.
+    if !crate::pages::MAC {
+        return std::iter::once(logins).chain(Some(services).filter(|s| !s.items.is_empty())).collect();
+    }
     vec![
         Group::new(Icon::Wrench, tr("Weekly Maintenance"), weekly, tr("Run"), tasks).counted(tr("{} Maintenance Task"), tr("{} Maintenance Tasks")),
-        Group::new(Icon::Power, tr("Login Items"), tr("Apps that open by themselves when you log in."), "", logins)
-            .unit(tr("apps"))
-            .counted(tr("{} Login Item Found"), tr("{} Login Items Found")),
+        logins,
         Group::new(Icon::Rocket, tr("Background Items"), tr("Helpers that work without a window. Stop those you don't need."), "", agents)
             .unit(tr("programs"))
             .counted(tr("{} Background Item Found"), tr("{} Background Items Found")),
@@ -905,16 +915,14 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         )
         .unit(tr("servers"))
         .counted(tr("{} Local Server"), tr("{} Local Servers")),
-        Group::new(Icon::Lock, tr("In System Settings"), settings, tr("Open"), services)
-            .unit(tr("programs"))
-            .counted(tr("{} Item in System Settings"), tr("{} Items in System Settings"))
-            .opens(),
+        services,
     ]
 }
 
 /// The headline of the Performance page.
 pub fn startup_title(found: &Startup) -> String {
     match found.chores.iter().filter(|c| c.due && !c.busy).count() {
+        0 if !crate::pages::MAC && found.logins.is_empty() && found.services.is_empty() => tr("Nothing starts by itself").to_owned(),
         0 => tr("No maintenance is due. Here is what starts by itself:").to_owned(),
         1 => tr("One suggested task is ready").to_owned(),
         n => fill("{} suggested tasks are ready", &[&n.to_string()]),
@@ -924,7 +932,7 @@ pub fn startup_title(found: &Startup) -> String {
 /// What each tag of the Performance page stands for: something to do and the file to show. Services come last and only have a file.
 pub fn works(found: &Startup) -> (Vec<Work>, Vec<PathBuf>) {
     let tasks = found.chores.iter().map(|c| Work::Run(c.task));
-    let logins = found.logins.iter().map(|l| Work::StopLogin(l.path.clone()));
+    let logins = found.logins.iter().map(|l| Work::StopLogin(l.clone()));
     let agents = found.agents.iter().map(|a| Work::StopAgent(a.path.clone()));
     let (everyones, services): (Vec<&Service>, Vec<&Service>) = found.services.iter().partition(|s| s.can_stop());
     let everyones = everyones.into_iter().filter_map(|s| s.paths.first().cloned()).map(Work::StopService);
@@ -934,7 +942,8 @@ pub fn works(found: &Startup) -> (Vec<Work>, Vec<PathBuf>) {
     let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(busy).chain(servers).chain(everyones).collect();
     let file = |w: &Work| match w {
         Work::Run(_) | Work::Revoke(..) | Work::Forget(..) | Work::Update(_) | Work::CloseTab(_) | Work::Erase(..) | Work::ForgetNetwork(_) => PathBuf::new(),
-        Work::StopLogin(path) | Work::StopAgent(path) | Work::StopService(path) => path.clone(),
+        Work::StopLogin(login) => login.path.clone(),
+        Work::StopAgent(path) | Work::StopService(path) => path.clone(),
         Work::EndServer(process) => found.servers.iter().find(|s| s.process == *process).map(|s| s.folder.clone()).unwrap_or_default(),
         Work::Quit(process) => found.busy.iter().find(|b| b.app.process == *process).map(|b| b.app.path.clone()).unwrap_or_default(),
         Work::Eject(volume) => found.images.iter().find(|i| i.volume == *volume).map(|i| i.file.clone()).unwrap_or_default(),

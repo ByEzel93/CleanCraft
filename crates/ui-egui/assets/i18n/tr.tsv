@@ -292,6 +292,7 @@ Apps that open by themselves when you log in.	Bilgisayar açılınca kendiliğin
 Helpers that work without a window. Stop those you don't need.	Sen görmesen de çalışan yardımcı programlar. Gerekmeyeni durdur.
 programs	program
 In System Settings	Sistem Ayarları'nda
+Nothing starts by itself	Kendiliğinden başlayan bir şey yok
 No maintenance is due. Here is what starts by itself:	Önerilen iş yok. Kendiliğinden başlayanlar burada:
 One suggested task is ready	Önerilen 1 görev hazır
 {} suggested tasks are ready	Önerilen {} görev hazır
@@ -641,6 +642,9 @@ Caches that all people on this Mac share. macOS asks for your password.	Bu Mac'i
 User Log Files	Kullanıcı Günlükleri
 Notes that apps write about their work. Only somebody looking for an error needs them.	Uygulamaların yaptıklarını yazdığı notlar. Yalnızca hata arayana gerekir.
 System Log Files	Sistem Günlükleri
+Temporary files	Geçici dosyalar
+Temporary Files	Geçici Dosyalar
+What programs put aside for a moment and forgot. Nothing in them changed for a week.	Programların bir anlığına kenara koyup unuttukları. İçlerinde bir haftadır hiçbir şey değişmedi.
 Closed notes of macOS and of helpers that work for everyone. macOS asks for your password.	macOS'in ve herkes için çalışan yardımcıların kapanmış notları. macOS şifreni sorar.
 Broken Login Items	Bozuk Başlangıç Öğeleri
 They should start a program that is no longer on this Mac.	Bu Mac'te artık olmayan bir programı başlatmaya çalışırlar.

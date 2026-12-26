@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub(crate) struct Folders {
     pub(crate) downloads: PathBuf,
+    pub(crate) desktop: PathBuf,
     pub(crate) pictures: PathBuf,
     /// All of them that have a name of their own, below the home folder. Linux names them in the person's language.
     pub(crate) named: Vec<PathBuf>,
@@ -31,6 +32,7 @@ impl Folders {
         let find = |key: &str, usual: &str| home.join(named.iter().find(|(k, _)| k == key).map_or(Path::new(usual), |(_, folder)| folder));
         Self {
             downloads: find("DOWNLOAD", "Downloads"),
+            desktop: find("DESKTOP", "Desktop"),
             pictures: find("PICTURES", "Pictures"),
             named: named.iter().map(|(_, folder)| folder.clone()).collect(),
         }
@@ -38,7 +40,7 @@ impl Folders {
 
     /// Whether this is one of them or one of them lies in it. `place` is below the home folder.
     pub(crate) fn has_one(&self, home: &Path, place: &Path) -> bool {
-        let own = [&self.downloads, &self.pictures].into_iter().filter_map(|p| p.strip_prefix(home).ok());
+        let own = [&self.downloads, &self.desktop, &self.pictures].into_iter().filter_map(|p| p.strip_prefix(home).ok());
         own.chain(self.named.iter().map(PathBuf::as_path)).any(|folder| folder.starts_with(place))
     }
 }

@@ -1,12 +1,25 @@
 //! How Windows says what runs. It has no list of open files, but it doesn't let go of an open file either: moving one
 //! fails, and the file stays.
 use super::{Machine, Noted, Places};
-use crate::sys;
+use crate::homes::Folders;
+use crate::sys::{self, known_folder};
 use std::path::{Path, PathBuf};
+use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Downloads, FOLDERID_Pictures};
 
 /// Windows keeps caches in the home folder.
 pub(super) fn user_cache(_: &Path) -> Option<PathBuf> {
     None
+}
+
+/// People may move these folders, and OneDrive does it for them.
+pub(super) fn name_folders(folders: &mut Folders) {
+    for (place, folder) in
+        [(&mut folders.downloads, &FOLDERID_Downloads), (&mut folders.desktop, &FOLDERID_Desktop), (&mut folders.pictures, &FOLDERID_Pictures)]
+    {
+        if let Some(path) = known_folder(folder) {
+            *place = path;
+        }
+    }
 }
 
 pub(super) fn look(machine: &mut Machine, _: &Places) {
@@ -31,6 +44,14 @@ pub(super) fn noted(batch: &[PathBuf]) -> Vec<Noted> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_says_where_the_folders_are() {
+        let home = crate::sys::real(&std::env::home_dir().unwrap()).unwrap();
+        let places = Places::of(home);
+        // Somebody may have moved them.
+        assert!(places.is_real() && places.folders.downloads.is_absolute() && places.folders.desktop.is_absolute(), "{:?}", places.folders);
+    }
 
     #[test]
     fn a_running_program_is_seen() {

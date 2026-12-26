@@ -2,6 +2,7 @@
 //! the Apple menu, and the history of downloads.
 use super::Entry;
 use crate::machine::ask;
+use crate::startup::Login;
 use cleancraft_core::protection::Recent;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -50,15 +51,22 @@ fn place(item: &AnyObject) -> Option<PathBuf> {
     Some(PathBuf::from(url.path()?.to_string()))
 }
 
-/// Where the apps are that open at login. Items whose app is gone are left out.
-pub(crate) fn logins() -> Vec<PathBuf> {
+/// Items whose app is gone are left out.
+pub(crate) fn logins() -> Vec<Login> {
+    let login = |path: PathBuf| Some(Login { name: path.file_stem()?.to_string_lossy().into_owned(), path, entry: String::new() });
+    places().into_iter().filter_map(login).collect()
+}
+
+/// Where the apps are that open at login.
+fn places() -> Vec<PathBuf> {
     // SAFETY: a constant of macOS.
     let Some((_, items)) = read(unsafe { LOGIN_ITEMS }) else { return Vec::new() };
     items.iter().filter_map(|i| place(&i)).filter(|p| p.exists()).collect()
 }
 
 /// Takes an app off that list; the app itself stays. Looks again whether it is gone.
-pub(crate) fn remove_login(app: &Path) -> bool {
+pub(crate) fn remove_login(login: &Login) -> bool {
+    let app = login.path.as_path();
     // SAFETY: a constant of macOS.
     if let Some((list, items)) = read(unsafe { LOGIN_ITEMS }) {
         for item in items.iter().filter(|i| place(i).as_deref() == Some(app)) {
@@ -66,7 +74,7 @@ pub(crate) fn remove_login(app: &Path) -> bool {
             unsafe { LSSharedFileListItemRemove(&raw const *list, &raw const *item) };
         }
     }
-    !logins().iter().any(|p| p == app)
+    !places().iter().any(|p| p == app)
 }
 
 /// `None` for the downloads, which are in a file.
@@ -194,7 +202,7 @@ mod tests {
     /// Only looks: the list belongs to whoever runs the tests.
     #[test]
     fn the_list_can_be_read() {
-        assert!(logins().iter().all(|p| p.is_absolute()));
+        assert!(places().iter().all(|p| p.is_absolute()));
         // The keys have to be the same the next time.
         let keys = || entries(Recent::Apps, Path::new("/")).map(|all| all.into_iter().map(|e| e.key).collect::<HashSet<_>>());
         assert!(keys() == keys());

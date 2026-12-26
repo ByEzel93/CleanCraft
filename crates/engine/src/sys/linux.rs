@@ -11,6 +11,25 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// Every desktop has settings of its own, and nothing here needs them.
+pub(crate) const LOGIN_SETTINGS: &str = "";
+
+/// Whether the system says which files are open. They are listed in `/proc`.
+pub(crate) const TELLS_WHAT_IS_OPEN: bool = true;
+
+/// Whether another folder is shown at this place, maybe one of the same disk (`mount --bind`): what goes here goes there.
+fn is_top(folder: &Path) -> bool {
+    let Ok(text) = CString::new(folder.as_os_str().as_bytes()) else { return true };
+    // SAFETY: `statx` is plain integers, for which zero is valid.
+    let mut about: libc::statx = unsafe { std::mem::zeroed() };
+    let marks = libc::AT_SYMLINK_NOFOLLOW | libc::AT_NO_AUTOMOUNT;
+    // SAFETY: `text` is a NUL-terminated string and `about` a writable `statx`; both outlive the call.
+    let answered = unsafe { libc::statx(libc::AT_FDCWD, text.as_ptr(), marks, 0, &raw mut about) } == 0;
+    // Kernels before 5.8 don't say it.
+    let mark = libc::STATX_ATTR_MOUNT_ROOT as u64;
+    answered && about.stx_attributes_mask & about.stx_attributes & mark != 0
+}
+
 /// Calls `visit` for each direct child. Never follows a symlink at `path`. Returns how many entries were unreadable.
 pub fn list_dir(path: &Path, mut visit: impl FnMut(Entry<'_>)) -> io::Result<u64> {
     let own = path.symlink_metadata()?;
@@ -39,7 +58,7 @@ pub fn list_dir(path: &Path, mut visit: impl FnMut(Entry<'_>)) -> io::Result<u64
             links: if kind == Kind::Dir { 1 } else { u32::try_from(meta.nlink()).unwrap_or(u32::MAX) },
             allocated: meta.blocks() * 512,
             len: if kind == Kind::Dir { 0 } else { meta.len() },
-            is_mount: kind == Kind::Dir && meta.dev() != own.dev(),
+            is_mount: kind == Kind::Dir && (meta.dev() != own.dev() || is_top(&entry.path())),
             clone: 0,
             held: false,
             online_only: false,
@@ -98,6 +117,11 @@ fn mounts(text: &str) -> Vec<Mount> {
 
 fn mounted() -> Vec<Mount> {
     mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default())
+}
+
+/// Whether another folder is shown here or further down.
+pub(crate) fn leads_elsewhere(path: &Path) -> bool {
+    mounted().iter().any(|m| m.place.starts_with(path))
 }
 
 fn is_remote(path: &Path) -> bool {
@@ -237,6 +261,30 @@ pub(crate) fn reveal(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only an administrator can show a folder at another place, so this only runs on GitHub's machines.
+    #[test]
+    fn a_folder_shown_at_another_place_stays() {
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
+        let [own, there] = ["own", "cache/there"].map(|name| home.join(name));
+        [&own, &there].iter().for_each(|folder| std::fs::create_dir_all(folder).unwrap());
+        std::fs::write(own.join("thesis.txt"), "text").unwrap();
+        let root = |args: &[&std::ffi::OsStr]| assert!(Command::new("sudo").arg("-n").args(args).status().unwrap().success());
+        root(&["mount".as_ref(), "--bind".as_ref(), own.as_os_str(), there.as_os_str()]);
+        let mut tops = Vec::new();
+        list_dir(&home.join("cache"), |e| tops.push(e.is_mount)).unwrap();
+        let held = crate::walk::Walker::default().measure(&home).held;
+        let throw = |path: &Path| crate::remove::move_to_trash(path, &home, crate::remove::FileId::of(path).unwrap());
+        let answers = [throw(&home.join("cache")), throw(&there)];
+        root(&["umount".as_ref(), there.as_os_str()]);
+        assert_eq!((tops, held), (vec![true], 1));
+        assert_eq!(answers, [Err(crate::remove::RemoveError::NotAllowed), Err(crate::remove::RemoveError::NotAllowed)]);
+        assert!(own.join("thesis.txt").exists() && !leads_elsewhere(&home));
+    }
 
     #[test]
     fn only_disks_that_people_connect_are_listed() {

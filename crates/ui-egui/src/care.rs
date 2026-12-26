@@ -1,11 +1,11 @@
 //! The Cleanup page's cards with the kinds of files on them, and Smart Care's cards, which bring the pages together.
 use crate::i18n::{fill, tr};
-use crate::pages::Page;
+use crate::pages::{HOST, Page};
 use crate::results::{TASKS, chore, guarded_rows, kinds, rows, threat_note, update};
 use buton3d::Icon;
 use buton3d::pages::{Family, Group, Headline, Item, Shelf, size_text};
-use cleancraft_core::Category;
 use cleancraft_core::startup::Task;
+use cleancraft_core::{Category, is_looked_for};
 use cleancraft_engine::{Care, Chore, Prefs, Report};
 use std::path::Path;
 
@@ -29,6 +29,10 @@ pub fn family(category: Category) -> Family {
         Category::SystemLogs => {
             family(Icon::Paper, tr("System Log Files"), tr("Closed notes of macOS and of helpers that work for everyone. macOS asks for your password."))
                 .emblem(Icon::Gear)
+        }
+        Category::Temporary => {
+            family(Icon::Clock, tr("Temporary Files"), tr("What programs put aside for a moment and forgot. Nothing in them changed for a week."))
+                .emblem(Icon::Paper)
         }
         Category::BrokenAgents => family(Icon::Power, tr("Broken Login Items"), tr("They should start a program that is no longer on this Mac.")),
         Category::BrokenPreferences => {
@@ -74,9 +78,9 @@ pub fn groups(report: &Report, home: &Path) -> Vec<Group> {
             let place = |i: &cleancraft_engine::Item| k.holds.iter().position(|c| *c == i.category);
             row.family = report.items.get(row.tag).and_then(place).unwrap_or_default();
         }
-        // The largest kind stands first.
+        // The largest kind stands first, without those that this system doesn't have.
         let sum = |nth: usize| card.items.iter().filter(|row| row.family == nth).map(|row| row.bytes).sum::<u64>();
-        let mut order: Vec<usize> = (0..k.holds.len()).collect();
+        let mut order: Vec<usize> = (0..k.holds.len()).filter(|nth| k.holds.get(*nth).is_some_and(|c| is_shown(report, *c))).collect();
         order.sort_by_cached_key(|nth| std::cmp::Reverse(sum(*nth)));
         for row in &mut card.items {
             row.family = order.iter().position(|nth| *nth == row.family).unwrap_or_default();
@@ -85,7 +89,12 @@ pub fn groups(report: &Report, home: &Path) -> Vec<Group> {
         card.shelves = vec![Shelf::new(k.name, k.note, kinds)];
         card
     };
-    kinds().into_iter().map(card).collect()
+    kinds().into_iter().filter(|k| k.holds.iter().any(|c| is_shown(report, *c))).map(card).collect()
+}
+
+/// Whether this system has such files. What was found is shown in any case.
+fn is_shown(report: &Report, category: Category) -> bool {
+    is_looked_for(category, HOST) || report.total(category) > 0
 }
 
 /// Everything the Cleanup page shows, on one card, with the same rows picked and the same amounts.

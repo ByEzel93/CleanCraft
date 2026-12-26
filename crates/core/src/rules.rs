@@ -1,6 +1,10 @@
 //! What the Cleanup module looks for. Written for CleanCraft from the documented or
 //! default cache locations of macOS and common developer tools. Which kinds of junk there
 //! are, and what may be selected without asking, was compared with CleanMyMac (MECHANICS.md).
+use crate::host::Host;
+
+mod linux;
+mod windows;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Category {
@@ -18,6 +22,8 @@ pub enum Category {
     Logs,
     /// Logs of macOS and of what works for everyone.
     SystemLogs,
+    /// What programs put aside for a moment and forgot.
+    Temporary,
     BrokenAgents,
     BrokenPreferences,
     OldBackups,
@@ -62,7 +68,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Threats,
         Self::BrowserData,
         Self::CloudFiles,
@@ -71,6 +77,7 @@ impl Category {
         Self::SystemCaches,
         Self::Logs,
         Self::SystemLogs,
+        Self::Temporary,
         Self::BrokenAgents,
         Self::BrokenPreferences,
         Self::OldBackups,
@@ -115,6 +122,7 @@ impl Category {
             Self::SystemCaches => "System caches",
             Self::Logs => "Logs",
             Self::SystemLogs => "System logs",
+            Self::Temporary => "Temporary files",
             Self::Xcode => "Xcode leftovers",
             Self::DevTools => "Developer tools",
             Self::Projects => "Builds in projects",
@@ -155,6 +163,7 @@ impl Category {
             Self::SystemCaches => "system-caches",
             Self::Logs => "logs",
             Self::SystemLogs => "system-logs",
+            Self::Temporary => "temporary",
             Self::Xcode => "xcode",
             Self::DevTools => "dev-tools",
             Self::Projects => "projects",
@@ -233,6 +242,14 @@ pub enum Pick {
     NpxTools,
     /// Logs that were closed and put aside: `system.log.3.gz`, `keybagd.log.0`.
     ClosedLogs,
+    /// Every direct child in which nothing was changed or made for a week.
+    Untouched,
+    /// Versions of an app beside a newer one, with the updater that put them there: `app-1.2.3`.
+    OutrunApps,
+    /// Installers of Windows. A program that may be one goes by its name.
+    Setups,
+    /// What lies in a Recycle Bin, under names that Windows made up.
+    Binned,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -250,6 +267,11 @@ pub enum Base {
     Apps,
     /// The person's own cache folder outside the home folder, `getconf DARWIN_USER_CACHE_DIR`.
     UserCache,
+    /// The person's folder for downloads, whatever it is called.
+    Downloads,
+    Desktop,
+    /// The person's own trash on every disk, where it isn't simply a folder in the home folder.
+    Bins,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -296,6 +318,15 @@ impl Rule {
     }
     const fn among_users(self) -> Self {
         Self { base: Base::Users, ..self }
+    }
+    const fn in_downloads(self) -> Self {
+        Self { base: Base::Downloads, ..self }
+    }
+    const fn on_desktop(self) -> Self {
+        Self { base: Base::Desktop, ..self }
+    }
+    const fn in_bins(self) -> Self {
+        Self { base: Base::Bins, ..self }
     }
     const fn in_user_cache(self) -> Self {
         Self { base: Base::UserCache, ..self }
@@ -374,12 +405,77 @@ const INSTALLERS: Pick = Files(&["dmg", "iso", "xip", "pkg", "mpkg"]);
 
 /// What the editors of JetBrains, and Android Studio, make again by themselves.
 const EDITOR_CACHES: Pick = Named(&["index", "log", "tmp", "compile-server", "jcef_cache"]);
+/// Pictures and pages Firefox and Thunderbird fetch or draw again.
+const GECKO_CACHES: Pick = Named(&["cache2", "startupCache", "thumbnails"]);
 /// Earlier versions of a person's code, also of what was never committed. `caches` holds the texts, `LocalHistory` the
 /// list of them.
 const EDITOR_REST: Pick = Except(&["LocalHistory", "caches"]);
 
-/// Order matters: the first rule to reach a path owns it, so specific rules come first.
-pub const RULES: &[Rule] = &[
+/// Tools that keep their files in the same place on every system.
+const EVERYWHERE: &[Rule] = &[
+    rule(DevTools, ".cache/puppeteer", Children, Review).named("Puppeteer"),
+    // Tools started with uvx run from inside this cache.
+    rule(DevTools, ".cache/uv", Children, Review).of("uv").named("uv"),
+    rule(DevTools, ".npm/_cacache", Children, Safe).of("npm").named("npm"),
+    rule(DevTools, ".cargo/registry/cache", Children, Safe).of("cargo").named("Cargo"),
+    rule(DevTools, ".gradle/caches", Children, Review).named("Gradle"),
+    rule(DevTools, ".gradle/wrapper/dists", Children, Review).named("Gradle"),
+    rule(DevTools, ".bun/install", Named(&["cache"]), Review).of("bun").named("Bun"),
+    rule(DevTools, "go/pkg/mod/cache", Named(&["download"]), Review).of("go").named("Go"),
+    rule(DevTools, ".cargo/registry", Named(&["src"]), Review).of("cargo").named("Cargo"),
+    rule(DevTools, ".cargo/git", Named(&["checkouts", "db"]), Review).of("cargo").named("Cargo"),
+    rule(DevTools, ".composer/cache", Children, Review).named("Composer"),
+    rule(DevTools, ".cocoapods/repos", Children, Review).of("pod").named("CocoaPods"),
+    rule(DevTools, ".cache/prisma", Children, Review).named("Prisma"),
+    rule(DevTools, ".npm/_npx", NpxTools, Review).of("npx").named("npx"),
+    rule(DevTools, ".cache/node", Named(&["corepack"]), Review).named("Node"),
+    rule(DevTools, ".cache/selenium", Children, Review).named("Selenium"),
+    rule(DevTools, ".cache/pre-commit", Children, Review).of("pre-commit").named("pre-commit"),
+    rule(DevTools, ".yarn/berry", Named(&["cache"]), Review).of("yarn").named("Yarn"),
+    // Maven also keeps here what somebody built on this computer for other projects.
+    rule(DevTools, ".m2", Named(&["repository"]), Review).named("Maven"),
+    rule(DevTools, ".ivy2", Named(&["cache"]), Review).named("Ivy"),
+    rule(DevTools, ".nuget", Named(&["packages"]), Review).of("dotnet").named("NuGet"),
+    rule(DevTools, ".pub-cache", Named(&["hosted"]), Review).of("dart").named("Dart"),
+    rule(DevTools, ".terraform.d", Named(&["plugin-cache"]), Review).of("terraform").named("Terraform"),
+    rule(DevTools, "miniconda3", Named(&["pkgs"]), Review).of("conda").named("Conda"),
+    rule(DevTools, "anaconda3", Named(&["pkgs"]), Review).of("conda").named("Conda"),
+    rule(DevTools, "miniforge3", Named(&["pkgs"]), Review).of("conda").named("Conda"),
+    // The memory of a phone as it was when its emulator was closed. Without it the phone starts from scratch, with
+    // everything that is saved on it.
+    rule(DevTools, ".android/avd/*.avd", Named(&["snapshots"]), Review),
+    rule(DevTools, ".android", Named(&["cache", "build-cache"]), Review).named("Android"),
+    // The editor clears them when it starts, unless one of its windows stays open for weeks.
+    rule(DevTools, ".vscode/extensions", WrittenOff, Review).of("com.microsoft.VSCode").named("VS Code"),
+    rule(DevTools, ".vscode-insiders/extensions", WrittenOff, Review).of("com.microsoft.VSCodeInsiders").named("VS Code Insiders"),
+    rule(DevTools, ".vscode-oss/extensions", WrittenOff, Review).of("com.vscodium").named("VSCodium"),
+    rule(DevTools, ".cursor/extensions", WrittenOff, Review).of("Cursor").named("Cursor"),
+    rule(DevTools, ".windsurf/extensions", WrittenOff, Review).of("Windsurf").named("Windsurf"),
+    rule(AiTools, ".claude/debug", Children, Safe).of("claude").named("Claude Code"),
+    rule(AiTools, ".claude/telemetry", Children, Safe).of("claude").named("Claude Code"),
+    rule(AiTools, ".claude/shell-snapshots", Children, Safe).of("claude").named("Claude Code"),
+    rule(AiTools, ".codex/cache", Named(&["codex_apps_tools", "codex_apps_server_info"]), Safe).of("codex").named("Codex"),
+    rule(AiTools, ".codex/packages/standalone/releases", OldVersions(".codex/packages/standalone/current"), Safe).named("Codex"),
+    // Python, Node and Office tools that Codex fetches when a task needs them.
+    rule(AiTools, ".cache/codex-runtimes", Children, Review).of("codex").named("Codex"),
+    // Films of what the agent did in its browser.
+    rule(AiTools, ".gemini/antigravity*", Named(&["browser_recordings"]), Review).of("Antigravity"),
+    rule(AiTools, ".codex/tmp", Children, Safe).of("codex").named("Codex"),
+    rule(AiTools, ".local/share/opencode/log", Children, Safe).of("opencode").named("opencode"),
+    // The browsers that AI agents drive.
+    rule(AiTools, ".gemini/antigravity-browser-profile", Named(CHROMIUM_CACHES), Safe).named("Antigravity"),
+    rule(AiTools, ".gemini/antigravity-browser-profile/Default", Named(CHROMIUM_CACHES), Safe).named("Antigravity"),
+    rule(AiTools, ".cache/chrome-devtools-mcp/chrome-profile", Named(CHROMIUM_CACHES), Safe).named("Chrome DevTools"),
+    rule(AiTools, ".cache/chrome-devtools-mcp/chrome-profile/Default", Named(CHROMIUM_CACHES), Safe).named("Chrome DevTools"),
+    rule(AiModels, ".ollama/models", Children, Review).named("Ollama"),
+    rule(AiModels, ".lmstudio/models", Children, Review).named("LM Studio"),
+    rule(AiModels, ".cache/huggingface/hub", Children, Review).named("Hugging Face"),
+    rule(AiModels, ".cache/torch", Named(&["hub"]), Review).named("PyTorch"),
+    rule(AiModels, ".cache/whisper", Children, Review).named("Whisper"),
+    rule(Category::HalfDownloads, "", Pick::Unfinished, Review).in_downloads(),
+];
+
+const MAC: &[Rule] = &[
     // Shared by all projects and slow to build again.
     rule(Xcode, "Library/Developer/Xcode/DerivedData", Named(&["ModuleCache.noindex", "SymbolCache.noindex"]), Review).of(XCODE),
     rule(Xcode, "Library/Developer/Xcode/DerivedData", Children, Safe).of(XCODE),
@@ -411,79 +507,19 @@ pub const RULES: &[Rule] = &[
     // Browsers that test tools downloaded. They don't come back until someone installs them again.
     rule(DevTools, "Library/Caches/ms-playwright", Children, Review).named("Playwright"),
     rule(DevTools, "Library/Caches/Cypress", Children, Review).named("Cypress"),
-    rule(DevTools, ".cache/puppeteer", Children, Review).named("Puppeteer"),
-    // Tools started with uvx run from inside this cache.
-    rule(DevTools, ".cache/uv", Children, Review).of("uv").named("uv"),
-    rule(DevTools, ".npm/_cacache", Children, Safe).of("npm").named("npm"),
-    rule(DevTools, ".cargo/registry/cache", Children, Safe).of("cargo").named("Cargo"),
-    rule(DevTools, ".gradle/caches", Children, Review).named("Gradle"),
-    rule(DevTools, ".gradle/wrapper/dists", Children, Review).named("Gradle"),
-    rule(DevTools, ".bun/install", Named(&["cache"]), Review).of("bun").named("Bun"),
-    rule(DevTools, "go/pkg/mod/cache", Named(&["download"]), Review).of("go").named("Go"),
-    rule(DevTools, ".cargo/registry", Named(&["src"]), Review).of("cargo").named("Cargo"),
-    rule(DevTools, ".cargo/git", Named(&["checkouts", "db"]), Review).of("cargo").named("Cargo"),
-    rule(DevTools, ".composer/cache", Children, Review).named("Composer"),
-    rule(DevTools, ".cocoapods/repos", Children, Review).of("pod").named("CocoaPods"),
-    rule(DevTools, ".cache/prisma", Children, Review).named("Prisma"),
-    rule(DevTools, ".npm/_npx", NpxTools, Review).of("npx").named("npx"),
-    rule(DevTools, ".cache/node", Named(&["corepack"]), Review).named("Node"),
-    rule(DevTools, ".cache/selenium", Children, Review).named("Selenium"),
-    rule(DevTools, ".cache/pre-commit", Children, Review).of("pre-commit").named("pre-commit"),
-    rule(DevTools, ".yarn/berry", Named(&["cache"]), Review).of("yarn").named("Yarn"),
-    // Maven also keeps here what somebody built on this Mac for other projects.
-    rule(DevTools, ".m2", Named(&["repository"]), Review).named("Maven"),
-    rule(DevTools, ".ivy2", Named(&["cache"]), Review).named("Ivy"),
-    rule(DevTools, ".nuget", Named(&["packages"]), Review).of("dotnet").named("NuGet"),
-    rule(DevTools, ".pub-cache", Named(&["hosted"]), Review).of("dart").named("Dart"),
-    rule(DevTools, ".terraform.d", Named(&["plugin-cache"]), Review).of("terraform").named("Terraform"),
-    rule(DevTools, "miniconda3", Named(&["pkgs"]), Review).of("conda").named("Conda"),
-    rule(DevTools, "anaconda3", Named(&["pkgs"]), Review).of("conda").named("Conda"),
-    rule(DevTools, "miniforge3", Named(&["pkgs"]), Review).of("conda").named("Conda"),
-    // The memory of a phone as it was when its emulator was closed. Without it the phone starts from scratch, with
-    // everything that is saved on it.
-    rule(DevTools, ".android/avd/*.avd", Named(&["snapshots"]), Review),
-    rule(DevTools, ".android", Named(&["cache", "build-cache"]), Review).named("Android"),
     // What the editor fetched to install an extension, and its program in a faster form, once for every version.
     rule(DevTools, "Library/Application Support/Code", Named(&["CachedData", "CachedExtensionVSIXs"]), Review).named("VS Code"),
     rule(DevTools, "Library/Application Support/Cursor", Named(&["CachedData", "CachedExtensionVSIXs"]), Review).named("Cursor"),
-    // The editor clears them when it starts, unless one of its windows stays open for weeks.
-    rule(DevTools, ".vscode/extensions", WrittenOff, Review).of("com.microsoft.VSCode").named("VS Code"),
-    rule(DevTools, ".vscode-insiders/extensions", WrittenOff, Review).of("com.microsoft.VSCodeInsiders").named("VS Code Insiders"),
-    rule(DevTools, ".vscode-oss/extensions", WrittenOff, Review).of("com.vscodium").named("VSCodium"),
-    rule(DevTools, ".cursor/extensions", WrittenOff, Review).of("Cursor").named("Cursor"),
-    rule(DevTools, ".windsurf/extensions", WrittenOff, Review).of("Windsurf").named("Windsurf"),
     rule(DevTools, "Cellar/*", OldKegs, Review).of_homebrew(),
     rule(DevTools, "Library/pnpm/store", Children, Review).of("pnpm").named("pnpm"),
     rule(AiTools, "Library/Caches/claude-cli-nodejs", Children, Safe).of("claude").named("Claude Code"),
-    rule(AiTools, ".claude/debug", Children, Safe).of("claude").named("Claude Code"),
-    rule(AiTools, ".claude/telemetry", Children, Safe).of("claude").named("Claude Code"),
-    rule(AiTools, ".claude/shell-snapshots", Children, Safe).of("claude").named("Claude Code"),
     rule(AiTools, ".local/share/claude/versions", OldVersions(".local/bin/claude"), Safe).named("Claude Code"),
-    rule(AiTools, ".codex/cache", Named(&["codex_apps_tools", "codex_apps_server_info"]), Safe).of("codex").named("Codex"),
-    rule(AiTools, ".codex/packages/standalone/releases", OldVersions(".codex/packages/standalone/current"), Safe).named("Codex"),
-    // Python, Node and Office tools that Codex fetches when a task needs them.
-    rule(AiTools, ".cache/codex-runtimes", Children, Review).of("codex").named("Codex"),
     rule(AiTools, "Library/Application Support/Claude/claude-code", Superseded, Review).named("Claude"),
     rule(AiTools, "Library/Application Support/Claude/claude-code-vm", Superseded, Review).named("Claude"),
-    // Films of what the agent did in its browser.
-    rule(AiTools, ".gemini/antigravity*", Named(&["browser_recordings"]), Review).of("Antigravity"),
-    rule(AiTools, ".codex/tmp", Children, Safe).of("codex").named("Codex"),
-    rule(AiTools, ".local/share/opencode/log", Children, Safe).of("opencode").named("opencode"),
-    // The browsers that AI agents drive.
-    rule(AiTools, ".gemini/antigravity-browser-profile", Named(CHROMIUM_CACHES), Safe).named("Antigravity"),
-    rule(AiTools, ".gemini/antigravity-browser-profile/Default", Named(CHROMIUM_CACHES), Safe).named("Antigravity"),
-    rule(AiTools, ".cache/chrome-devtools-mcp/chrome-profile", Named(CHROMIUM_CACHES), Safe).named("Chrome DevTools"),
-    rule(AiTools, ".cache/chrome-devtools-mcp/chrome-profile/Default", Named(CHROMIUM_CACHES), Safe).named("Chrome DevTools"),
-    rule(AiModels, ".ollama/models", Children, Review).named("Ollama"),
-    rule(AiModels, ".lmstudio/models", Children, Review).named("LM Studio"),
-    rule(AiModels, ".cache/huggingface/hub", Children, Review).named("Hugging Face"),
-    rule(AiModels, ".cache/torch", Named(&["hub"]), Review).named("PyTorch"),
-    rule(AiModels, ".cache/whisper", Children, Review).named("Whisper"),
     rule(MailDownloads, "Library/Containers/com.apple.mail/Data/Library/Mail Downloads", Attachments, Review),
     rule(MailDownloads, "Library/Mail Downloads", Attachments, Review),
-    rule(DiskImages, "Downloads", INSTALLERS, Review),
-    rule(DiskImages, "Desktop", INSTALLERS, Review),
-    rule(Category::HalfDownloads, "Downloads", Pick::Unfinished, Review),
+    rule(DiskImages, "", INSTALLERS, Review).in_downloads(),
+    rule(DiskImages, "", INSTALLERS, Review).on_desktop(),
     // The browser clears them itself the next time it is opened after an update, if nothing goes wrong.
     rule(Category::OldVersions, "*.app/Contents/Frameworks/*.framework/Versions", OldEngines, Review).among_apps(),
     rule(Category::OldVersions, "Library/Application Support/JetBrains", Superseded, Review).named("JetBrains"),
@@ -512,15 +548,89 @@ pub const RULES: &[Rule] = &[
     rule(Trash, ".Trash", Children, Safe),
 ];
 
+impl Rule {
+    /// The names of the program that works with these files. A Mac knows its apps by ids, other systems by their files.
+    pub fn owners(&self) -> impl Iterator<Item = &'static str> + use<> {
+        let elsewhere: &[&str] = match self.owner {
+            Some("com.microsoft.VSCode") => &["code"],
+            Some("com.microsoft.VSCodeInsiders") => &["code - insiders", "code-insiders"],
+            Some("com.vscodium") => &["codium", "vscodium"],
+            // Their folders have the names of the editors, their programs don't.
+            Some("jetbrains") => &[
+                "idea64",
+                "webstorm64",
+                "pycharm64",
+                "phpstorm64",
+                "clion64",
+                "goland64",
+                "rider64",
+                "rubymine64",
+                "datagrip64",
+                "dataspell64",
+                "rustrover64",
+                "aqua64",
+                "writerside64",
+                "mps64",
+            ],
+            _ => &[],
+        };
+        self.owner.into_iter().chain(elsewhere.iter().copied())
+    }
+}
+
+/// The rules for a system. Order matters: the first rule to reach a path owns it, so specific rules come first.
+pub fn rules(host: Host) -> impl Iterator<Item = &'static Rule> {
+    let own = match host {
+        Host::Mac => MAC,
+        Host::Windows => windows::WINDOWS,
+        Host::Linux => linux::LINUX,
+    };
+    EVERYWHERE.iter().chain(own)
+}
+
+/// Whether Cleanup can find this kind of file on a system.
+pub fn is_looked_for(category: Category, host: Host) -> bool {
+    // Parts of apps aren't found by a rule.
+    rules(host).any(|r| r.category == category) || (host == Host::Mac && category == Category::AppExtras)
+}
+
+/// Whether a file with this name puts something on Windows. Any program could be one, so it has to say so.
+pub fn is_setup(name: &str) -> bool {
+    let name = name.to_lowercase();
+    match name.rsplit_once('.') {
+        Some((name, "exe")) => name.contains("setup") || name.contains("install"),
+        Some((_, ending)) => ["msi", "msix", "msixbundle", "appx", "appxbundle", "iso"].contains(&ending),
+        None => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    const HOSTS: [Host; 3] = [Host::Mac, Host::Windows, Host::Linux];
+
+    #[test]
+    fn setups_say_what_they_are() {
+        for name in ["VLC-3.0-Setup.exe", "installer.EXE", "node-v26.msi", "ubuntu.iso"] {
+            assert!(is_setup(name), "{name}");
+        }
+        for name in ["rufus-4.6p.exe", "setup.txt", "setup", "install.sh"] {
+            assert!(!is_setup(name), "{name}");
+        }
+    }
+
     #[test]
     fn rules_stay_inside_their_base() {
-        for r in RULES {
+        for r in HOSTS.into_iter().flat_map(rules) {
             assert!(!r.folder.starts_with('/') && !r.folder.split('/').any(|part| part == ".." || part.matches('*').count() > 1), "{}", r.folder);
-            assert!(!r.folder.is_empty() || matches!(r.base, Base::UserCache | Base::SystemLog), "a rule may not cover the whole home folder");
+            assert!(!r.folder.is_empty() || !matches!(r.base, Base::Home | Base::Shared | Base::Users), "a rule may not cover the whole home folder");
+        }
+        // On Windows nothing but caches may be swept out of the folders where apps keep everything.
+        let top = |r: &&Rule| r.base == Base::Home && r.folder.starts_with("AppData") && r.folder.split('/').count() < 4;
+        for r in rules(Host::Windows).filter(top) {
+            let whole = matches!(r.pick, Children | Except(_));
+            assert!(!whole || r.app.is_some(), "{} is taken as a whole", r.folder);
         }
     }
 
@@ -538,6 +648,6 @@ mod tests {
     #[test]
     fn nothing_personal_is_covered() {
         let kept = [".claude", ".claude/projects", ".claude/file-history", ".codex", ".codex/sessions", ".gemini", ".gemini/tmp", "Documents"];
-        assert!(RULES.iter().all(|r| !kept.contains(&r.folder)));
+        assert!(HOSTS.into_iter().flat_map(rules).all(|r| !kept.contains(&r.folder)));
     }
 }

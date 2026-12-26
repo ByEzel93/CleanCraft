@@ -20,6 +20,9 @@ fn has_simulators(places: &Places) -> bool {
     places.is_real() && places.home.join("Library/Developer/CoreSimulator/Devices").is_dir()
 }
 
+/// They lie where everybody expects them, or where the home folder says.
+pub(super) fn name_folders(_: &mut crate::homes::Folders) {}
+
 pub(super) fn look(machine: &mut Machine, places: &Places) {
     let uid = places.home.metadata().map(|m| m.uid().to_string()).unwrap_or_default();
     let (files, images, simulators, runtimes) = std::thread::scope(|s| {

@@ -35,6 +35,13 @@ const EXT_CLONEID: u32 = 0x0000_0100;
 const EXT_CLONE_REFCNT: u32 = 0x0000_1000;
 const FSOPT_ATTR_CMN_EXTENDED: u64 = 0x20;
 const MNT_IS_MOUNTPOINT: u32 = 0x1;
+
+/// The page of its settings with what starts at login.
+pub(crate) const LOGIN_SETTINGS: &str = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension";
+
+/// Whether the system says which files are open. lsof lists them.
+pub(crate) const TELLS_WHAT_IS_OPEN: bool = true;
+
 /// Locked by its owner or by macOS, or only in the cloud: UF_IMMUTABLE, UF_APPEND, UF_DATAVAULT,
 /// SF_IMMUTABLE, SF_APPEND, SF_RESTRICTED, SF_NOUNLINK and SF_DATALESS.
 const HELD: u32 = 0x2 | 0x4 | 0x80 | 0x0002_0000 | 0x0004_0000 | 0x0008_0000 | 0x0010_0000 | DATALESS;

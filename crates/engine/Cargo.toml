@@ -36,6 +36,7 @@ block2 = { workspace = true }
 [target.'cfg(windows)'.dependencies]
 windows = { workspace = true }
 windows-core = { workspace = true }
+windows-registry = { workspace = true }
 windows-sys = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]

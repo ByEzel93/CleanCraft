@@ -12,7 +12,7 @@ use crate::machine::ask_long;
 use crate::progress::Progress;
 use crate::sys;
 use crate::walk::Walker;
-pub(crate) use own::{delete_from_photos, free_purgeable, leave_in_cloud, purgeable, trash};
+pub(crate) use own::{bins, delete_from_photos, free_purgeable, leave_in_cloud, purgeable, trash};
 use own::{is_trash, may_ask_for, trade};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -190,6 +190,7 @@ pub(crate) fn delete_from_trash(path: &Path, root: &Path, expected: FileId) -> R
         return Err(RemoveError::OutsideRoot);
     }
     check(path, root, expected)?;
+    own::may_empty(path, root)?;
     if !path.symlink_metadata().map_err(told)?.is_dir() {
         std::fs::remove_file(path).map_err(told)?;
         own::forget_note(path);

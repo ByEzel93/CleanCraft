@@ -17,6 +17,11 @@ use std::time::{Duration, Instant};
 /// `NSFileWriteNoPermissionError`.
 const NO_PERMISSION: isize = 513;
 
+/// The rules know them by their places.
+pub(crate) fn bins(_: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// Where the Trash of a home folder is.
 pub(crate) fn trash(home: &Path) -> PathBuf {
     home.join(".Trash")
@@ -68,6 +73,11 @@ pub(super) fn may_ask_for(root: &Path) -> bool {
         || root == Path::new("/Users/Deleted Users")
         || (root.starts_with("/Library") && !root.starts_with("/Library/Apple"))
         || home.is_some_and(|h| root.starts_with(h))
+}
+
+/// Nothing else has to be looked at here.
+pub(super) fn may_empty(_: &Path, _: &Path) -> Result<(), RemoveError> {
+    Ok(())
 }
 
 /// Whether somebody else's folder lets this person take things out of it.
