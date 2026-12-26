@@ -22,6 +22,10 @@ tempfile = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# On a Mac the system reads pictures.
+image = { workspace = true, features = ["bmp", "gif", "jpeg", "tiff", "webp"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true }
 objc2-foundation = { workspace = true }
@@ -33,3 +37,6 @@ block2 = { workspace = true }
 windows = { workspace = true }
 windows-core = { workspace = true }
 windows-sys = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+image = { workspace = true, features = ["bmp", "jpeg", "png", "tiff"] }

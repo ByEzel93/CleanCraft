@@ -5,6 +5,7 @@ use crate::machine::Places;
 use crate::remove::FileId;
 use crate::sys;
 use crate::walk::{Kind, Usage, Walker, list_dir};
+use cleancraft_core::host::Host;
 use cleancraft_core::{Category, Safety, clutter, map};
 use rayon::prelude::*;
 use std::io::ErrorKind;
@@ -52,12 +53,12 @@ pub struct Map {
     pub purgeable: u64,
     /// Folders in the home folder that macOS would not let us list.
     pub blocked: Vec<PathBuf>,
-    home: PathBuf,
+    places: Places,
 }
 
 struct Scan<'a> {
     walker: &'a Walker,
-    home: &'a Path,
+    places: &'a Places,
     /// Smaller things are added up.
     small: u64,
     /// Whether finished work counts as steps: the bytes found, or the folders two levels down.
@@ -105,7 +106,7 @@ impl Scan<'_> {
             }
         });
         folder.held |= !matches!(listed, Ok(0));
-        if listed.is_err_and(|e| e.kind() == ErrorKind::PermissionDenied) && path.starts_with(self.home) {
+        if listed.is_err_and(|e| e.kind() == ErrorKind::PermissionDenied) && path.starts_with(&self.places.home) {
             self.blocked.lock().unwrap_or_else(PoisonError::into_inner).push(path.to_path_buf());
         }
         let loose = rest.files + folder.children.len() as u64;
@@ -140,7 +141,7 @@ impl Scan<'_> {
     }
 
     fn folder(&self, path: PathBuf, name: String, id: FileId, depth: usize) -> Option<Node> {
-        if path.to_str().is_some_and(map::is_elsewhere) {
+        if path.to_str().is_some_and(|p| map::is_elsewhere(self.places.host, p)) {
             return None;
         }
         let found = if clutter::is_package(&name) {
@@ -176,10 +177,10 @@ fn grandchildren(folder: &Path) -> usize {
 
 /// Draws the map of `folder`. Stays on its disk and never follows symlinks.
 pub fn scan(places: &Places, folder: &Path, walker: &Walker) -> Map {
-    let whole = folder == Path::new("/");
+    let whole = folder.parent().is_none();
     let used = if whole { sys::disk_of(folder).map_or(0, |disk| disk.used()) } else { 0 };
     walker.progress.expect(if whole { used as usize } else { grandchildren(folder) });
-    let mut scan = Scan { walker, home: &places.home, small: map::SMALL, steps: if whole { Steps::Bytes } else { Steps::Folders }, blocked: Mutex::default() };
+    let mut scan = Scan { walker, places, small: map::SMALL, steps: if whole { Steps::Bytes } else { Steps::Folders }, blocked: Mutex::default() };
     let id = FileId::of(folder).unwrap_or(NOWHERE);
     let mut root = scan.read(folder, String::new(), id, 0);
     if root.bytes < map::SMALL * 500 && !walker.progress.is_stopped() {
@@ -190,35 +191,31 @@ pub fn scan(places: &Places, folder: &Path, walker: &Walker) -> Map {
     }
     let mut blocked = scan.blocked.into_inner().unwrap_or_else(PoisonError::into_inner);
     blocked.sort();
-    let mut map = Map { folder: folder.to_path_buf(), hidden: used.saturating_sub(root.bytes), purgeable: 0, root, blocked, home: places.home.clone() };
+    let mut map = Map { folder: folder.to_path_buf(), hidden: used.saturating_sub(root.bytes), purgeable: 0, root, blocked, places: places.clone() };
     map.purgeable = if whole { sys::purgeable(folder).min(map.hidden) } else { 0 };
     map.judge();
     map
-}
-
-/// The disk under `/Volumes` that a path is on.
-fn other_disk(path: &Path) -> Option<PathBuf> {
-    let name = path.strip_prefix("/Volumes").ok()?.components().next()?;
-    Some(Path::new("/Volumes").join(name))
 }
 
 impl Map {
     /// Numbers the nodes and says which of them may go.
     fn judge(&mut self) {
         let start = self.folder.clone();
-        // On another disk everything is a person's own, unless a macOS lives there.
-        let other = other_disk(&start).filter(|disk| disk.is_dir() && !disk.is_symlink() && !disk.join("System/Library").exists());
-        let home = self.home.clone();
+        // On another disk everything is a person's own, unless a system lives there.
+        let system = |disk: &Path| ["System/Library", "Windows/System32", "usr/bin"].iter().any(|f| disk.join(f).exists());
+        let other = sys::other_disk(&start).filter(|disk| disk.is_dir() && !disk.is_symlink() && !system(disk));
+        let Places { home, host, folders, .. } = self.places.clone();
         let may_go = |path: &Path| {
             let below = |top: &Path| path.strip_prefix(top).ok().map(|p| p.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>());
             match (below(&home), &other) {
-                (Some(names), _) => map::may_go(&names),
-                (None, Some(disk)) => below(disk).is_some_and(|names| names.first().is_some_and(|n| !n.starts_with('.') && *n != "Backups.backupdb")),
-                (None, None) => below(Path::new("/")).is_some_and(|names| map::may_go_for_all(&names)),
+                (Some(names), _) => map::may_go(host, &names) && !path.strip_prefix(&home).is_ok_and(|p| folders.named.iter().any(|f| f == p)),
+                (None, Some(disk)) => below(disk).is_some_and(|names| map::may_go_from_disk(&names)),
+                (None, None) => below(Path::new("/")).is_some_and(|names| map::may_go_for_all(host, &names)),
             }
         };
-        let cloud =
-            |path: &Path| path.strip_prefix(&home).is_ok_and(|p| map::is_in_cloud(&p.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>()));
+        let cloud = |path: &Path| {
+            path.strip_prefix(&home).is_ok_and(|p| map::is_in_cloud(host, &p.components().filter_map(|c| c.as_os_str().to_str()).collect::<Vec<_>>()))
+        };
         judge(&mut self.root, &start, &may_go, &cloud, &mut 0);
         // The folder the map starts in isn't on it.
         self.root.free = false;
@@ -230,9 +227,10 @@ impl Map {
             ["/Applications", "/Library/Application Support", "/Library/Caches", "/Library/Logs", "/Users/Shared"]
                 .map(PathBuf::from)
                 .into_iter()
-                .find(|f| path.starts_with(f))
+                .find(|f| self.places.host == Host::Mac && path.starts_with(f))
         };
-        if path.starts_with(&self.home) { Some(self.home.clone()) } else { other_disk(path).or_else(shared) }
+        let home = &self.places.home;
+        if path.starts_with(home) { Some(home.clone()) } else { sys::other_disk(path).or_else(shared) }
     }
 
     /// Where the node with this number lies. `Rest` has no place of its own.
@@ -268,7 +266,7 @@ impl Map {
     pub fn item(&self, path: &Path) -> Option<Item> {
         let node = self.find(path).filter(|n| n.free)?;
         // On another disk no password helps.
-        let guarded = other_disk(path).is_none() && !can_move(path);
+        let guarded = sys::other_disk(path).is_none() && !can_move(path);
         Some(Item {
             root: self.limit(path)?,
             path: path.to_path_buf(),
@@ -331,7 +329,7 @@ impl Node {
 #[cfg(test)]
 impl Map {
     pub(crate) fn for_tests(home: &Path, root: Node) -> Self {
-        Self { folder: home.to_path_buf(), root, hidden: 0, purgeable: 0, blocked: Vec::new(), home: home.to_path_buf() }
+        Self { folder: home.to_path_buf(), root, hidden: 0, purgeable: 0, blocked: Vec::new(), places: Places::like_a_mac(home.to_path_buf()) }
     }
 }
 
@@ -349,7 +347,7 @@ mod tests {
     impl Home {
         fn new(files: &[(&str, usize)]) -> Self {
             let dir = tempfile::tempdir().unwrap();
-            let home = Self { places: Places { home: crate::sys::real(dir.path()).unwrap(), user_cache: None, real: false }, _dir: dir };
+            let home = Self { places: Places::like_a_mac(crate::sys::real(dir.path()).unwrap()), _dir: dir };
             for (file, size) in files {
                 fs::create_dir_all(home.at(file).parent().unwrap()).unwrap();
                 fs::write(home.at(file), vec![1; *size]).unwrap();

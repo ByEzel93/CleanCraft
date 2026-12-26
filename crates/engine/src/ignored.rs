@@ -135,7 +135,7 @@ mod tests {
         ignored.save(&home).unwrap();
         assert_eq!(Ignored::load(&home), ignored);
 
-        let places = Places { home: home.clone(), user_cache: None, real: false };
+        let places = Places::like_a_mac(home.clone());
         let mut report = scan(&places, &Machine::default(), &Walker::default(), &Prefs::default());
         assert!(report.items.iter().any(|i| i.category == Category::AppCaches));
         ignored.hide(&mut report);

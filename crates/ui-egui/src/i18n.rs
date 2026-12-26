@@ -1,5 +1,7 @@
 //! Interface text goes through [`tr`] with English as the key. Turkish is in
 //! `assets/i18n/tr.tsv`, one `English<TAB>Türkçe` pair a line. A missing translation shows in English.
+use crate::local::adapt;
+use cleancraft_core::host::Host;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -19,8 +21,23 @@ fn catalog() -> &'static HashMap<&'static str, &'static str> {
     CATALOG.get_or_init(|| include_str!("../assets/i18n/tr.tsv").lines().filter(|l| !l.starts_with('#')).filter_map(|l| l.split_once('\t')).collect())
 }
 
+/// The texts that sound different away from a Mac, in English and Turkish. The tests know them as they are on a Mac.
+fn elsewhere() -> &'static HashMap<&'static str, [String; 2]> {
+    static ADAPTED: OnceLock<HashMap<&str, [String; 2]>> = OnceLock::new();
+    ADAPTED.get_or_init(|| {
+        let host = if cfg!(test) { Host::Mac } else { Host::HERE };
+        let adapted = |(key, turkish): (&&'static str, &&str)| (*key, [adapt(key, key, false, host), adapt(key, turkish, true, host)]);
+        let differs = |(key, [english, turkish]): &(&str, [String; 2])| english != key || catalog().get(key).is_none_or(|t| t != turkish);
+        catalog().iter().map(adapted).filter(differs).collect()
+    })
+}
+
 pub fn tr(key: &str) -> &str {
-    if TURKISH.load(Relaxed) { catalog().get(key).copied().unwrap_or(key) } else { key }
+    let turkish = TURKISH.load(Relaxed);
+    if let Some([english, own]) = elsewhere().get(key) {
+        return if turkish { own } else { english };
+    }
+    if turkish { catalog().get(key).copied().unwrap_or(key) } else { key }
 }
 
 /// Translates `key` and puts `values` in place of its `{}` marks, in order.

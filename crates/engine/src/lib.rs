@@ -14,6 +14,7 @@ mod crowd;
 mod drives;
 mod growth;
 mod history;
+mod homes;
 mod icons;
 mod ignored;
 mod images;

@@ -1,5 +1,6 @@
 //! What My Clutter looks for in a person's own files, and what it leaves alone. The sizes and the 30
 //! days were compared with CleanMyMac (MECHANICS.md); the lists were written for CleanCraft.
+use crate::host::Host;
 
 /// Files that take at least this much of the disk are large.
 pub const LARGE: u64 = 50_000_000;
@@ -262,11 +263,28 @@ pub fn is_part(file: &str) -> bool {
 }
 
 /// Folders in the home folder that are never a project or a tool's, whatever lies loose in them.
-pub const OPEN_FOLDERS: &[&str] = &["", "Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public"];
-/// Folders in the home folder that belong to macOS or to a tool.
-pub const CLOSED_FOLDERS: &[&str] = &["Library", "Applications", "go/pkg"];
+pub const OPEN_FOLDERS: &[&str] = &["", "Desktop", "Documents", "Downloads", "Movies", "Music", "Pictures", "Public", "Videos"];
+
+/// Folders in the home folder that belong to the system or to a tool, by their names with `/` between them.
+pub fn closed_folders(host: Host) -> &'static [&'static str] {
+    match host {
+        Host::Mac => &["Library", "Applications", "go/pkg"],
+        Host::Windows => &["AppData", "go/pkg", "scoop"],
+        Host::Linux => &["snap", "go/pkg"],
+    }
+}
+
 /// Folders in the home folder where an app keeps files it has a list of.
-pub const APP_FOLDERS: &[&str] = &["Movies/CapCut", "Movies/TV", "Music/Audio Music Apps", "Music/GarageBand", "Music/Music", "Music/iTunes"];
+pub fn app_folders(host: Host) -> &'static [&'static str] {
+    match host {
+        Host::Mac => APP_FOLDERS,
+        Host::Windows => &["Documents/My Games", "Documents/Outlook Files", "Music/Apple Music", "Music/iTunes", "Saved Games"],
+        Host::Linux => &["Games"],
+    }
+}
+
+/// The same on a Mac.
+pub(crate) const APP_FOLDERS: &[&str] = &["Movies/CapCut", "Movies/TV", "Music/Audio Music Apps", "Music/GarageBand", "Music/Music", "Music/iTunes"];
 
 #[cfg(test)]
 mod tests {

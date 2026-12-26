@@ -5,6 +5,7 @@ mod alerts;
 mod care;
 mod crowd;
 pub mod i18n;
+mod local;
 pub mod menu;
 mod pages;
 mod results;
@@ -319,7 +320,8 @@ impl Shell {
         let mut browser = pages::browser();
         browser.button.band = OVERHANG;
         let (tools, goals) = pages::tools(&session.prefs().stars);
-        let tops = vec![PathBuf::from("/"), session.home().to_path_buf()];
+        let home = session.home();
+        let tops = vec![home.ancestors().last().unwrap_or(home).to_path_buf(), home.to_path_buf()];
         let mut shell = Self {
             ctx: ctx.clone(),
             session,
@@ -729,7 +731,7 @@ impl Shell {
         let nth = known.unwrap_or(self.tops.len());
         if known.is_none() {
             let name = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned();
-            let icon = if folder.parent() == Some("/Volumes".as_ref()) { Icon::Disk } else { Icon::Folder };
+            let icon = if folder.parent().is_none_or(|p| p == Path::new("/Volumes")) { Icon::Disk } else { Icon::Folder };
             if let Some(Control::Picker { options, .. }) = self.flow(Page::DiskMap).and_then(|f| f.section.control.as_mut()) {
                 options.insert(nth, (icon, name));
             }
@@ -1247,7 +1249,7 @@ impl Shell {
                     Control::Options { .. } => 0,
                 });
                 match (page, picked) {
-                    (Page::Clutter, Some(picked)) => self.dispatch(Command::LookIn(Part::Clutter, pages::clutter_folder(self.session.home(), picked))),
+                    (Page::Clutter, Some(picked)) => self.dispatch(Command::LookIn(Part::Clutter, pages::clutter_folder(&self.session, picked))),
                     (Page::DiskMap, Some(picked)) => {
                         // Past the folders comes the line that asks for another one.
                         self.asking = picked >= self.tops.len();

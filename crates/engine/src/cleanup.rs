@@ -806,7 +806,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self { places: Places { home: crate::sys::real(dir.path()).unwrap(), user_cache: None, real: false }, _dir: dir }
+            Self { places: Places::like_a_mac(crate::sys::real(dir.path()).unwrap()), _dir: dir }
         }
         fn at(&self, file: &str) -> PathBuf {
             self.places.home.join(file)

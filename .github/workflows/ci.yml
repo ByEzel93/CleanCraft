@@ -42,26 +42,24 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo test --workspace --locked --no-fail-fast
       # macOS has its own way to draw without a screen; the others show here whether the window opens at all.
-      - name: Picture of the window (Linux)
+      - name: Pictures of the window (Linux)
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb mesa-vulkan-drivers libgl1-mesa-dri libxkbcommon-x11-0
-          mkdir -p target/demo
-          xvfb-run -a cargo run --locked -p cleancraft -- --home target/demo --start-page --screenshot target/window.png
-          test -s target/window.png
-      - name: Picture of the window (Windows)
+          python3 scripts/demo-home.py "$RUNNER_TEMP/demo"
+          xvfb-run -a bash scripts/window-pictures.sh "$RUNNER_TEMP/demo" target/pictures
+      - name: Pictures of the window (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
-        shell: pwsh
+        shell: bash
         run: |
-          New-Item -ItemType Directory -Force target/demo | Out-Null
-          cargo run --locked -p cleancraft -- --home target/demo --start-page --screenshot target/window.png
-          if (-not (Test-Path target/window.png)) { throw "the window left no picture" }
-      - name: Keep the picture
+          python scripts/demo-home.py "$RUNNER_TEMP/demo"
+          bash scripts/window-pictures.sh "$RUNNER_TEMP/demo" target/pictures
+      - name: Keep the pictures
         if: ${{ !cancelled() && runner.os != 'macOS' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: window-${{ matrix.os }}
-          path: target/window.png
+          path: target/pictures
 
   deny:
     name: Dependencies (cargo-deny)

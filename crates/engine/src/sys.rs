@@ -9,8 +9,8 @@ pub use own::real;
 #[cfg(target_os = "macos")]
 pub(crate) use own::with_cloud;
 pub(crate) use own::{
-    app_with_id, disk_of, end, identity, is_hot, is_locked, is_marked_to_run, is_saving, keep_apart, may_change, memory_is_short, note, open, other_disks,
-    program_of, purgeable, reveal, room, taste, touched, user, version, without_window,
+    app_with_id, disk_of, end, identity, is_hot, is_locked, is_marked_to_run, is_saving, keep_apart, may_change, memory_is_short, note, open, other_disk,
+    other_disks, program_of, purgeable, reveal, room, taste, touched, user, version, without_window,
 };
 #[cfg(target_os = "linux")]
 pub(crate) use own::{ask_file_manager, is_ours, processes};
