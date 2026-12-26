@@ -21,5 +21,5 @@ A release: raise the version in `Cargo.toml`, `crates/buton3d/Cargo.toml` and `I
 and give its files to `gh release create` with the tag `v<version>`. Installed copies look for that tag, for
 `CleanCraft-<version>-macos-universal.dmg` and for our signature. The key is in `~/.cleancraft-release` (made by
 `scripts/signing-key.sh`), never in the repository. Don't make a new one: installed copies only trust the one in
-`crates/engine/assets/signer.txt`. Never sign a release with somebody's Apple certificate. Publish with `--prerelease` first, try the
-update, then make it the latest.
+`crates/engine/assets/signer.txt`. Never sign a release with somebody's Apple certificate. GitHub may
+name the version before for a minute after publishing.
