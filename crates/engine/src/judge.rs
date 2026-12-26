@@ -7,6 +7,8 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::Path;
 
+const WEEK: i64 = 7 * 24 * 60 * 60;
+
 /// True when the agent names an absolute program that is gone. Programs on an external
 /// volume are left alone because the volume may simply be unplugged.
 pub fn is_dead_agent(plist_path: &Path) -> bool {
@@ -44,7 +46,9 @@ pub fn is_old_version(path: &Path, link: &Path) -> bool {
     let Ok(active) = crate::sys::real(link) else { return false };
     let born = |p: &Path| p.symlink_metadata().and_then(|m| m.created()).ok();
     let older = matches!((born(path), born(&active)), (Some(this), Some(active)) if this < active);
-    older && !active.starts_with(path)
+    // Some systems start a copy that lies elsewhere, which says nothing about the versions here.
+    let is_beside = path.parent().is_some_and(|folder| active.starts_with(folder));
+    older && is_beside && !active.starts_with(path)
 }
 
 /// A version of a Homebrew package, `Cellar/name/1.2`, older than the one that `opt/name` leads to. Other packages find
@@ -92,9 +96,42 @@ pub fn is_superseded(path: &Path) -> bool {
     newer() == Some(true)
 }
 
+/// Whether an updater names the folder of a version like this: `app-1.2.3`.
+pub fn is_app_version(name: &str) -> bool {
+    name.strip_prefix("app-").is_some_and(|version| version.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// A version of an app that its own updater left beside a newer one.
+pub fn is_outrun(path: &Path) -> bool {
+    path.file_name().and_then(|n| n.to_str()).is_some_and(is_app_version) && path.with_file_name("Update.exe").is_file() && is_superseded(path)
+}
+
+/// Whether nothing in it was changed or came there for a week, as far as every part of it says. `now` in Unix seconds.
+pub fn is_left_alone(path: &Path, now: u64) -> bool {
+    let mut next = vec![path.to_path_buf()];
+    while let Some(path) = next.pop() {
+        let Ok(meta) = path.symlink_metadata() else { return false };
+        if sys::touched(&meta).0.max(sys::changed(&meta)) + WEEK > now as i64 {
+            return false;
+        }
+        if meta.is_dir() {
+            let inside = fs::read_dir(&path).and_then(|inside| inside.map(|e| e.map(|e| e.path())).collect::<Result<Vec<_>, _>>());
+            let Ok(inside) = inside else { return false };
+            next.extend(inside);
+        }
+    }
+    true
+}
+
+/// What a thing in the Recycle Bin was called before.
+pub fn name_in_bin(path: &Path) -> Option<String> {
+    let note = path.with_file_name(format!("$I{}", path.file_name()?.to_str()?.strip_prefix("$R")?));
+    let from = cleancraft_core::recycled::thrown_from(&fs::read(note).ok()?)?;
+    Some(cleancraft_core::recycled::name_in(&from).to_owned())
+}
+
 /// Whether nothing was added to a download for a week. `now` in Unix seconds.
 pub fn is_given_up(path: &Path, now: u64) -> bool {
-    const WEEK: i64 = 7 * 24 * 60 * 60;
     let changed = |p: &Path| p.symlink_metadata().map(|m| sys::changed(&m));
     let Ok(own) = changed(path) else { return false };
     let inside = fs::read_dir(path).into_iter().flatten().flatten().filter_map(|e| changed(&e.path()).ok());
@@ -244,6 +281,36 @@ mod tests {
         all.iter().for_each(|p| fs::create_dir(p).unwrap());
         fs::write(dir.path().join("PhpStorm2026.1"), "not a folder").unwrap();
         assert_eq!(all.iter().map(|p| is_superseded(p)).collect::<Vec<_>>(), [true, false, false, false, true, false]);
+    }
+
+    #[test]
+    fn a_folder_is_left_alone_when_all_of_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("setup");
+        fs::create_dir_all(folder.join("inner")).unwrap();
+        fs::write(folder.join("inner/file"), "x").unwrap();
+        let day = |n: u64| crate::history::now() + n * 24 * 60 * 60;
+        assert_eq!([0, 6, 8].map(|n| is_left_alone(&folder, day(n))), [false, false, true]);
+        // An archive gives its files their old dates, but they are new here.
+        let old = std::time::SystemTime::now() - Duration::from_secs(400 * 24 * 60 * 60);
+        crate::sys::date(&folder.join("inner/file"), fs::FileTimes::new().set_modified(old));
+        assert!(!is_left_alone(&folder, day(0)) && is_left_alone(&folder, day(8)));
+        let soon = std::time::SystemTime::now() + Duration::from_secs(5 * 24 * 60 * 60);
+        crate::sys::date(&folder.join("inner/file"), fs::FileTimes::new().set_modified(soon));
+        assert!(!is_left_alone(&folder, day(8)), "one new file is enough");
+        assert!(!is_left_alone(&dir.path().join("gone"), day(8)));
+    }
+
+    #[test]
+    fn a_version_is_outrun_by_a_newer_one_with_its_updater() {
+        let dir = tempfile::tempdir().unwrap();
+        for version in ["app-1.0.9", "app-1.0.10", "app-data"] {
+            fs::create_dir(dir.path().join(version)).unwrap();
+        }
+        let outrun = || ["app-1.0.9", "app-1.0.10", "app-data"].map(|v| is_outrun(&dir.path().join(v)));
+        assert_eq!(outrun(), [false; 3], "nobody knows who put them there");
+        fs::write(dir.path().join("Update.exe"), "x").unwrap();
+        assert_eq!(outrun(), [true, false, false]);
     }
 
     #[test]

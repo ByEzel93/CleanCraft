@@ -37,7 +37,11 @@ impl Places {
         // Every person on a Mac has one.
         let real = real && (user_cache.is_some() || !cfg!(target_os = "macos"));
         let host = if real { Host::HERE } else { homes::host_of(&home) };
-        Self { real, user_cache, host, folders: Folders::of(&home, host), home }
+        let mut folders = Folders::of(&home, host);
+        if real {
+            own::name_folders(&mut folders);
+        }
+        Self { real, user_cache, host, folders, home }
     }
 
     /// A folder that is no home folder, with the rules for a Mac.
@@ -180,6 +184,10 @@ impl Machine {
     /// A running Chromium app leaves a `SingletonLock` that ends in its process number, in its data
     /// folder or, for a folder like `Default`, right above it.
     pub fn holds_profile(&self, folder: &Path) -> bool {
+        // On Windows it is a file that is there for as long as the app runs.
+        if cfg!(any(windows, test)) && folder.ancestors().take(2).any(|f| f.join("lockfile").is_file()) {
+            return true;
+        }
         let Some(lock) = folder.ancestors().take(2).find_map(|f| f.join("SingletonLock").read_link().ok()) else { return false };
         let process = lock.to_str().and_then(|l| l.rsplit_once('-')).and_then(|(_, id)| id.parse().ok());
         self.blind || process.is_none_or(|id| self.processes.contains(&id))

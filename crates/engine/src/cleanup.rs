@@ -10,7 +10,8 @@ use crate::prefs::{Care, Prefs};
 use crate::progress::{Mark, Progress};
 use crate::protection::{Malware, malware};
 use crate::remove::{
-    FileId, Handover, RemoveError, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash, trash,
+    FileId, Handover, RemoveError, bins, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash,
+    trash,
 };
 use crate::startup::{self, Chore, Tuned, Work};
 use crate::sys;
@@ -23,7 +24,7 @@ use crate::walk::{Entry, Kind, Usage, Walker, list_dir};
 use crate::worktrees;
 use cleancraft_core::apps::Holds;
 use cleancraft_core::startup::Task;
-use cleancraft_core::{Base, CHROMIUM_CACHES, Category, Pick, RULES, Rule, Safety, is_apple, is_kept_cache};
+use cleancraft_core::{Base, CHROMIUM_CACHES, Category, Pick, Rule, Safety, is_apple, is_kept_cache, is_setup, rules};
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashSet};
 use std::io::{self, ErrorKind};
@@ -136,9 +137,10 @@ impl Item {
             && self.safety == Safety::Safe
             && (!self.in_use || self.category == Category::Threats || self.goes_while_open())
     }
-    /// Caches and logs go while their app runs. What it has open stays, and so does the folder itself.
+    /// Caches and logs go while their app runs, where the system tells what it has open. That stays, and so does the
+    /// folder itself.
     fn goes_while_open(&self) -> bool {
-        matches!(self.category, Category::AppCaches | Category::Logs) && !self.is_guarded()
+        sys::TELLS_WHAT_IS_OPEN && matches!(self.category, Category::AppCaches | Category::Logs) && !self.is_guarded()
     }
 }
 
@@ -209,7 +211,9 @@ fn wanted(pick: Pick, e: &Entry<'_>) -> bool {
     let has_ext = |exts: &[&str]| Path::new(e.name).extension().and_then(|x| x.to_str()).is_some_and(|x| exts.iter().any(|w| x.eq_ignore_ascii_case(w)));
     let solid = matches!(e.kind, Kind::File | Kind::Dir);
     let fits = match pick {
-        Pick::Children | Pick::Attachments | Pick::OldVersions(_) => solid,
+        Pick::Children | Pick::Attachments | Pick::OldVersions(_) | Pick::Untouched => solid,
+        Pick::Setups => e.kind == Kind::File && e.name.to_str().is_some_and(is_setup),
+        Pick::Binned => solid && e.name.to_str().is_some_and(|n| n.starts_with("$R")),
         Pick::Except(names) => solid && !named(names),
         Pick::Named(names) => solid && named(names),
         Pick::Chromium => solid && named(CHROMIUM_CACHES),
@@ -225,8 +229,9 @@ fn wanted(pick: Pick, e: &Entry<'_>) -> bool {
         Pick::OldBackups | Pick::DeadSimulators | Pick::OldKegs | Pick::WrittenOff | Pick::OldEngines | Pick::Superseded | Pick::NpxTools => {
             e.kind == Kind::Dir
         }
+        Pick::OutrunApps => e.kind == Kind::Dir && e.name.to_str().is_some_and(judge::is_app_version),
     };
-    fits && !e.is_mount && !named(&[".DS_Store", ".localized"])
+    fits && !e.is_mount && !named(&[".DS_Store", ".localized", "desktop.ini"])
 }
 
 /// What to call a candidate, or `None` when it isn't junk.
@@ -240,6 +245,9 @@ fn judge(root: &Root, path: &Path, home: &Path, machine: &Machine) -> Option<Str
         Pick::WrittenOff => judge::is_written_off(path),
         Pick::OldEngines => judge::is_old_engine(path),
         Pick::Superseded => judge::is_superseded(path),
+        Pick::OutrunApps => judge::is_outrun(path),
+        Pick::Untouched => judge::is_left_alone(path, crate::history::now()),
+        Pick::Binned => return Some(judge::name_in_bin(path).unwrap_or_else(|| name.into_owned())),
         Pick::Unfinished => judge::is_given_up(path, crate::history::now()),
         Pick::OldBackups => return judge::old_backup(path),
         Pick::SpareFilms => {
@@ -251,7 +259,7 @@ fn judge(root: &Root, path: &Path, home: &Path, machine: &Machine) -> Option<Str
             return dead.then(|| judge::simulator_name(path).unwrap_or_else(|| name.into_owned()));
         }
         Pick::Attachments => return Some(judge::attachment_name(path).unwrap_or_else(|| name.into_owned())),
-        Pick::Children | Pick::Except(_) | Pick::ClosedLogs | Pick::Files(_) | Pick::Named(_) | Pick::Chromium => true,
+        Pick::Children | Pick::Except(_) | Pick::ClosedLogs | Pick::Files(_) | Pick::Named(_) | Pick::Chromium | Pick::Setups => true,
     };
     // Caches and logs are often named after the id of their app.
     let known = |id: &str| if matches!(root.rule.category, Category::AppCaches | Category::Logs) { icons::known_name(id) } else { None };
@@ -317,7 +325,7 @@ fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Wal
 
 /// The extra copies in Downloads. A folder may be one somebody works in, so a person decides about those.
 fn extras(places: &Places, machine: &Machine, walker: &Walker, blocked: &mut Vec<PathBuf>) -> Vec<Item> {
-    let root = places.home.join("Downloads");
+    let root = places.folders.downloads.clone();
     if crate::sys::real(&root).is_ok_and(|real| real != root) {
         return Vec::new();
     }
@@ -367,8 +375,10 @@ fn choose(pick: Pick, folder: &Path, claimed: &mut BTreeSet<PathBuf>, paths: &mu
             paths.push(child);
         }
     })?;
-    // One that can't be listed stays as it is.
-    shared.iter().for_each(|part| drop(choose(pick, part, claimed, paths)));
+    // A rule for certain names doesn't mean the same names further down. One that can't be listed stays as it is.
+    if matches!(pick, Pick::Children | Pick::Except(_) | Pick::Untouched) {
+        shared.iter().for_each(|part| drop(choose(pick, part, claimed, paths)));
+    }
     Ok(())
 }
 
@@ -377,7 +387,7 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
     let mut claimed: BTreeSet<PathBuf> = BTreeSet::new();
     let mut found: Vec<(Root, Vec<PathBuf>)> = Vec::new();
 
-    for rule in RULES {
+    for rule in rules(places.host) {
         // Nobody has to know about a folder that isn't looked at.
         let mut unasked = Vec::new();
         let blocked = if of(rule.category) { &mut *blocked } else { &mut unasked };
@@ -392,6 +402,10 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
             }
             Base::Shared | Base::SystemLog | Base::Users | Base::Homebrew => Vec::new(),
             Base::UserCache => places.user_cache.iter().cloned().collect(),
+            Base::Downloads => vec![places.folders.downloads.clone()],
+            Base::Desktop => vec![places.folders.desktop.clone()],
+            Base::Bins if places.is_real() => bins(&places.home),
+            Base::Bins => Vec::new(),
         };
         for (base, (path, app)) in bases.iter().flat_map(|base| roots(rule, base, blocked).into_iter().map(move |root| (base, root))).collect::<Vec<_>>() {
             // The last `*` stood for the engine; its app is what somebody knows.
@@ -808,6 +822,12 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             Self { places: Places::like_a_mac(crate::sys::real(dir.path()).unwrap()), _dir: dir }
         }
+        /// Of the system that keeps this folder there.
+        fn with(folder: &str) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir_all(dir.path().join(folder)).unwrap();
+            Self { places: Places::of(crate::sys::real(dir.path()).unwrap()), _dir: dir }
+        }
         fn at(&self, file: &str) -> PathBuf {
             self.places.home.join(file)
         }
@@ -1041,6 +1061,69 @@ mod tests {
                 ("Library/Containers/com.example.box/Data/Library/Logs/box.log", "com.example.box · box.log", true),
             ],
         );
+    }
+
+    /// A home folder of Windows, with much that people would miss.
+    #[test]
+    fn on_windows_only_what_comes_back_is_offered() {
+        let (local, roaming) = ("AppData/Local", "AppData/Roaming");
+        let chrome = format!("{local}/Google/Chrome/User Data");
+        let editor = format!("{local}/JetBrains/WebStorm2026.2");
+        let h = Home::with(local);
+        h.junk(&[
+            &format!("{local}/npm-cache/_cacache/content/x"),
+            &format!("{chrome}/Default/Cache/Cache_Data/x"),
+            &format!("{chrome}/Default/Login Data"),
+            &format!("{chrome}/Default/Local Storage/x"),
+            &format!("{chrome}/Local State"),
+            &format!("{local}/Mozilla/Firefox/Profiles/a.default/cache2/x"),
+            &format!("{roaming}/Mozilla/Firefox/Profiles/a.default/logins.json"),
+            &format!("{local}/Microsoft/Windows/INetCache/IE/x"),
+            &format!("{local}/Microsoft/Windows/INetCache/Content.Outlook/AB12/bill.pdf"),
+            &format!("{editor}/index/x"),
+            &format!("{editor}/LocalHistory/x"),
+            &format!("{editor}/caches/content.dat"),
+            &format!("{local}/Discord/Update.exe"),
+            &format!("{local}/Discord/app-1.0.9/x"),
+            &format!("{local}/Discord/app-1.0.10/x"),
+            &format!("{roaming}/discord/Cache/Cache_Data/x"),
+            &format!("{roaming}/discord/Local Storage/x"),
+            &format!("{roaming}/Open/Code Cache/js/x"),
+            &format!("{roaming}/Open/lockfile"),
+            &format!("{roaming}/mIRC/logs/friends.log"),
+            &format!("{local}/Spotify/Data/song"),
+            &format!("{local}/CapCut/User Data/Cache/effect/x"),
+            &format!("{local}/Temp/just made/x"),
+            &format!("{local}/NVIDIA/DXCache/x"),
+            &format!("{local}/pypoetry/Cache/virtualenvs/shop/python.exe"),
+            ".ollama/models/blobs/x",
+            "Downloads/node-setup.exe",
+            "Downloads/putty.exe",
+            "Documents/thesis.docx",
+            "Desktop/desktop.ini",
+        ]);
+        assert_eq!(h.places.host, cleancraft_core::host::Host::Windows);
+        let mut want = [
+            (".ollama/models/blobs".to_owned(), "Ollama · blobs", false),
+            (format!("{chrome}/Default/Cache"), "Google Chrome · Cache", true),
+            (format!("{editor}/index"), "WebStorm2026.2 · index", true),
+            (format!("{local}/Discord/app-1.0.9"), "Discord · app-1.0.9", false),
+            (format!("{local}/Microsoft/Windows/INetCache/Content.Outlook/AB12/bill.pdf"), "Outlook · bill.pdf", false),
+            (format!("{local}/Microsoft/Windows/INetCache/IE"), "Windows · IE", true),
+            (format!("{local}/Mozilla/Firefox/Profiles/a.default/cache2"), "Firefox · cache2", true),
+            (format!("{local}/NVIDIA/DXCache"), "NVIDIA · DXCache", false),
+            (format!("{local}/npm-cache/_cacache/content"), "npm · content", true),
+            (format!("{local}/pypoetry/Cache/virtualenvs"), "Poetry · virtualenvs", false),
+            (format!("{roaming}/Open/Code Cache"), "Open · Code Cache", true),
+            (format!("{roaming}/discord/Cache"), "discord · Cache", true),
+            ("Downloads/node-setup.exe".to_owned(), "node-setup.exe", false),
+        ];
+        want.sort();
+        let want: Vec<_> = want.iter().map(|(path, label, goes)| (path.as_str(), *label, *goes)).collect();
+        h.expect(&Machine::default(), &want);
+        // Where nobody tells what is open, a running app keeps all of its caches.
+        let open: Vec<_> = h.scan(&Machine::default()).items.into_iter().filter(|i| i.in_use).map(|i| i.label).collect();
+        assert_eq!(open, ["Open · Code Cache"]);
     }
 
     /// The editors keep earlier versions of a person's code among their caches.

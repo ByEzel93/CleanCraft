@@ -17,6 +17,11 @@ use std::time::{Duration, Instant};
 /// `NSFileWriteNoPermissionError`.
 const NO_PERMISSION: isize = 513;
 
+/// The rules know them by their places.
+pub(crate) fn bins(_: &Path) -> Vec<PathBuf> {
+    Vec::new()
+}
+
 /// Where the Trash of a home folder is.
 pub(crate) fn trash(home: &Path) -> PathBuf {
     home.join(".Trash")

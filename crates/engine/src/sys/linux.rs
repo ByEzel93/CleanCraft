@@ -11,6 +11,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// Whether the system says which files are open. They are listed in `/proc`.
+pub(crate) const TELLS_WHAT_IS_OPEN: bool = true;
+
 /// Calls `visit` for each direct child. Never follows a symlink at `path`. Returns how many entries were unreadable.
 pub fn list_dir(path: &Path, mut visit: impl FnMut(Entry<'_>)) -> io::Result<u64> {
     let own = path.symlink_metadata()?;

@@ -5,6 +5,7 @@ use super::{FileId, RemoveError};
 use crate::progress::Progress;
 use crate::sys::wide;
 use std::io;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use windows::Win32::Foundation::E_ABORT;
@@ -16,14 +17,54 @@ use windows::Win32::UI::Shell::{
     IFileOperationProgressSink, IFileOperationProgressSink_Impl, IShellItem, SHCreateItemFromParsingName, SIGDN_FILESYSPATH, TSF_DELETE_RECYCLE_IF_POSSIBLE,
 };
 use windows::core::{HRESULT, PCWSTR, Ref, Result as Answer, implement};
+use windows_sys::Win32::Foundation::LocalFree;
+use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows_sys::Win32::Storage::FileSystem::MoveFileExW;
+use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// Where each disk keeps what was thrown away, in a folder for every person.
 const BIN: &str = "$Recycle.Bin";
 
-/// The bin is on every disk, not in the home folder. Its things aren't listed one by one so far.
+/// The bin is on every disk, not in the home folder: see [`bins`].
 pub(crate) fn trash(home: &Path) -> PathBuf {
     home.ancestors().last().unwrap_or(home).join(BIN)
+}
+
+/// The number Windows knows this person by, as text.
+fn own_number() -> Option<String> {
+    let mut token = std::ptr::null_mut();
+    // SAFETY: `token` is writable, and the pointer to this process needs no closing.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+        return None;
+    }
+    // SAFETY: Windows just handed it over, and nobody else closes it.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    // More than the longest number takes, and laid out as the answer needs it.
+    let mut answer = [0_u64; 32];
+    let (mut length, mut text) = (0, std::ptr::null_mut());
+    // SAFETY: the answer is as large as said and starts with a `TOKEN_USER`, whose pointer leads into the same answer.
+    // The text ends in zero, and is given back once it was copied.
+    unsafe {
+        let room = u32::try_from(size_of_val(&answer)).ok()?;
+        if GetTokenInformation(token.as_raw_handle(), TokenUser, answer.as_mut_ptr().cast(), room, &raw mut length) == 0 {
+            return None;
+        }
+        if ConvertSidToStringSidW((*answer.as_ptr().cast::<TOKEN_USER>()).User.Sid, &raw mut text) == 0 {
+            return None;
+        }
+        let copy = PCWSTR(text).to_string().ok();
+        LocalFree(text.cast());
+        copy
+    }
+}
+
+/// The person's own folder in the bin of every disk. An administrator could look into those of others.
+pub(crate) fn bins(home: &Path) -> Vec<PathBuf> {
+    let Some(own) = own_number() else { return Vec::new() };
+    let mut tops: Vec<PathBuf> = home.ancestors().last().map(Path::to_path_buf).into_iter().chain(crate::sys::other_disks()).collect();
+    tops.dedup();
+    tops.into_iter().map(|top| top.join(BIN).join(&own)).filter(|bin| bin.is_dir()).collect()
 }
 
 /// What the shell tells while it works.
@@ -175,9 +216,10 @@ pub(super) fn trade(_: &Path, _: &Path) -> io::Result<()> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
-/// Whether this is a person's folder in a disk's Recycle Bin. They are named by numbers like `S-1-5-21-…`.
+/// Whether this is a person's folder in a disk's Recycle Bin. They are named by numbers like `S-1-5-21-…`, or
+/// `S-1-12-1-…` for the account of a company or a school.
 pub(super) fn is_trash(folder: &Path) -> bool {
-    let own = folder.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("S-1-5-21-"));
+    let own = folder.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("S-1-5-21-") || n.starts_with("S-1-12-1-"));
     own && folder
         .parent()
         .is_some_and(|bin| bin.file_name().is_some_and(|n| n.eq_ignore_ascii_case(BIN)) && bin.parent().is_some_and(|top| top.parent().is_none()))
@@ -218,9 +260,34 @@ mod tests {
     #[test]
     fn a_bin_is_known_by_its_place() {
         let is = |path: &str| is_trash(Path::new(path));
-        assert!(is(r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1001") && is(r"D:\$RECYCLE.BIN\S-1-5-21-1-2-3-1001"));
+        assert!(is(r"C:\$Recycle.Bin\S-1-12-1-1-2-3-4") && is(r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1001") && is(r"D:\$RECYCLE.BIN\S-1-5-21-1-2-3-1001"));
         assert!(!is(r"C:\$Recycle.Bin") && !is(r"C:\Users\me\$Recycle.Bin\S-1-5-21-1") && !is(r"C:\$Recycle.Bin\S-1-5-18"));
         assert_eq!(note_of(Path::new(r"C:\$Recycle.Bin\S\$RABC123.txt")), Some(PathBuf::from(r"C:\$Recycle.Bin\S\$IABC123.txt")));
+    }
+
+    /// Programs mostly don't let others touch what they have open. Uses the real bin, so it only runs on GitHub's machines.
+    #[test]
+    fn a_folder_with_an_open_file_stays_whole() {
+        use std::os::windows::fs::OpenOptionsExt;
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        let t = tempfile::tempdir().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
+        let folder = home.join("cache");
+        std::fs::create_dir_all(folder.join("inner")).unwrap();
+        let files = ["a.txt", "inner/b.txt", "z.txt"].map(|name| folder.join(name));
+        files.iter().for_each(|file| std::fs::write(file, "text").unwrap());
+        // One that lets others read and write but not delete.
+        let open = std::fs::OpenOptions::new().read(true).share_mode(3).open(&files[1]).unwrap();
+        let throw = || crate::remove::move_to_trash(&folder, &home, FileId::of(&folder).unwrap());
+        let answer = throw();
+        let left = files.each_ref().map(|file| file.exists());
+        assert!(answer == Err(RemoveError::InUse) && left == [true; 3], "{answer:?} {left:?}");
+        drop(open);
+        let landed = throw().unwrap().unwrap();
+        assert!(!folder.exists() && landed.join("inner/b.txt").exists());
+        crate::remove::delete_from_trash(&landed, landed.parent().unwrap(), FileId::of(&landed).unwrap()).unwrap();
     }
 
     /// Uses the real bin, so it only runs on GitHub's machines, which are thrown away afterwards.
@@ -240,6 +307,8 @@ mod tests {
             }
             let id = FileId::of(&path).unwrap();
             let landed = crate::remove::move_to_trash(&path, &home, id).unwrap().expect("the shell says where it is");
+            assert_eq!(crate::judge::name_in_bin(&landed).as_deref(), Some(name));
+            assert!(bins(&home).iter().any(|bin| landed.parent().is_some_and(|folder| folder.as_os_str().eq_ignore_ascii_case(bin))), "{}", landed.display());
             assert!(!path.exists() && landed.exists() && is_trash(landed.parent().unwrap()) && note_of(&landed).unwrap().exists(), "{}", landed.display());
             crate::remove::put_back(&landed, &path, id.ino).unwrap();
             assert!(path.exists() && !landed.exists() && !note_of(&landed).unwrap().exists());

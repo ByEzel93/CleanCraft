@@ -2,6 +2,7 @@
 use crate::i18n::{fill, tr};
 use buton3d::pages::{Activity, Carousel, Control, Section, Slide, Tool, Tools, size_text};
 use buton3d::{Icon, Theme};
+use cleancraft_core::host::Host;
 use cleancraft_core::protection::Depth;
 use cleancraft_engine::{Cloud, Look, Part, Session};
 use std::collections::BTreeSet;
@@ -99,7 +100,12 @@ impl Page {
 
     /// Whether the work behind the page exists. The others show what is coming and offer nothing to press.
     pub fn ready(self) -> bool {
-        self != Self::Mail && (MAC || matches!(self, Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity))
+        self != Self::Mail
+            && match HOST {
+                Host::Mac => true,
+                Host::Windows => matches!(self, Self::Cleanup | Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity),
+                Host::Linux => matches!(self, Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity),
+            }
     }
 
     /// Whose scan the page shows. The others have none.
@@ -415,9 +421,11 @@ fn cleaning(start: Section) -> Section {
     }
 }
 
+/// The system whose words and rules count. The tests bring the home folder of a Mac along.
+pub(crate) const HOST: Host = if cfg!(test) { Host::Mac } else { Host::HERE };
+
 /// Whether everything is there. On other systems most pages still wait for their rules, and say so.
-/// The tests bring the home folder of a Mac along.
-pub(crate) const MAC: bool = cfg!(any(target_os = "macos", test));
+pub(crate) const MAC: bool = matches!(HOST, Host::Mac);
 
 /// Where a tool's button leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

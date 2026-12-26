@@ -12,7 +12,7 @@ use crate::machine::ask_long;
 use crate::progress::Progress;
 use crate::sys;
 use crate::walk::Walker;
-pub(crate) use own::{delete_from_photos, free_purgeable, leave_in_cloud, purgeable, trash};
+pub(crate) use own::{bins, delete_from_photos, free_purgeable, leave_in_cloud, purgeable, trash};
 use own::{is_trash, may_ask_for, trade};
 use std::fmt;
 use std::path::{Component, Path, PathBuf};

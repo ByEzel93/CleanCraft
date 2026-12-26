@@ -8,6 +8,7 @@ pub mod map;
 pub mod origin;
 pub mod projects;
 pub mod protection;
+pub mod recycled;
 mod rules;
 pub mod servers;
 pub mod startup;
@@ -15,7 +16,7 @@ pub mod tabs;
 pub mod thin;
 pub mod versions;
 
-pub use rules::{Base, CHROMIUM_CACHES, Category, Pick, RULES, Rule, Safety, is_apple, is_kept_cache};
+pub use rules::{Base, CHROMIUM_CACHES, Category, Pick, Rule, Safety, is_apple, is_kept_cache, is_looked_for, is_setup, rules};
 
 /// A size the way Finder writes it: decimal units, one digit after the point.
 pub fn human_size(bytes: u64) -> String {

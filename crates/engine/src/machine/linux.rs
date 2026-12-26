@@ -40,6 +40,9 @@ fn files_of(process: &Path) -> Vec<(PathBuf, bool)> {
     found
 }
 
+/// They lie where everybody expects them, or where the home folder says.
+pub(super) fn name_folders(_: &mut crate::homes::Folders) {}
+
 /// Only the programs of this person: Linux keeps those of others to itself.
 pub(super) fn look(machine: &mut Machine, _: &Places) {
     let mut written = HashSet::new();

@@ -27,6 +27,14 @@ fn disk(path: &Path) -> Option<u64> {
     path.ancestors().find_map(|p| p.symlink_metadata().ok()).map(|m| m.dev())
 }
 
+/// The person's own trash, also on the other disks. Never by way of a link, which could lead to somebody else's place.
+pub(crate) fn bins(home: &Path) -> Vec<PathBuf> {
+    let user = crate::sys::user().to_string();
+    let others = crate::sys::other_disks().into_iter().flat_map(|disk| [disk.join(".Trash").join(&user), disk.join(format!(".Trash-{user}"))]);
+    let all = std::iter::once(trash(home)).chain(others.map(|bin| bin.join("files")));
+    all.filter(|bin| crate::sys::real(bin).is_ok_and(|real| real == *bin)).collect()
+}
+
 /// The trash on the disk that `path` is on: moving to another disk would be copying and deleting.
 fn bin_for(path: &Path, home: &Path) -> Option<Bin> {
     let disk_of = path.symlink_metadata().ok()?.dev();

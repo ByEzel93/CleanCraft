@@ -124,7 +124,7 @@ fn clutter_kinds() -> [Kind; 6] {
 pub(crate) fn kinds() -> [Kind; 6] {
     use Category::{
         AiModels, AiTools, AppCaches, AppExtras, BrokenAgents, BrokenPreferences, DeletedUsers, DevTools, DiskImages, HalfDownloads, Logs, MailDownloads,
-        OldBackups, OldVersions, SystemCaches, SystemLogs, Trash, Xcode,
+        OldBackups, OldVersions, SystemCaches, SystemLogs, Temporary, Trash, Xcode,
     };
     let kind = |icon, name, note, holds, found| Kind { icon, name, note, holds, found };
     [
@@ -137,6 +137,7 @@ pub(crate) fn kinds() -> [Kind; 6] {
                 SystemCaches,
                 Logs,
                 SystemLogs,
+                Temporary,
                 BrokenAgents,
                 BrokenPreferences,
                 OldBackups,

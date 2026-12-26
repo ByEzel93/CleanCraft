@@ -5,9 +5,9 @@ use crate::pages::{MAC, Page};
 use buton3d::pages::settings::{Body, Change, Line, Menu, Node, Part, Pile, Set, Settings, Side, Tab, Thing, Words};
 use buton3d::pages::size_text;
 use buton3d::{Icon, Outline, Theme};
-use cleancraft_core::Category;
 use cleancraft_core::alerts::{FULL_TRASH_CHOICES, LOW_DISK_CHOICES, Topic};
 use cleancraft_core::protection::Depth;
+use cleancraft_core::{Category, is_looked_for};
 use cleancraft_engine::{Care, Command, Hitch, Language, Motion, Prefs, Remind, Renewal, Session, Shelf, Site, Tweak, VERSION};
 use std::path::PathBuf;
 
@@ -205,13 +205,14 @@ fn general(book: &mut Book, session: &Session, access: bool) -> Body {
 fn branches() -> [(Theme, Icon, &'static str, &'static [Category]); 5] {
     use Category::{
         AiModels, AiTools, AppCaches, AppExtras, BrokenAgents, BrokenPreferences, DeletedUsers, DevTools, DiskImages, HalfDownloads, Logs, MailDownloads,
-        OldBackups, OldVersions, SystemCaches, SystemLogs, Trash, Xcode,
+        OldBackups, OldVersions, SystemCaches, SystemLogs, Temporary, Trash, Xcode,
     };
     const JUNK: &[Category] = &[
         AppCaches,
         SystemCaches,
         Logs,
         SystemLogs,
+        Temporary,
         BrokenPreferences,
         BrokenAgents,
         OldBackups,
@@ -246,24 +247,24 @@ fn scanning(book: &mut Book, prefs: &Prefs) -> Body {
         let page = page_of(c);
         leaf(book.note(Deed::Leave(c)), page.theme(), page.theme().icon, page.label(), !prefs.leave.contains(&c))
     });
-    let cleanup = branches().map(|(theme, icon, name, kinds)| {
+    let cleanup = branches().into_iter().filter_map(|(theme, icon, name, kinds)| {
+        let kinds: Vec<Category> = kinds.iter().copied().filter(|c| is_looked_for(*c, crate::pages::HOST)).collect();
+        if kinds.is_empty() {
+            return None;
+        }
         let on = |c: &Category| !prefs.skip.contains(c);
-        let whole = leaf(book.note(Deed::Skip(kinds.to_vec())), theme, icon, name, kinds.iter().all(on));
+        let whole = leaf(book.note(Deed::Skip(kinds.clone())), theme, icon, name, kinds.iter().all(on));
         let one = |c: &Category| {
             let family = family(*c);
             leaf(book.note(Deed::Skip(vec![*c])), theme, family.icon, &family.name, on(c))
         };
         // A branch with one kind is that kind.
-        Node { inner: if kinds.len() > 1 { kinds.iter().map(one).collect() } else { Vec::new() }, ..whole }
+        Some(Node { inner: if kinds.len() > 1 { kinds.iter().map(one).collect() } else { Vec::new() }, ..whole })
     });
-    Body::Tree {
-        note: tr("Choose what your scans take in:").to_owned(),
-        head: tr("Scans").to_owned(),
-        sets: vec![
-            Set { name: Page::SmartCare.label().to_owned(), head: tr("What Smart Care takes care of:").to_owned(), nodes: care.into() },
-            Set { name: Page::Cleanup.label().to_owned(), head: tr("What Cleanup looks for:").to_owned(), nodes: cleanup.into() },
-        ],
-    }
+    let cleanup = Set { name: Page::Cleanup.label().to_owned(), head: tr("What Cleanup looks for:").to_owned(), nodes: cleanup.collect() };
+    let care = Set { name: Page::SmartCare.label().to_owned(), head: tr("What Smart Care takes care of:").to_owned(), nodes: care.into() };
+    let sets = Page::SmartCare.ready().then_some(care).into_iter().chain([cleanup]).collect();
+    Body::Tree { note: tr("Choose what your scans take in:").to_owned(), head: tr("Scans").to_owned(), sets }
 }
 
 fn notifications(book: &mut Book, prefs: &Prefs) -> Body {
@@ -424,11 +425,22 @@ fn piles() -> Vec<(Theme, Icon, &'static str, Vec<Shelf>)> {
         (Theme::ORANGE, Icon::Power, tr("Starts by itself"), vec![Shelf::Startup]),
         (Theme::PLUM, Icon::Layers, tr("Other"), vec![Shelf::Other]),
     ];
-    // Without a page there is nothing to hide from.
-    if !MAC {
-        all = all.drain(1..6).collect();
-    }
+    all.retain(|(.., shelves)| shelves.iter().any(has_page));
     all
+}
+
+/// Whether something can be hidden from a page: some of them aren't there yet on every system.
+fn has_page(shelf: &Shelf) -> bool {
+    let page = match shelf {
+        Shelf::Other => return true,
+        Shelf::Updates => Page::Applications,
+        Shelf::Startup => Page::Performance,
+        Shelf::Files(Category::Threats) => Page::Protection,
+        Shelf::Files(Category::Apps | Category::UnusedApps | Category::AppLeftovers | Category::PlugIns) => Page::Applications,
+        Shelf::Files(c) if branches().iter().any(|(.., kinds)| kinds.contains(c)) => Page::Cleanup,
+        Shelf::Files(_) => Page::Clutter,
+    };
+    page.ready()
 }
 
 fn ignored(book: &mut Book, session: &Session) -> Body {
@@ -466,8 +478,9 @@ pub fn tabs(session: &Session, access: bool) -> (Vec<Tab>, Vec<Deed>) {
     let first = tab(Outline::Gear, tr("General"), general(&mut book, session, access));
     // The others belong to pages that aren't there yet.
     if !MAC {
+        let scans = Page::Cleanup.ready().then(|| tab(Outline::Screen, tr("Scanning"), scanning(&mut book, prefs)));
         let hidden = tab(Outline::Never, tr("Ignore List"), ignored(&mut book, session));
-        return (vec![first, hidden], book.0);
+        return (std::iter::once(first).chain(scans).chain([hidden]).collect(), book.0);
     }
     let tabs = vec![
         first,

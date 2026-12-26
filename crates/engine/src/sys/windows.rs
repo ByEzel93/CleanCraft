@@ -29,6 +29,10 @@ use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const BUF_LEN: usize = 128 * 1024;
+/// Whether the system says which files are open. Here only the app knows that has a file open, so what belongs to an open
+/// app stays. The tests bring lists of their own.
+pub(crate) const TELLS_WHAT_IS_OPEN: bool = cfg!(test);
+
 /// Only its name and size are here; the rest is in the cloud.
 const ONLINE: u32 = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
 /// The bit of a tag that says that the thing only leads to another one: links and mounted disks.
