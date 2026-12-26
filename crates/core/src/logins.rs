@@ -34,6 +34,13 @@ pub fn autostart(text: &str, desktop: &str, language: &str) -> Option<Autostart>
     Some(Autostart { name, command, needs: field("TryExec").map(str::to_owned) })
 }
 
+/// The name of a program in the file that puts it into the menu.
+pub fn entry_name<'a>(text: &'a str, language: &str) -> Option<&'a str> {
+    let own = || text.lines().map(str::trim).skip_while(|l| *l != HEAD).skip(1).take_while(|l| !l.starts_with('['));
+    let field = |key: &str| own().filter_map(|l| l.split_once('=')).find(|(k, v)| k.trim() == key && !v.trim().is_empty()).map(|(_, v)| v.trim());
+    field(&format!("Name[{language}]")).or_else(|| field("Name"))
+}
+
 /// The same file, saying that it doesn't start any more.
 pub fn switched_off(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 16);

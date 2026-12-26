@@ -101,7 +101,8 @@ impl Page {
 
     /// Whether the work behind the page exists. The others show what is coming and offer nothing to press.
     pub fn ready(self) -> bool {
-        self != Self::Mail && (MAC || matches!(self, Self::Cleanup | Self::Performance | Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity))
+        self != Self::Mail
+            && (MAC || matches!(self, Self::Cleanup | Self::Performance | Self::Applications | Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity))
     }
 
     /// Whose scan the page shows. The others have none.
@@ -254,12 +255,15 @@ pub fn section(page: Page, look: Look) -> Section {
             empty_note: tr("There are no apps, leftovers or installers here.").into(),
             verb: tr("Apply").into(),
             confirm: Some([
-                tr("Move {} to the Trash?").into(),
+                if MAC { tr("Move {} to the Trash?") } else { tr("Go ahead with {}?") }.into(),
                 tr("Apps go together with their files. You can put them back from the Trash until you empty it.").into(),
             ]),
             ..cleaning(start(
                 tr("Manage your apps: uninstall, update, or clear what old ones left."),
-                &[(Icon::Crate, tr("App Uninstaller")), (Icon::Up, tr("App Updates")), (Icon::Puzzle, tr("App Leftovers"))],
+                &[(Icon::Crate, tr("App Uninstaller")), (Icon::Up, tr("App Updates")), (Icon::Puzzle, tr("App Leftovers"))]
+                    .into_iter()
+                    .filter(|(icon, _)| MAC || *icon != Icon::Up)
+                    .collect::<Vec<_>>(),
             ))
         },
         Page::Clutter => Section {
@@ -440,6 +444,7 @@ pub enum Goal {
 fn has_list(page: Page, list: &str) -> bool {
     MAC || match page {
         Page::Performance => list == tr("Login Items"),
+        Page::Applications => list != tr("Updates"),
         Page::Cleanup => crate::results::kinds().iter().any(|k| k.name == list && k.holds.iter().any(|c| is_looked_for(*c, HOST))),
         _ => true,
     }

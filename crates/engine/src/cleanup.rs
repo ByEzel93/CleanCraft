@@ -7,6 +7,7 @@ use crate::judge;
 use crate::machine::{Machine, Places, ask_as_administrator};
 use crate::photos::Picture;
 use crate::prefs::{Care, Prefs};
+use crate::programs::Program;
 use crate::progress::{Mark, Progress};
 use crate::protection::{Malware, malware};
 use crate::remove::{
@@ -152,6 +153,8 @@ pub struct Report {
     pub blocked: Vec<PathBuf>,
     /// Newer versions of installed apps, by name.
     pub updates: Vec<Update>,
+    /// Installed programs that go with the tool that brought them. On a Mac apps are items.
+    pub programs: Vec<Program>,
     /// Nobody answered the question about updates.
     pub offline: bool,
     /// Maintenance tasks, for Smart Care.

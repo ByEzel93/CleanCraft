@@ -13,8 +13,8 @@ use cleancraft_core::startup::{Starts, Task};
 use cleancraft_core::tabs::{Fate, host};
 use cleancraft_core::{Category, Safety};
 use cleancraft_engine::{
-    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Growth, Hurdle, Image, Map, Parts, Picture, Protection, Report, Scrap, Server,
-    Service, Shape, Startup, Tab, Tabs, Take, Update, Work, is_in_photos,
+    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Growth, Hurdle, Image, Map, Parts, Picture, Program, Protection, Report, Scrap,
+    Server, Service, Shape, Startup, Tab, Tabs, Take, Update, Work, is_in_photos,
 };
 use egui::load::SizedTexture;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -637,10 +637,23 @@ pub fn installs(report: &Report) -> HashSet<usize> {
     report.updates.iter().enumerate().filter(|(_, u)| u.can_install()).map(|(n, _)| 2 * report.items.len() + n).collect()
 }
 
-/// The path of each tag: those of the items, then what stays for each of them, then the apps with an update.
+/// The programs among a report's tags, with the keys that remove them.
+pub fn removals(report: &Report) -> HashMap<usize, String> {
+    let first = 2 * report.items.len() + report.updates.len();
+    report.programs.iter().enumerate().map(|(n, p)| (first + n, p.key.clone())).collect()
+}
+
+/// The path of each tag: those of the items, then what stays for each of them, then the apps with an update, then programs.
 pub fn paths(report: &Report) -> Vec<PathBuf> {
     let kept = report.items.iter().map(|i| i.kept.as_ref().map(|k| k.path.clone()).unwrap_or_default());
-    report.items.iter().map(|i| i.path.clone()).chain(kept).chain(report.updates.iter().map(|u| u.path.clone())).collect()
+    report
+        .items
+        .iter()
+        .map(|i| i.path.clone())
+        .chain(kept)
+        .chain(report.updates.iter().map(|u| u.path.clone()))
+        .chain(report.programs.iter().map(|p| p.folder.clone()))
+        .collect()
 }
 
 /// The row of an app with a newer version.
@@ -659,6 +672,34 @@ pub(crate) fn update(report: &Report, home: &Path, n: usize, u: &Update) -> Item
     row
 }
 
+/// The row of a program that goes with the tool that brought it.
+fn program(report: &Report, home: &Path, n: usize, p: &Program) -> Item {
+    let running = p.is_open.then(|| tr("Running"));
+    let detail = [Some(p.version.as_str()).filter(|v| !v.is_empty()), running].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+    let mut row = Item::new(&*p.name, detail, p.bytes).unpicked();
+    row.tag = 2 * report.items.len() + report.updates.len() + n;
+    row.no_file = p.folder.as_os_str().is_empty();
+    let maker = p.maker.as_ref().map(|m| format!("{m}\n")).unwrap_or_default();
+    let rights = if p.for_all { format!("{}\n", tr("Installed for everyone. An administrator may have to agree.")) } else { String::new() };
+    row.tip = if row.no_file { format!("{maker}{rights}").trim_end().to_owned() } else { tip(&p.folder, home, &format!("{maker}{rights}")) };
+    row
+}
+
+/// The page on Windows and Linux: programs, what old ones left, and installers.
+fn programs(report: &Report, home: &Path) -> Vec<Group> {
+    let kinds = app_kinds().into_iter().filter(|k| k.holds.iter().any(|c| matches!(c, Category::Apps | Category::AppLeftovers | Category::DiskImages)));
+    let card = |k: Kind| {
+        let mut rows = rows(report, home, k.holds);
+        if k.holds.contains(&Category::Apps) {
+            rows.extend(report.programs.iter().enumerate().map(|(n, p)| program(report, home, n, p)));
+            rows.sort_by_key(|row| std::cmp::Reverse(row.bytes));
+            return k.card(tr("Remove"), rows).unit(tr("apps"));
+        }
+        k.card(tr("Remove"), rows)
+    };
+    kinds.map(card).collect()
+}
+
 /// Why CleanCraft doesn't install an update itself: beside the versions, and in full.
 fn hurdle_text(hurdle: Hurdle) -> [&'static str; 2] {
     match hurdle {
@@ -672,6 +713,9 @@ fn hurdle_text(hurdle: Hurdle) -> [&'static str; 2] {
 
 /// The Applications page's cards.
 pub fn apps(report: &Report, home: &Path, now: i64) -> Vec<Group> {
+    if !crate::pages::MAC {
+        return programs(report, home);
+    }
     let update = |(n, u): (usize, &Update)| update(report, home, n, u).unpicked();
     let (ready, others): (Vec<_>, Vec<_>) = report.updates.iter().enumerate().partition(|(_, u)| u.can_install());
     let rows_of = |list: Vec<_>| list.into_iter().map(update).collect::<Vec<Item>>();
@@ -941,7 +985,14 @@ pub fn works(found: &Startup) -> (Vec<Work>, Vec<PathBuf>) {
     let servers = found.servers.iter().map(|s| Work::EndServer(s.process));
     let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(busy).chain(servers).chain(everyones).collect();
     let file = |w: &Work| match w {
-        Work::Run(_) | Work::Revoke(..) | Work::Forget(..) | Work::Update(_) | Work::CloseTab(_) | Work::Erase(..) | Work::ForgetNetwork(_) => PathBuf::new(),
+        Work::Run(_)
+        | Work::Revoke(..)
+        | Work::Forget(..)
+        | Work::Update(_)
+        | Work::Uninstall(_)
+        | Work::CloseTab(_)
+        | Work::Erase(..)
+        | Work::ForgetNetwork(_) => PathBuf::new(),
         Work::StopLogin(login) => login.path.clone(),
         Work::StopAgent(path) | Work::StopService(path) => path.clone(),
         Work::EndServer(process) => found.servers.iter().find(|s| s.process == *process).map(|s| s.folder.clone()).unwrap_or_default(),

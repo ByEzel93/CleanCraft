@@ -16,11 +16,11 @@ fn folders() -> Option<(PathBuf, Vec<PathBuf>)> {
     Some((own.join("autostart"), all.collect()))
 }
 
-/// The person's desktop and language, as the files name them.
-fn manner() -> (String, String) {
+/// The person's language, as such files name it.
+pub(crate) fn language() -> String {
     let say = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
     let language = say("LC_ALL").or_else(|| say("LC_MESSAGES")).or_else(|| say("LANG")).unwrap_or_default();
-    (say("XDG_CURRENT_DESKTOP").unwrap_or_default(), language.split(['_', '.', '@']).next().unwrap_or_default().to_owned())
+    language.split(['_', '.', '@']).next().unwrap_or_default().to_owned()
 }
 
 fn is_there(program: &str) -> bool {
@@ -44,8 +44,8 @@ fn found(own: &Path, others: &[PathBuf], desktop: &str, language: &str) -> Vec<L
 }
 
 pub(crate) fn logins() -> Vec<Login> {
-    let (desktop, language) = manner();
-    folders().map(|(own, others)| found(&own, &others, &desktop, &language)).unwrap_or_default()
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    folders().map(|(own, others)| found(&own, &others, &desktop, &language())).unwrap_or_default()
 }
 
 /// Writes the person's own file, whole or not at all.
