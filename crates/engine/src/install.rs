@@ -237,7 +237,7 @@ mod tests {
         let file = |name: &str| base.join(name).to_str().unwrap().to_owned();
         run("/usr/bin/ditto", &["-c", "-k", "--keepParent", from, &file("a.zip")]);
         run("/usr/bin/tar", &["-czf", &file("a.tar.gz"), "-C", from, "."]);
-        run("/usr/bin/hdiutil", &["create", "-quiet", "-size", "5m", "-fs", "HFS+", "-srcfolder", from, &file("a.dmg")]);
+        crate::images::make(&base, &["-size", "5m", "-fs", "HFS+", "-srcfolder", from, &file("a.dmg")]);
         fs::write(file("a.txt"), "not an archive at all").unwrap();
         for (name, works) in [("a.zip", true), ("a.tar.gz", true), ("a.dmg", true), ("a.txt", false)] {
             let bench = base.join(format!("bench {name}"));
