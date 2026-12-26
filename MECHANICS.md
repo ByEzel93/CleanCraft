@@ -139,6 +139,8 @@ nothing was run), and what CleanCraft does:
 | Similar pictures | a private picture hash of macOS, at most 15 bits apart; selects all but the best | its own comparison, see below; selects nothing |
 | Best picture | sharpness, dynamic range and size, weighed within the group | most points, then an iPhone's original before a converted one, then the longest file |
 | Builds in projects | – | what `npm`, `cargo`, Gradle and others built and can build again (`crates/core/src/projects.rs`). The project's own file must lie beside it, git must keep nothing in it, and an open project is locked; never selected. The idea is from [Mole](https://github.com/tw93/mole), the rules are our own |
+| Git worktrees | – | second working copies that people and AI tools made with `git worktree` and forgot (`crates/engine/src/worktrees.rs`), in the list of project builds. They are found through their repository, wherever they lie. Listed only when nobody touched one for a week, nothing in it is changed or new, its last commit is on a branch, and nothing is half done or locked; never selected. An idea from Mole |
+| Screenshots | – | pictures and films of the screen from 100 KB on, by the note macOS leaves at them or by the names that macOS and other tools give them; those in the Photos app too. "Smart" picks those older than 30 days; never selected by themselves |
 | Downloads | the download lists of Safari, Chrome and Slack; those of Slack are selected after 30 days | what lies in Downloads and shows no sign of use for 30 days; selects nothing. Browser histories are not read |
 
 Decisions behind this:
@@ -151,6 +153,11 @@ Decisions behind this:
   project; so are the folders where Music, TV, GarageBand and CapCut keep their files. Equal and similar files in there
   are never offered. They still count as the one that stays: a picture in Downloads that a web site also has is an
   extra copy. Large files in projects are listed, because a forgotten log can be the biggest file of all.
+- **Worktrees.** Git itself is asked, with settings that keep it from writing or from running what a repository set up. It is
+  asked once more right before the move. Files that git was told to overlook, like `.env`, are named in the row, because
+  they are nowhere else. The branch and its commits stay in the repository, and putting the folder back makes it work again.
+- **Screenshots** that are a copy or look like another picture stay in those lists. One in a folder that was downloaded
+  belongs to that folder.
 - **Not looked at:** hidden files, `~/Library`, apps and the libraries of other apps, `node_modules`, folders marked with
   `CACHEDIR.TAG`, virtual environments, other disks, and files that are only in the cloud.
 - **Each file is listed once.** A folder in Downloads is listed as a whole unless a copy or a similar picture in it is
@@ -199,6 +206,10 @@ Decisions behind this:
   they go with their folder.
 - **Hidden space** on the map of the main disk is what macOS counts as used and the walk did not find: snapshots, swap
   files, and folders that only administrators can look into.
+- **What grew** (`crates/engine/src/growth.rs`). CleanMyMac has nothing like it. After each finished map the sizes of the larger
+  things are remembered in `~/Library/Application Support/CleanCraft/sizes`, two looks for each place, at least a day apart.
+  The next map says what takes at least 100 MB more than then. Of a folder and what is in it only one is named: the
+  innermost that explains 70% of the growth.
 - **Before the move** each thing must still be the one that was measured, and nothing in it may be open.
 
 ## Applications
@@ -253,11 +264,15 @@ at login in `crates/engine/src/lists.rs`. What is said about CleanMyMac is concl
 | Open disk images | – | lists installers that are still open and ejects them, never by force; the file stays. An idea from Mole |
 | Previews of files, the "Open With" menu | – | throws away Finder's small pictures (`qlmanage -r`), and reads the installed apps in again (`lsregister`). Neither needs a password, and neither is ever ticked: they are for when something is wrong. Ideas from Mole |
 | Busy apps | – | open apps that take half a processor core or a tenth of the memory (`crates/engine/src/busy.rs`). They are asked to quit as with ⌘Q, never forced |
-| Selected | none of the login and background items | the same; no busy app either |
+| Local servers | – | development servers and databases of this person that wait at a port (`crates/core/src/servers.rs`, `crates/engine/src/servers.rs`), with the port, the project, for how long, and whether their terminal is closed. An idea from Mole |
+| Selected | none of the login and background items | the same; no busy app and no server either |
 
 - **Not taken over from Mole:** checking the startup disk. Mole itself switched it off, because `diskutil verifyVolume` can
   freeze a Mac whose disk has faults; Disk Utility does it with a warning. Thinning Time Machine's snapshots and resetting
   the network aren't here either.
+- **Local servers.** They are found by what listens, not by a list of ports. Left out is what macOS keeps running, what runs
+  from inside an app, and what lies in hidden folders or the library. One is asked to end with SIGTERM, as at a shutdown,
+  so a database can write down what it holds; it is never forced. Before that it must still be the same process.
 - **The password.** CleanCraft installs no helper. When a task needs an administrator, one script runs all of them and
   macOS asks once, in its own window; the password never reaches CleanCraft. Whoever cancels gets the other tasks done.
 - **What stopping means.** The app itself stays. A login item is only taken off macOS's list. The file of a background item
@@ -332,6 +347,9 @@ its texts and measures.
 
 - **When it speaks** (`crates/core/src/alerts.rs`, `crates/engine/src/sentry.rs`). Only while the menu is in the menu bar.
   A warning about the same thing comes once a day at most; a full Trash, a full connected disk and the reminder once a week.
+- **The first line of the menu** says what slows the Mac down, the gravest reason only: a failing disk, heat, short memory and
+  the app that takes the most, less than a twentieth of the disk free, one app that keeps most of the processor busy, or
+  Low Power Mode. An idea from Mole, which gives points instead; a number doesn't say what to do.
 - **The daily look.** Once a day two threads take a quick look for threats, only while the Mac is plugged in.
 - **Touch ID for `sudo`** adds one line to `/etc/pam.d/sudo_local`, Apple's own place for that, and keeps every other line.
   It is offered only when this Mac knows a finger and no other tool looks after the file. The password always works too.
@@ -393,6 +411,13 @@ about that only names and texts are known:
    nothing is.
 6. Something that was opened after the scan stays where it is.
 7. Of equal things one always stays, and so does the picture that similar ones were compared with.
+
+**Undoing a cleanup.** The page after a cleanup and My Activity have a button that puts everything back that still lies in
+the Trash (`crates/engine/src/undo.rs`, `remove.rs`). CleanMyMac has none. The last 20 cleanups are remembered in
+`~/Library/Application Support/CleanCraft/undo.plist`, with where each thing was and its number on the disk. A thing goes
+back only if it is still the same one and nothing new is in its place: nothing is ever replaced. What needed the password on
+the way out needs it on the way back. Malware doesn't come back, and what was deleted for good can't. The space on My Activity
+is corrected.
 
 "Time Saved" on My Activity is an estimate, as in CleanMyMac: five minutes for each kind of file in each cleanup.
 
