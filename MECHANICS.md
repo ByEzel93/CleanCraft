@@ -43,6 +43,11 @@ Changes made while moving the design into the app:
 - For an update only the app itself has to be closed. What it keeps running in the background goes on with the old
   version until it starts anew, as with the updaters that apps bring along. An app that was quit from the question opens
   again after its update, behind the others, also when the update failed.
+- The menus beside the Apple logo are our own (`apps/cleancraft/src/bar.rs`, words in `crates/ui-egui/src/menu.rs`): in the
+  language of the page, with the settings, "Check for Updates…" and a key for every page. Turkish uses the words of
+  Apple's own apps. They are gone while the screen is wiped, so that a cloth on the keys can't quit CleanCraft.
+- "About CleanCraft" and "Check for Updates…" open the same small window. It is white like the ones of macOS, and the icon
+  is its only colour. It says what is known about a newer version and can install it; the settings say the same.
 - A folder in the manager opens in place, so a part of it can be picked. Closing it puts it back as one row, unless a part
   is gone already.
 - "Select" offers the oldest, newest, smallest and largest of each set of copies or similar pictures: that one stays, the

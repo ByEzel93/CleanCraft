@@ -19,7 +19,7 @@ use crate::prefs::{Care, Prefs};
 use crate::progress::Mark;
 use crate::protection::{self, About, Protection};
 use crate::remove::RemoveError;
-use crate::renewal::{self, Renewal};
+use crate::renewal::{self, Renewal, Site};
 use crate::startup::{self, Startup, Tuned, Work};
 use crate::tabs::{self, Tabs};
 use crate::threats::Look;
@@ -135,8 +135,8 @@ pub enum Command {
     LookForRenewal,
     /// Puts the newer CleanCraft that was found in the place of this one. The old one goes to the Trash.
     Renew,
-    /// Opens the page on GitHub about the newest CleanCraft.
-    OpenRelease,
+    /// Opens a page about CleanCraft in the browser.
+    Visit(Site),
 }
 
 /// Which ones of a set of copies go. One always stays: the one that is the least of it.
@@ -646,7 +646,7 @@ impl Session {
                     self.start_renewal(Some(version.clone()));
                 }
             }
-            Command::OpenRelease => self.open(&[OsStr::new(renewal::PAGE)]),
+            Command::Visit(site) => self.open(&[OsStr::new(site.address())]),
             _ if busy => {}
             Command::Scan(part) => self.start_scan(part),
             Command::LookFor(look) => self.prefer(Prefs { look, ..self.prefs.clone() }),

@@ -1,7 +1,8 @@
-//! What the menu in the menu bar says. The app draws it with macOS's own menu.
+//! What the menu in the menu bar says, and the menus beside the Apple logo. The app draws them with macOS's own menus.
 use crate::i18n::{fill, tr};
+use crate::pages::Page;
 use buton3d::pages::size_text;
-use cleancraft_engine::{DeviceKind, Eater, Guard, Link, Network, Prefs, Speed, Verdict, Vitals};
+use cleancraft_engine::{DeviceKind, Eater, Guard, Link, Network, Prefs, Site, Speed, Verdict, Vitals};
 
 /// What a line of the menu does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +16,96 @@ pub enum Choice {
     Settings,
     /// Installs the newer CleanCraft.
     Renew,
+    /// Shows what CleanCraft is and which version.
+    About,
+    /// Looks whether there is a newer CleanCraft.
+    Look,
+    /// Opens a page by its place in the sidebar, from 1.
+    Part(usize),
+    Visit(Site),
     Quit,
+}
+
+/// What macOS itself does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Native {
+    Hide,
+    HideOthers,
+    ShowAll,
+    Quit,
+    Close,
+    Minimize,
+    Zoom,
+    AllToFront,
+}
+
+/// A line of a menu beside the Apple logo, with its key that is pressed together with ⌘.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    Do(Choice, String, Option<char>),
+    Native(Native, String, Option<char>),
+    /// The services of other apps, which macOS lists by itself.
+    Services(String),
+    Line,
+}
+
+/// What macOS adds to a menu by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Plain,
+    /// The open windows.
+    Windows,
+    /// A field to search all menus.
+    Help,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Menu {
+    pub title: String,
+    pub kind: Kind,
+    pub entries: Vec<Entry>,
+}
+
+/// The menus beside the Apple logo.
+pub fn bar() -> Vec<Menu> {
+    let act = |choice, text: &str, key| Entry::Do(choice, text.to_owned(), key);
+    let native = |native, text: &str, key| Entry::Native(native, text.to_owned(), key);
+    let menu = |title: &str, kind, entries| Menu { title: title.to_owned(), kind, entries };
+    let own = vec![
+        act(Choice::About, tr("About CleanCraft"), None),
+        Entry::Line,
+        act(Choice::Settings, &format!("{}…", tr("Settings")), Some(',')),
+        act(Choice::Look, tr("Check for Updates…"), None),
+        Entry::Line,
+        Entry::Services(tr("Services").to_owned()),
+        Entry::Line,
+        native(Native::Hide, tr("Hide CleanCraft"), Some('h')),
+        native(Native::HideOthers, tr("Hide Others"), Some('h')),
+        native(Native::ShowAll, tr("Show All"), None),
+        Entry::Line,
+        native(Native::Quit, tr("Quit CleanCraft"), Some('q')),
+    ];
+    // ⌘1 to ⌘9, and ⌘0 for the tenth.
+    let pages = Page::SIDEBAR.iter().zip("1234567890".chars()).enumerate();
+    let pages = pages.map(|(i, (page, key))| act(Choice::Part(i + 1), page.label(), Some(key))).collect();
+    let window = vec![
+        native(Native::Minimize, tr("Minimize"), Some('m')),
+        native(Native::Zoom, tr("Zoom"), None),
+        native(Native::Close, tr("Close Window"), Some('w')),
+        Entry::Line,
+        native(Native::AllToFront, tr("Bring All to Front"), None),
+    ];
+    let help = vec![
+        act(Choice::Visit(Site::Home), tr("CleanCraft on GitHub"), None),
+        act(Choice::Visit(Site::Release), tr("What's New"), None),
+        act(Choice::Visit(Site::Report), tr("Report a Problem"), None),
+    ];
+    vec![
+        menu("CleanCraft", Kind::Plain, own),
+        menu(tr("Go"), Kind::Plain, pages),
+        menu(tr("Window"), Kind::Windows, window),
+        menu(tr("Help"), Kind::Help, help),
+    ]
 }
 
 /// The test of the connection's speed.
@@ -207,6 +297,26 @@ mod tests {
             Row::Line => None,
         };
         rows(now, None, test, &Prefs::default(), Some("9.9")).into_iter().filter_map(text).collect()
+    }
+
+    #[test]
+    fn every_key_does_one_thing() {
+        let entries: Vec<Entry> = bar().into_iter().flat_map(|m| m.entries).collect();
+        let key = |e: &Entry| match e {
+            Entry::Do(_, _, key) => *key,
+            // "Hide Others" goes with ⌥ too.
+            Entry::Native(n, _, key) => key.filter(|_| *n != Native::HideOthers),
+            _ => None,
+        };
+        let mut keys: Vec<char> = entries.iter().filter_map(key).collect();
+        let all = keys.len();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!((keys.len(), all), (15, 15));
+        let pages = entries.iter().filter(|e| matches!(e, Entry::Do(Choice::Part(_), ..))).count();
+        assert_eq!(pages, Page::SIDEBAR.len());
+        let has = |choice| entries.iter().any(|e| matches!(e, Entry::Do(c, ..) if *c == choice));
+        assert!([Choice::About, Choice::Settings, Choice::Look].into_iter().all(has));
     }
 
     #[test]

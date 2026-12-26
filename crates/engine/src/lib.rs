@@ -70,7 +70,7 @@ pub use prefs::{Care, Language, Motion, Prefs, Remind};
 pub use progress::{Mark, Progress};
 pub use protection::{About, Protection, scan as scan_protection};
 pub use remove::{FileId, RemoveError};
-pub use renewal::{Hitch, Renewal, VERSION, open_after};
+pub use renewal::{Hitch, Renewal, Site, VERSION, open_after};
 pub use rights::Grant;
 pub use sentry::{Alert, watch};
 pub use servers::Server;

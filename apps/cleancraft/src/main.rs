@@ -1,6 +1,7 @@
 //! CleanCraft desktop app.
 //!
 //! `--screenshot <file.png>` scans, saves the window as a PNG and exits.
+mod bar;
 mod folder;
 mod keys;
 mod look;
@@ -40,6 +41,9 @@ struct Args {
     /// Open the settings, at the tab with this number.
     #[arg(long, value_name = "TAB", num_args = 0..=1, default_missing_value = "1", conflicts_with_all = ["start_page", "list_page", "scan_page", "background"])]
     settings: Option<usize>,
+    /// Open the window that says what CleanCraft is.
+    #[arg(long, conflicts_with_all = ["start_page", "list_page", "scan_page", "background", "settings"])]
+    about: bool,
     /// Start without a window, in the menu bar.
     #[arg(long, conflicts_with = "screenshot")]
     background: bool,
@@ -56,6 +60,7 @@ type Shot = Arc<Mutex<Option<Arc<egui::ColorImage>>>>;
 struct App {
     shell: Shell,
     home: PathBuf,
+    bar: Option<bar::Bar>,
     menu: Option<menu::MenuBar>,
     /// Somebody chose to quit in the menu, so closing the window ends CleanCraft.
     quitting: bool,
@@ -80,6 +85,24 @@ struct App {
 }
 
 impl App {
+    /// Does what was chosen in a menu, and shows the window for it.
+    fn follow(&mut self, choice: Choice) {
+        self.shell.choose(choice);
+        if !matches!(choice, Choice::Trash | Choice::Visit(_)) {
+            menu::show();
+        }
+    }
+
+    /// Keeps the menus beside the Apple logo in the language of the page, and does what was chosen there.
+    fn tend_bar(&mut self) {
+        let Some(bar) = &mut self.bar else { return };
+        // A cloth on the keys must not quit CleanCraft or open anything.
+        bar.show(if self.shell.is_wiping() { Vec::new() } else { cleancraft_ui_egui::menu::bar() });
+        if let Some(choice) = bar.take() {
+            self.follow(choice);
+        }
+    }
+
     /// Keeps the menu in the menu bar as the settings want it, and does what was chosen there.
     fn tend_menu(&mut self, ctx: &egui::Context) {
         if self.quitting {
@@ -103,12 +126,7 @@ impl App {
                 self.quitting = true;
                 return ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            Some(choice) => {
-                self.shell.choose(choice);
-                if choice != Choice::Trash {
-                    menu::show();
-                }
-            }
+            Some(choice) => self.follow(choice),
             None => {}
         }
         if ctx.input(|i| i.viewport().close_requested()) {
@@ -207,6 +225,7 @@ impl eframe::App for App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                 ctx.request_repaint_after(std::time::Duration::from_millis(500));
             }
+            self.tend_bar();
             self.tend_menu(ctx);
             self.pass_on_news(ctx);
         }
@@ -214,13 +233,17 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if self.screenshot.is_some() && self.shell.settings_open() {
-            // The picture shows the settings in place of the page.
-            let (_, size) = self.shell.settings_window();
+        if self.screenshot.is_some() && (self.shell.settings_open() || self.shell.about_open()) {
+            // The picture shows the small window in place of the page.
+            let size = if self.shell.about_open() { self.shell.about_window().1 } else { self.shell.settings_window().1 };
             if ui.max_rect().size() != size {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
             }
-            self.shell.settings_ui(ui);
+            if self.shell.about_open() {
+                self.shell.about_ui(ui)
+            } else {
+                self.shell.settings_ui(ui)
+            }
             return self.take_picture(&ctx);
         }
         if self.screenshot.is_none() {
@@ -265,9 +288,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let home = args.home.or_else(std::env::home_dir).ok_or("no home folder")?.canonicalize()?;
     i18n::set_language(args.lang.as_deref().or_else(|| Prefs::load(&home).language.code()));
     // A picture shows one window, so there the round button hangs into a clear band under the page.
-    let size = match (&args.screenshot, args.settings) {
-        (Some(_), Some(_)) => [720.0; 2],
-        (Some(_), None) => [1200.0, 720.0 + OVERHANG],
+    let small = args.about || args.settings.is_some();
+    let size = match (&args.screenshot, small) {
+        (Some(_), true) => [400.0; 2],
+        (Some(_), false) => [1200.0, 720.0 + OVERHANG],
         (None, _) => [1200.0, 720.0],
     };
     let viewport = egui::ViewportBuilder::default()
@@ -311,11 +335,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(tab) = args.settings.filter(|n| !shell.show_settings_tab(*n)) {
                 return Err(format!("the settings have no tab {tab}").into());
             }
-            // The settings and a page without a scan are pictured as they are.
-            let start_page = args.start_page || args.settings.is_some() || (args.screenshot.is_some() && !shell.scan());
+            if args.about {
+                shell.choose(Choice::About);
+            }
+            // The small windows and a page without a scan are pictured as they are.
+            let start_page = args.start_page || small || (args.screenshot.is_some() && !shell.scan());
             Ok(Box::new(App {
                 shell,
                 home,
+                bar: bar::Bar::new(cc.egui_ctx.clone()),
                 menu: None,
                 quitting: false,
                 unseen: args.background,

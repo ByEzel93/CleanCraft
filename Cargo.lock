@@ -791,6 +791,7 @@ dependencies = [
  "cleancraft-core",
  "cleancraft-engine",
  "egui",
+ "image",
  "sys-locale",
  "tempfile",
 ]
