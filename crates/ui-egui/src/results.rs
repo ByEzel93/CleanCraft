@@ -904,7 +904,10 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
     let mut service = |s: &Service| {
         let files: String = s.paths.iter().skip(1).map(|p| format!("{}\n", short(p, home))).collect();
         let first = s.paths.first().map(PathBuf::as_path).unwrap_or(home);
-        let mut row = row(&s.name, running(s.running, tr("Not running now")), tip(first, home, &files));
+        // A script or a shortcut to the Store doesn't tell which program to look for.
+        let is_known = crate::pages::HOST != cleancraft_core::host::Host::Windows || first.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe"));
+        let idle = if is_known { tr("Not running now") } else { tr("Opens at login") };
+        let mut row = row(&s.name, running(s.running, idle), tip(first, home, &files));
         row.ignorable = false;
         if s.can_stop() {
             row.detail = format!("{} · {}", tr("For everyone"), row.detail);
