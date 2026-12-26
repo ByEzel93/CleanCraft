@@ -56,6 +56,7 @@ pub enum Icon {
     /// Bir kıvrımla ikiye ayrılmış daire.
     Halves,
     Restart,
+    Camera,
 }
 
 /// Simge 24 birimlik bir karede çizilir; gövde yukarıda, alt kenarda kalınlık payı var.
@@ -207,6 +208,7 @@ pub(crate) fn body(icon: Icon, x: f32, y: f32) -> f32 {
         }
         Icon::Person => (x.hypot(y + 5.6) - 3.7).min(rounded_box(x, y - 5.0, 6.8, 5.4, 5.2).max(y - 5.6)),
         Icon::Phone => rounded_box(x, y + 1.6, 5.2, 9.0, 1.8),
+        Icon::Camera => rounded_box(x, y + 0.6, 9.0, 6.4, 2.2).min(rounded_box(x, y + 6.4, 4.0, 2.4, 1.4)),
         Icon::Restart => {
             let ring = (x.hypot(y + 1.6) - 6.6).abs() - 0.95;
             let head = segment(x, y, [-8.6, -7.6], [-7.0, -3.2]).min(segment(x, y, [-7.0, -3.2], [-2.6, -4.6])) - 0.95;
@@ -269,6 +271,7 @@ pub(crate) fn cut(icon: Icon, x: f32, y: f32) -> f32 {
         }
         Icon::Gear => x.hypot(y + 1.6) - 2.8,
         Icon::Halves => half(x, y),
+        Icon::Camera => ((x.hypot(y + 0.8) - 3.4).abs() - 0.8).min((x - 6.4).hypot(y + 3.6) - 0.8),
         Icon::Phone => rounded_box(x, y + 2.0, 3.6, 6.2, 0.4).min(x.hypot(y - 5.6) - 0.8),
         Icon::Info => (x.hypot(y + 5.8) - 1.2).min(segment(x, y, [0.0, -2.4], [0.0, 2.4]) - 1.0),
         _ => f32::MAX,

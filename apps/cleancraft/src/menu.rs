@@ -32,6 +32,11 @@ struct Inside {
     menu: Retained<NSMenu>,
 }
 
+/// A symbol of macOS. There is none without a name.
+fn symbol_image(name: &str) -> Option<Retained<NSImage>> {
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
+}
+
 define_class!(
     // SAFETY: NSObject has no rules for subclasses, and this one has no Drop.
     #[unsafe(super(NSObject))]
@@ -124,6 +129,10 @@ impl Keeper {
             for (n, row) in rows.iter().enumerate().filter(|(n, row)| shown.get(*n) != Some(*row)) {
                 if let (Row::Fact(_, text) | Row::Do(_, text), Some(item)) = (row, menu.itemAtIndex(n as NSInteger)) {
                     item.setTitle(&NSString::from_str(text));
+                    // The first line changes its sign with what it says.
+                    if let Row::Fact(symbol, _) = row {
+                        item.setImage(symbol_image(symbol).as_deref());
+                    }
                 }
             }
         } else {
@@ -141,7 +150,7 @@ impl Keeper {
             Row::Head(text) => return NSMenuItem::sectionHeaderWithTitle(&NSString::from_str(text), main),
             Row::Fact(symbol, text) => {
                 item.setTitle(&NSString::from_str(text));
-                item.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(symbol), None).as_deref());
+                item.setImage(symbol_image(symbol).as_deref());
                 item.setEnabled(false);
             }
             Row::Do(choice, text) => {

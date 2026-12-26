@@ -4,7 +4,7 @@ use cleancraft_core::tabs::Fate;
 use cleancraft_core::{Category, human_size as human};
 use cleancraft_engine::{
     About, Cleaned, Ignored, Item, Look, Machine, Node, Online, Places, Prefs, Progress, Protection, Report, Shape, Startup, Walker, clean, find_drives,
-    load_history, now, remember, scan, scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, vitals,
+    growth, load_history, now, remember, scan, scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, undo, undoable, vitals,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -115,6 +115,12 @@ enum Command {
         #[arg(long)]
         empty_trash: bool,
     },
+    /// Put back what the last cleanup moved to the Trash
+    PutBack {
+        /// Without this, only say what would happen
+        #[arg(long)]
+        yes: bool,
+    },
     /// Measure the space a folder takes on disk
     Size { path: PathBuf },
 }
@@ -162,6 +168,23 @@ fn history(home: &std::path::Path, json: bool) {
     println!("{} in all", human(all.iter().map(|e| e.bytes).sum()));
 }
 
+fn put_back(home: &std::path::Path, yes: bool) -> Result<(), Box<dyn std::error::Error>> {
+    let Some((time, count, bytes)) = undoable(home) else {
+        println!("nothing of an earlier cleanup lies in the Trash any more");
+        return Ok(());
+    };
+    if !yes {
+        println!("{count} items, {}, would go back where they were. Confirm with --yes", human(bytes));
+        return Ok(());
+    }
+    let done = undo(home, time, "CleanCraft wants to put back what it moved to the Trash.", &Progress::default())?;
+    println!("{} items, {}, are back where they were", done.back.len(), human(done.bytes()));
+    for (thing, why) in &done.failed {
+        eprintln!("stayed in the Trash: {} ({why})", thing.from.display());
+    }
+    Ok(())
+}
+
 fn list(report: &Report, categories: &[Category], top: usize) {
     for c in categories {
         let items: Vec<_> = report.items.iter().filter(|i| i.category == *c).collect();
@@ -201,12 +224,29 @@ fn list_startup(found: &Startup) {
     found.images.iter().for_each(|i| println!("   · {}  {}  {}", i.name, human(i.bytes), i.file.display()));
     println!("Busy apps  {}", found.busy.len());
     found.busy.iter().for_each(|b| println!("   · {}  {:.0}% of a core, {}", b.app.name, b.load, human(b.memory)));
+    println!("Local servers  {}", found.servers.len());
+    for s in &found.servers {
+        let ports: Vec<String> = s.ports.iter().map(u16::to_string).collect();
+        let alone = if s.is_forgotten() { ", forgotten" } else { "" };
+        println!("   · {:?}  port {}, {} hours, {}{alone}  {}", s.kind, ports.join(", "), s.age / 3600, human(s.memory), s.folder.display());
+    }
     println!("In System Settings  {}", found.services.len());
     for s in &found.services {
         println!("   · {}  {}", s.name, memory(s.running));
         s.paths.iter().for_each(|p| println!("       {}", p.display()));
     }
 }
+
+/// What My Clutter is about.
+const CLUTTER: [Category; 7] = [
+    Category::LargeFiles,
+    Category::OldDownloads,
+    Category::Screenshots,
+    Category::Projects,
+    Category::Worktrees,
+    Category::SimilarPhotos,
+    Category::Duplicates,
+];
 
 fn list_protection(report: &Report, found: &Protection) {
     match found.checked {
@@ -222,7 +262,7 @@ fn list_protection(report: &Report, found: &Protection) {
                 let entries = entries.map(|n| format!("{n} entries, ")).unwrap_or_default();
                 println!("   · {:<14}{trace:<10?}{entries}{profiles} profiles, {}{state}", browser.name, human(item.usage.bytes));
             }
-            Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_)) | None => {}
+            Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_) | About::WorkingCopy { .. }) | None => {}
         }
     }
     println!("App permissions  {}", found.grants.len());
@@ -266,9 +306,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let home = std::env::home_dir().ok_or("no home folder")?.canonicalize()?;
     let places = Places::of(home.clone());
     if let Command::Map { folder, depth, top } = args.command {
-        let map = scan_map(&places, &folder.map_or(Ok(home), |f| f.canonicalize())?, &walker);
+        let map = scan_map(&places, &folder.map_or_else(|| Ok(home.clone()), |f| f.canonicalize())?, &walker);
         draw(&map.root, depth, top, 0);
         println!("\n{} in {} files, {} hidden, {} without access", human(map.root.bytes), map.root.files, human(map.hidden), map.blocked.len());
+        // Compared with what the app remembered. This look isn't remembered.
+        if let Some(found) = growth(&home, &map, now()).filter(|g| !g.all.is_empty()) {
+            println!("\ngrown within {} days", now().saturating_sub(found.since).div_ceil(86_400));
+            found.all.iter().for_each(|g| println!("{:>10}  {}{}", format!("+{}", human(g.by)), g.path.display(), if g.is_new { "  (new)" } else { "" }));
+        }
         println!("took {:.2?}", start.elapsed());
         return Ok(());
     }
@@ -276,13 +321,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         history(&home, json);
         return Ok(());
     }
+    if let Command::PutBack { yes } = args.command {
+        return put_back(&home, yes);
+    }
     let machine = Machine::now(&places);
     let (prefs, ignored) = (Prefs::load(&places.home), Ignored::load(&places.home));
     match args.command {
         Command::Scan { top, json } => {
             let mut report = scan(&places, &machine, &walker, &prefs);
             ignored.hide(&mut report);
-            let own = [Category::LargeFiles, Category::OldDownloads, Category::Projects, Category::DiskMap, Category::SimilarPhotos];
+            let own = CLUTTER.into_iter().chain([Category::DiskMap]).filter(|c| *c != Category::Duplicates).collect::<Vec<_>>();
             let here: Vec<_> = Category::ALL.into_iter().filter(|c| !own.contains(c)).collect();
             if json {
                 println!("{:#}", as_json(&report, &here));
@@ -295,12 +343,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let folder = folder.map_or(Ok(home), |f| f.canonicalize())?;
             let mut report = scan_clutter(&places, &folder, &machine, &walker);
             ignored.hide(&mut report);
-            let here = [Category::LargeFiles, Category::OldDownloads, Category::Projects, Category::SimilarPhotos, Category::Duplicates];
             if json {
-                println!("{:#}", as_json(&report, &here));
+                println!("{:#}", as_json(&report, &CLUTTER));
                 return Ok(());
             }
-            list(&report, &here, top);
+            list(&report, &CLUTTER, top);
             println!("took {:.2?}", start.elapsed());
         }
         Command::Apps { updates, top, json } => {
@@ -385,9 +432,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return Ok(());
             }
             let out = clean(chosen, &Machine::now(&places), "CleanCraft wants to move what was found to the Trash.", &Progress::default());
-            if remember(&places.home, &out.moved).is_err() {
-                eprintln!("this cleanup couldn't be added to your activity");
-            }
             let [moved, gone] = sums(&out.moved);
             println!("{} items moved to the Trash", moved.0);
             if gone.0 > 0 {
@@ -396,8 +440,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             for (item, why) in &out.failed {
                 eprintln!("skipped: {} ({why})", item.path.display());
             }
+            if remember(&places.home, out).is_err() {
+                eprintln!("this cleanup couldn't be added to your activity");
+            }
         }
-        Command::Size { .. } | Command::Map { .. } | Command::History { .. } => unreachable!(),
+        Command::Size { .. } | Command::Map { .. } | Command::History { .. } | Command::PutBack { .. } => unreachable!(),
     }
     Ok(())
 }

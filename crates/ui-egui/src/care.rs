@@ -233,9 +233,9 @@ mod tests {
         let report = Report { items: Category::ALL.map(item).into(), ..Report::default() };
         let page = groups(&report, Path::new("/home"));
         let cards = summary(&report, Path::new("/home"), 0, &Prefs::default());
-        // The last five are My Clutter's, the one before them is the Disk Map's, four are the Applications page's,
+        // The last seven are My Clutter's, the one before them is the Disk Map's, four are the Applications page's,
         // two the Protection page's and two the Cloud page's.
-        let all = Category::ALL.len() - 14;
+        let all = Category::ALL.len() - 16;
         assert_eq!(page.iter().map(|g| g.items.len()).sum::<usize>(), all);
         assert_eq!([0, 1, 3, 4].map(|n| cards[n].items.len()), [all, 1, 1, 1]);
         // Not the AI tools and their models.

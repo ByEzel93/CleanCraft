@@ -39,6 +39,8 @@ pub struct Activity {
     pub units: [String; 2],
     /// Daha yapılmamış kartlar; rakam yerine "yakında" yazar.
     pub soon: [bool; 4],
+    /// Son temizliği geri alan düğmenin yazısı ve altındaki açıklama; geri alınacak bir şey yoksa `None`.
+    pub back: Option<[String; 2]>,
     opened: Option<f64>,
 }
 
@@ -61,6 +63,7 @@ impl Activity {
             words: ["bu ay", "öğe tarandı", "Son bulunanlar"].map(Into::into),
             units: ["sa", "dk"].map(Into::into),
             soon: [false; 4],
+            back: None,
             opened: None,
         }
     }
@@ -70,7 +73,7 @@ impl Activity {
         self.opened = None;
     }
 
-    /// Kartlardaki "Ayrıntı" düğmesi: 0 zaman, 1 alan, 2 koruma, 3 bulut.
+    /// Kartlardaki "Ayrıntı" düğmesi: 0 zaman, 1 alan, 2 koruma, 3 bulut. 4: son temizlik geri alınsın.
     pub fn show(&mut self, ui: &mut Ui, area: Rect, st: &Style) -> Option<usize> {
         let now = ui.input(|i| i.time);
         let t = ((now - *self.opened.get_or_insert(now)) / 1.2).clamp(0.0, 1.0) as f32;
@@ -86,6 +89,13 @@ impl Activity {
         let icons = [Icon::Clock, Icon::Disk, Icon::Shield, Icon::Cloud];
         let themes = [Theme::VIOLET, Theme::GREEN, Theme::MAGENTA, Theme::SKY];
         let mut hit = None;
+        if let Some([label, note]) = &self.back {
+            let w = p.button_width(label, Some(Icon::Restart));
+            if p.button("son-temizlik", 1160.0 - w, 62.0, label, Some(Icon::Restart), Kind::Glass, true) {
+                hit = Some(4);
+            }
+            p.text(1160.0, 116.0, Align2::RIGHT_CENTER, note, st.r(14.0), faint(150));
+        }
         for (i, (x, y, w, h)) in boxes.into_iter().enumerate() {
             let r = p.rect(x, y, w, h);
             p.panel(r, 16.0, 30, 20, 50);

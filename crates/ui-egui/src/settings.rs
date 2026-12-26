@@ -349,14 +349,15 @@ fn mail() -> Body {
 }
 
 /// The lists that things can be hidden from, the one that new things go to first.
-fn piles() -> [(Theme, Icon, &'static str, Vec<Shelf>); 12] {
+fn piles() -> [(Theme, Icon, &'static str, Vec<Shelf>); 13] {
     let files = |all: &[Category]| all.iter().map(|c| Shelf::Files(*c)).collect::<Vec<_>>();
     let junk = [branches()[0].3, branches()[1].3, &[Category::Trash]].concat();
     [
         (Theme::GREEN, Icon::Drop, tr("System Junk"), files(&junk)),
-        (Theme::TEAL, Icon::Folder, tr("Large & Old Files"), files(&[Category::LargeFiles, Category::Projects])),
+        (Theme::TEAL, Icon::Folder, tr("Large & Old Files"), files(&[Category::LargeFiles, Category::Projects, Category::Worktrees])),
         (Theme::TEAL, Icon::Copy, tr("Duplicates"), files(&[Category::Duplicates])),
         (Theme::TEAL, Icon::Photo, tr("Similar Photos"), files(&[Category::SimilarPhotos])),
+        (Theme::TEAL, Icon::Camera, tr("Screenshots"), files(&[Category::Screenshots])),
         (Theme::BLUE, Icon::Save, tr("Downloads"), files(&[Category::OldDownloads])),
         (Theme::SKY, Icon::Mail, tr("Mail Attachments"), files(&[Category::MailDownloads])),
         (Theme::MAGENTA, Icon::Bug, tr("Malware"), files(&[Category::Threats])),

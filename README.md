@@ -19,7 +19,7 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 
 ## Why CleanCraft
 
-- **Careful.** A scan only looks. What you clean goes to the Trash, so you can put it back. Only what already lies in the Trash, and a few things macOS can't move there, are deleted for good, and the question before says how much that is. Pictures from the Photos app go to its own Recently Deleted album.
+- **Careful.** A scan only looks. What you clean goes to the Trash, and one click puts a whole cleanup back. Only what already lies in the Trash, and a few things macOS can't move there, are deleted for good, and the question before says how much that is. Pictures from the Photos app go to its own Recently Deleted album.
 - **Native and fast.** Written in Rust from scratch. Folders are read many files at a time with macOS's bulk call, on all cores.
 - **Free, without limits.** No licence key, no trial, no account. The code is MIT or Apache-2.0.
 - **Private.** Nothing about you or your files is reported anywhere. Only three things go online, and they are listed [below](#what-goes-online).
@@ -30,18 +30,18 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 <tr>
 <td width="25%" valign="top"><img src="docs/images/icons/clean.svg" width="44" alt=""><br><b>Clean up</b><br>Caches, logs, Xcode and package manager leftovers, AI tools, mail attachments, installers and the Trash.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/protect.svg" width="44" alt=""><br><b>Find malware</b><br>By the rules macOS brings along, so nothing is downloaded. Apps that somebody altered, browser traces and app permissions too.</td>
-<td width="25%" valign="top"><img src="docs/images/icons/speed.svg" width="44" alt=""><br><b>Keep it quick</b><br>Maintenance tasks, login and background items, apps that keep your Mac busy, and disk images that nobody closed.</td>
+<td width="25%" valign="top"><img src="docs/images/icons/speed.svg" width="44" alt=""><br><b>Keep it quick</b><br>Maintenance tasks, login and background items, apps that keep your Mac busy, forgotten local servers and the ports they hold, and disk images that nobody closed.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/apps.svg" width="44" alt=""><br><b>Remove apps whole</b><br>An app goes with its files. See unused apps, what removed ones left, and new versions.</td>
 </tr>
 <tr>
-<td width="25%" valign="top"><img src="docs/images/icons/clutter.svg" width="44" alt=""><br><b>Cut the clutter</b><br>Large and old files, similar pictures (in the Photos app too), and copies compared byte by byte. One of each stays.</td>
-<td width="25%" valign="top"><img src="docs/images/icons/projects.svg" width="44" alt=""><br><b>Slim your projects</b><br>What npm, Cargo, Gradle and others can build again. Never what git keeps, or an open project.</td>
-<td width="25%" valign="top"><img src="docs/images/icons/map.svg" width="44" alt=""><br><b>See the whole disk</b><br>Every folder is a bubble as large as the room it takes. What macOS needs can't be picked.</td>
+<td width="25%" valign="top"><img src="docs/images/icons/clutter.svg" width="44" alt=""><br><b>Cut the clutter</b><br>Large and old files, old screenshots, similar pictures (in the Photos app too), and copies compared byte by byte. One of each stays.</td>
+<td width="25%" valign="top"><img src="docs/images/icons/projects.svg" width="44" alt=""><br><b>Slim your projects</b><br>What npm, Cargo, Gradle and others can build again, and git worktrees that you or an AI tool forgot. Never what git keeps, or an open project.</td>
+<td width="25%" valign="top"><img src="docs/images/icons/map.svg" width="44" alt=""><br><b>See the whole disk</b><br>Every folder is a bubble as large as the room it takes. See what grew since the last time. What macOS needs can't be picked.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/cloud.svg" width="44" alt=""><br><b>Make room in the cloud</b><br>iCloud Drive, Google Drive, Dropbox and others, without signing in. Leave copies to the cloud.</td>
 </tr>
 <tr>
 <td width="25%" valign="top"><img src="docs/images/icons/browser.svg" width="44" alt=""><br><b>Tidy your tabs</b><br>Find old and double tabs in Safari, Chrome, Edge, Arc and others, and close them in one go.</td>
-<td width="25%" valign="top"><img src="docs/images/icons/glance.svg" width="44" alt=""><br><b>Watch from the menu bar</b><br>Processor, memory, disk, network and device batteries, and a speed test when you ask for it.</td>
+<td width="25%" valign="top"><img src="docs/images/icons/glance.svg" width="44" alt=""><br><b>Watch from the menu bar</b><br>What slows your Mac down, in one line. Processor, memory, disk, network and device batteries, and a speed test when you ask for it.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/terminal.svg" width="44" alt=""><br><b>Use the command line</b><br>Every scan also runs in the terminal, with the same rules as the app.</td>
 <td width="25%" valign="top"><img src="docs/images/icons/private.svg" width="44" alt=""><br><b>Stay in charge</b><br>Open any folder in the list, pick item by item, and hide what you never want to see again.</td>
 </tr>
@@ -57,12 +57,12 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 <td align="center">Every item, to choose one by one</td>
 </tr>
 <tr>
-<td width="50%"><img src="docs/images/my-clutter.png" alt="The My Clutter page after a scan: cards for large files, downloads, builds in projects and duplicates"></td>
-<td width="50%"><img src="docs/images/disk-map.png" alt="The Disk Map: the folders of the home folder in a list and as bubbles"></td>
+<td width="50%"><img src="docs/images/my-clutter.png" alt="The My Clutter page after a scan: cards for large files, downloads, screenshots, builds in projects and duplicates"></td>
+<td width="50%"><img src="docs/images/disk-map.png" alt="The Disk Map: the folders of the home folder in a list and as bubbles, and a list of what grew"></td>
 </tr>
 <tr>
-<td align="center">Large files, copies and builds in projects</td>
-<td align="center">The disk as a map</td>
+<td align="center">Large files, screenshots, copies and builds</td>
+<td align="center">The disk as a map, and what grew since last time</td>
 </tr>
 </table>
 
@@ -117,10 +117,10 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 
 ```sh
 cleancraft-cli scan          # list what can be cleaned
-cleancraft-cli clutter       # large files, copies, similar pictures, old downloads and builds in projects
+cleancraft-cli clutter       # large files, copies, similar pictures, screenshots, old downloads, builds in projects and git worktrees
 cleancraft-cli apps          # apps with their files, and what removed ones left; --updates also looks for new versions
 cleancraft-cli protect       # malware, browser data, app permissions; --deep looks in every folder
-cleancraft-cli startup       # maintenance tasks, login items, background items and open disk images
+cleancraft-cli startup       # maintenance tasks, login items, background items, open disk images and local servers
 cleancraft-cli cloud         # large files in your cloud drives; --ask also looks into folders never opened here
 cleancraft-cli map ~/Movies  # what takes up the space, folder by folder; `map /` for the whole disk
 ```
@@ -131,6 +131,7 @@ These only look. Cleaning is a step of its own:
 cleancraft-cli clean                      # say what would move to the Trash
 cleancraft-cli clean --yes                # move it
 cleancraft-cli clean --empty-trash --yes  # and delete for good what already lies in the Trash
+cleancraft-cli put-back                   # say what the last cleanup would get back; --yes does it
 ```
 
 `scan`, `clutter`, `apps` and `history` also write JSON for other programs with `--json`. `cleancraft-cli --help` lists

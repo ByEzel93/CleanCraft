@@ -38,6 +38,11 @@ pub enum About {
     Shot(Flaw),
     /// The app that a download came with.
     Brought(String),
+    /// A working copy of a repository.
+    WorkingCopy {
+        /// What git was told to overlook in it, and no tool makes again.
+        overlooked: Vec<String>,
+    },
     /// A file in a cloud drive.
     Cloud {
         /// The name of the service.

@@ -395,6 +395,24 @@ pub struct Node {
     opens: bool,
 }
 
+/// Haritada geçen bakıştan bu yana büyüyenler.
+#[derive(Clone, Debug, Default)]
+pub struct Grown {
+    /// Listeyi açan düğmenin yazısı.
+    pub button: String,
+    pub title: String,
+    pub rows: Vec<GrownRow>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GrownRow {
+    pub name: String,
+    pub note: String,
+    pub folder: bool,
+    /// Haritanın kökünden kendisine giden numaralar.
+    pub way: Vec<usize>,
+}
+
 impl Node {
     pub fn file(name: impl Into<String>, bytes: u64) -> Self {
         Self { name: name.into(), children: Vec::new(), picked: false, system: false, tag: 0, note: String::new(), warns: false, bytes, opens: false }

@@ -28,6 +28,12 @@ pub fn is_busy(load: f32, memory: u64, all: u64) -> bool {
     load >= 50.0 || (all > 0 && memory > all / 10)
 }
 
+/// Whether one app is what makes the whole Mac slow: it takes a core or more, and most of the processor is busy.
+/// `load` is in percent of one core, `all` in percent of all of them.
+pub fn is_hogging(load: f32, all: u8) -> bool {
+    load >= 100.0 && all >= 60
+}
+
 /// Whether an app that isn't in front works too hard: a whole core or more.
 pub fn is_restless(load: f32) -> bool {
     load >= 100.0

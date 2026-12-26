@@ -1,6 +1,7 @@
 //! What earlier cleanups moved to the Trash. One line per kind of file and cleanup:
 //! Unix seconds, the category's key and bytes, parted by tabs.
-use crate::cleanup::Item;
+use crate::cleanup::{Item, Outcome};
+use crate::undo::{Restored, Undo};
 use cleancraft_core::Category;
 use std::fs;
 use std::io::{self, Write};
@@ -130,8 +131,35 @@ pub(crate) fn entries(moved: &[Item], time: u64) -> Vec<Cleaned> {
 }
 
 /// Adds a cleanup that was done without a window.
-pub fn remember(home: &Path, moved: &[Item]) -> io::Result<()> {
-    add(home, &entries(moved, now()))
+pub fn remember(home: &Path, cleanup: Outcome) -> io::Result<()> {
+    let time = now();
+    add(home, &entries(&cleanup.moved, time))?;
+    Undo::load(home).add(home, time, cleanup.thrown)
+}
+
+/// Takes out what went back to where it was. Lines of a newer CleanCraft stay as they are.
+pub(crate) fn correct(home: &Path, restored: &Restored) -> io::Result<()> {
+    let mut sums: Vec<(Category, u64)> = Vec::new();
+    for thing in &restored.back {
+        match sums.iter_mut().find(|(c, _)| *c == thing.category) {
+            Some((_, sum)) => *sum += thing.bytes,
+            None => sums.push((thing.category, thing.bytes)),
+        }
+    }
+    let mut text = String::new();
+    for line in fs::read_to_string(file(home)).unwrap_or_default().lines() {
+        let entry = parse(line).filter(|e| e.time == restored.time);
+        match entry.and_then(|e| Some((e, sums.iter_mut().find(|(c, _)| *c == e.category)?))) {
+            None => text.extend([line, "\n"]),
+            Some((entry, (_, sum))) => {
+                let bytes = entry.bytes.saturating_sub(std::mem::take(sum));
+                if bytes > 0 {
+                    text += &format!("{}\t{}\t{bytes}\n", entry.time, entry.category.key());
+                }
+            }
+        }
+    }
+    replace(&file(home), &text)
 }
 
 pub fn add(home: &Path, entries: &[Cleaned]) -> io::Result<()> {

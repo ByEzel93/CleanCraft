@@ -15,7 +15,7 @@ use crate::i18n::{fill, tr};
 use crate::pages::{Goal, Page};
 pub use crate::theme::{OVERHANG, font};
 use buton3d::pages::settings::Change;
-use buton3d::pages::{Activity, Carousel, Control, Event, Flow, Pick, Place, Row, Settings, Slot, Stage, Style, Tools, size_text};
+use buton3d::pages::{Activity, Answer, Carousel, Control, Event, Flow, Pick, Place, Row, Settings, Slot, Stage, Style, Tools, size_text};
 use buton3d::widgets::GlassButton;
 use buton3d::{Icon, Theme};
 use cleancraft_core::Category;
@@ -24,7 +24,7 @@ use cleancraft_core::startup::Task;
 use cleancraft_engine::{Access, Alert, Care, Command, Face, Favour, ICON_SIDE, Motion, OpenApp, Part, Phase, Picture, Session, Shelf, Speed, Work};
 use egui::load::SizedTexture;
 use egui::{Align2, Color32, Rect, Sense, TextureHandle, Ui, UiBuilder, ViewportCommand, pos2, vec2};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -33,6 +33,8 @@ use std::time::{Duration, Instant};
 enum Job {
     Scan(Part),
     Work(Page, Step),
+    /// Undo the cleanup of this time.
+    Back(u64),
 }
 
 /// A page's work is done in the order of its cards, so files and other things may take turns.
@@ -48,13 +50,14 @@ enum Running {
     /// A step of a page's work, and how many rows it covers.
     Clean(Page, usize),
     Tune(Page, usize),
+    Back,
 }
 
 impl Running {
     /// The page whose work it is.
     fn page(self) -> Option<Page> {
         match self {
-            Self::Scan(_) => None,
+            Self::Scan(_) | Self::Back => None,
             Self::Clean(page, _) | Self::Tune(page, _) => Some(page),
         }
     }
@@ -212,6 +215,8 @@ pub struct Shell {
     note: Option<(String, Option<f64>)>,
     /// What the message is about, when it can be taken back.
     hidden: Option<Hidden>,
+    /// The time of the cleanup about which the question is open whether to undo it.
+    returning: Option<u64>,
     /// The settings have a window of their own.
     settings: Settings,
     settings_open: bool,
@@ -284,6 +289,7 @@ impl Shell {
             wipe: None,
             note: None,
             hidden: None,
+            returning: None,
             settings: settings::window(),
             settings_open: false,
             settings_called: false,
@@ -599,7 +605,11 @@ impl Shell {
         let page = self.page;
         if let Some(flow) = self.flow(page) {
             let biggest = flow.section.groups.iter().enumerate().max_by_key(|(_, g)| g.bytes()).map_or(0, |(i, _)| i);
-            flow.stage = Stage::Review(nth.checked_sub(1).unwrap_or(biggest));
+            if page == Page::DiskMap {
+                flow.show_grown();
+            } else {
+                flow.stage = Stage::Review(nth.checked_sub(1).unwrap_or(biggest));
+            }
         }
     }
 
@@ -886,14 +896,15 @@ impl Shell {
                 }
             }
             Page::Activity => {
-                if let Some(card) = self.activity.show(ui, body, &self.style) {
-                    self.open(match card {
-                        0 => Page::SmartCare,
-                        2 => Page::Protection,
-                        3 => Page::Cloud,
-                        _ => Page::Cleanup,
-                    });
+                match self.activity.show(ui, body, &self.style) {
+                    Some(0) => self.open(Page::SmartCare),
+                    Some(2) => self.open(Page::Protection),
+                    Some(3) => self.open(Page::Cloud),
+                    Some(4) => self.returning = self.session.undoable().map(|(time, ..)| time),
+                    Some(_) => self.open(Page::Cleanup),
+                    None => {}
                 }
+                self.ask_for_return(ui, body);
             }
             Page::Browser if !self.toured => match self.browser.show(ui, body, &self.style) {
                 Some(true) => self.toured = true,
@@ -1085,6 +1096,7 @@ impl Shell {
                     self.say(tr("Install the app of your cloud and sign in. Its folder then shows up here."));
                 }
             }
+            Event::PutBack => self.waiting.extend(self.session.begun().map(Job::Back)),
             Event::Restarted => {}
         }
         self.start_waiting();
@@ -1212,6 +1224,7 @@ impl Shell {
                 }
                 Some(Running::Clean(page, rows)) => self.finish_clean(page, rows),
                 Some(Running::Tune(page, rows)) => self.finish_tune(page, rows),
+                Some(Running::Back) => self.finish_return(),
                 None => {}
             }
             if let Some(error) = self.session.error() {
@@ -1270,7 +1283,14 @@ impl Shell {
                 self.running = Some(Running::Scan(part));
                 self.pace = (part == Part::Care).then(|| Pace { turn: 0, since: Instant::now() });
             }
+            Some(Job::Back(time)) => {
+                self.dispatch(Command::PutBack(time, tr("CleanCraft wants to put back what it moved to the Trash.").to_owned()));
+                self.running = (self.session.phase() == Phase::Cleaning).then_some(Running::Back);
+            }
             Some(Job::Work(page, step)) => {
+                if self.tally.rows == 0 {
+                    self.dispatch(Command::Begin);
+                }
                 let running = match step {
                     Step::Clean(paths, tasks) => {
                         let rows = paths.len();
@@ -1326,7 +1346,7 @@ impl Shell {
                     flow.progress = paced(counts.into_iter().map(|c| c.1), done);
                 }
             }
-            None => {}
+            Some(Running::Back) | None => {}
         }
     }
 
@@ -1361,8 +1381,9 @@ impl Shell {
         if part == Part::Map {
             let Some(map) = self.session.map() else { return };
             let (blocked, root) = (map.blocked.len(), results::map(map, self.session.home()));
+            let grown = self.session.growth().and_then(|g| results::grown(g, map, self.session.home(), cleancraft_engine::now()));
             if let Some(flow) = self.flow(Page::DiskMap) {
-                flow.map_done(root);
+                flow.map_done(root, grown);
             }
             return self.say_blocked(part, blocked);
         }
@@ -1538,6 +1559,7 @@ impl Shell {
     fn finish_work(&mut self, page: Page) {
         let tally = std::mem::take(&mut self.tally);
         let ready = self.session.phase() == Phase::Ready;
+        let undo = self.can_undo();
         let Some(flow) = self.flow(page) else { return };
         if matches!(page, Page::SmartCare | Page::Protection | Page::Cleanup) {
             flow.section.done_note = pages::outcome(tally.bytes.saturating_sub(tally.erased), tally.erased);
@@ -1549,6 +1571,7 @@ impl Shell {
         let why = tally.why.iter().map(|(tag, why)| (*tag, why.as_str())).collect();
         let finished = flow.stage == Stage::Cleaning && ready;
         let whole = settle(flow, &tally.gone, &why, finished);
+        flow.undo = whole && undo;
         self.chime |= whole;
         if whole {
             self.news = Some(tr("The work is done").to_owned());
@@ -1564,7 +1587,58 @@ impl Shell {
         }
     }
 
+    /// Whether what was cleaned last still lies in the Trash.
+    fn can_undo(&self) -> bool {
+        let begun = self.session.begun();
+        begun.is_some() && self.session.undoable().map(|(time, ..)| time) == begun
+    }
+
+    /// The question before an earlier cleanup is undone.
+    fn ask_for_return(&mut self, ui: &mut Ui, body: Rect) {
+        let Some(time) = self.returning else { return };
+        let Some((_, _, bytes)) = self.session.undoable().filter(|(last, ..)| *last == time) else {
+            self.returning = None;
+            return;
+        };
+        let title = fill("Put {} back where it was?", &[&size_text(bytes)]);
+        let note = tr("It leaves the Trash and takes up its room again. What has been made anew since isn't replaced.");
+        match buton3d::pages::dialog(ui, body, &self.style, &Page::Activity.theme(), [&title, note], [tr("Cancel"), tr("Put Back")], &[]) {
+            Some(Answer::Yes) => {
+                self.returning = None;
+                self.waiting.push_back(Job::Back(time));
+                self.start_waiting();
+            }
+            Some(_) => self.returning = None,
+            None => {}
+        }
+    }
+
+    fn finish_return(&mut self) {
+        let Some(restored) = self.session.restored() else { return };
+        let (bytes, whole) = (size_text(restored.bytes()), !restored.back.is_empty());
+        // The reason most of them share.
+        let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+        restored.failed.iter().for_each(|(_, why)| *reasons.entry(why.to_string()).or_default() += 1);
+        let why = reasons.into_iter().max_by_key(|(_, n)| *n).map(|(why, _)| why);
+        let text = match why {
+            None => fill("{} is back where it was", &[&bytes]),
+            Some(why) if whole => fill("{} is back. {} items couldn't go back: {}", &[&bytes, &restored.failed.len().to_string(), tr(&why)]),
+            Some(why) => fill("Nothing could go back: {}", &[tr(&why)]),
+        };
+        for (_, flow) in &mut self.flows {
+            if std::mem::take(&mut flow.undo) && whole && flow.stage == Stage::Done {
+                flow.restart();
+            }
+        }
+        self.say(text);
+        self.count_activity();
+    }
+
     fn count_activity(&mut self) {
+        self.activity.back = self.session.undoable().map(|(time, count, bytes)| {
+            let ago = results::ago(cleancraft_engine::now().saturating_sub(time) as i64);
+            [fill("Put Back {}", &[&size_text(bytes)]), format!("{} · {}", fill("Last cleanup: {}", &[&ago]), fill("{} items", &[&count.to_string()]))]
+        });
         let (storage, month, line) = results::cleaned(self.session.history(), cleancraft_engine::now());
         let watch = self.session.watch();
         (self.activity.scanned, self.activity.threats) = (watch.checked, results::threats(&watch.threats, cleancraft_engine::now()));
