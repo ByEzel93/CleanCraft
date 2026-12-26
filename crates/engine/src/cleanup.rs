@@ -7,12 +7,12 @@ use crate::judge;
 use crate::machine::{Machine, Places, ask_as_administrator};
 use crate::photos::Picture;
 use crate::prefs::{Care, Prefs};
-use crate::progress::Progress;
+use crate::progress::{Mark, Progress};
 use crate::protection::{Malware, malware};
 use crate::remove::{
     FileId, Handover, RemoveError, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash,
 };
-use crate::startup::{self, Chore, Tuned};
+use crate::startup::{self, Chore, Tuned, Work};
 use crate::thin;
 use crate::threats::{self, Look};
 use crate::twins::{self, Twin};
@@ -569,6 +569,9 @@ pub(crate) fn clean_and_run(mut items: Vec<Item>, tasks: &[Task], machine: &Mach
         if progress.is_stopped() {
             break;
         }
+        let mark = Mark::Item(item.path.clone());
+        progress.work_on(mark.clone());
+        let waits = guarded.len();
         let extra = |p: &Piece| item.category == Category::AppLeftovers && machine.uses(&p.path);
         let loose = item.goes_while_open() && item.path.is_dir() && (item.in_use || machine.uses(&item.path));
         let opened = match item.category {
@@ -620,6 +623,9 @@ pub(crate) fn clean_and_run(mut items: Vec<Item>, tasks: &[Task], machine: &Mach
                 }
             }
         }
+        if guarded.len() == waits {
+            progress.end(mark);
+        }
         progress.step();
     }
     if !progress.is_stopped() {
@@ -632,6 +638,8 @@ pub(crate) fn clean_and_run(mut items: Vec<Item>, tasks: &[Task], machine: &Mach
 /// Photos deletes all of them at once, because macOS asks the person each time.
 fn from_photos(pictures: Vec<Item>, progress: &Progress, out: &mut Outcome) {
     let mut ready = Vec::new();
+    pictures.first().into_iter().for_each(|first| progress.work_on(Mark::Item(first.path.clone())));
+    let marks: Vec<Mark> = pictures.iter().map(|i| Mark::Item(i.path.clone())).collect();
     for item in pictures {
         let why = match album::identity(&item.path) {
             None => Some(RemoveError::Gone),
@@ -653,6 +661,7 @@ fn from_photos(pictures: Vec<Item>, progress: &Progress, out: &mut Outcome) {
         }
         progress.step();
     }
+    marks.into_iter().for_each(|mark| progress.end(mark));
 }
 
 fn delete(item: &Item, machine: &Machine, progress: &Progress) -> Result<(), RemoveError> {
@@ -670,7 +679,11 @@ fn with_password(guarded: Vec<Item>, shared: Vec<(Item, Piece)>, tasks: &[Task],
     let Some(home) = std::env::home_dir().filter(|_| !things.is_empty() || !tasks.is_empty()) else { return };
     let plan = Handover::new(&things, &home.join(".Trash"));
     let script = startup::script(tasks) + &plan.script;
+    // The tasks run first.
+    let marks: Vec<Mark> = tasks.iter().map(|t| Mark::Work(Work::Run(*t))).chain(guarded.iter().map(|i| Mark::Item(i.path.clone()))).collect();
+    marks.first().cloned().into_iter().for_each(|first| progress.work_on(first));
     let answer = if script.is_empty() { None } else { ask_as_administrator(&script, question, progress) };
+    marks.into_iter().for_each(|mark| progress.end(mark));
     out.ran = startup::endings(tasks, answer.as_ref());
     let mut ends = plan.end(answer.as_ref()).into_iter();
     let firsts: Vec<_> = ends.by_ref().take(guarded.len()).collect();

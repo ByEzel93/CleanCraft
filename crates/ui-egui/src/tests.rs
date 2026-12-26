@@ -437,11 +437,23 @@ fn tools_and_side_pages_answer() {
     assert_eq!((r.shell.tips, r.shell.page), (false, Page::Cleanup));
 }
 
+/// The files of the last card are done before the task of the second one, and the page says so.
 #[test]
-fn groups_are_ticked_off_when_their_last_item_is_done() {
-    let at = |done| paced([1, 3].into_iter(), done);
-    assert_eq!([at(0), at(1), at(4)], [0.0, 0.5, 1.0]);
-    assert!(at(3) > 0.8 && at(3) < 1.0);
+fn each_card_follows_its_own_work() {
+    use cleancraft_core::startup::Task;
+    let file = |name: &str| Mark::Item(name.into());
+    let task = Mark::Work(Work::Run(Task::FreePurgeable));
+    let mut cards = Cards::new([(0, file("a")), (0, file("b")), (2, task.clone()), (4, file("c"))].into_iter());
+    assert_eq!(cards.shares(), (vec![(0, 0.0), (2, 0.0), (4, 0.0)], 0));
+    cards.hear(&[file("a")], Some(&file("b")));
+    assert_eq!(cards.shares(), (vec![(0, 0.5), (2, 0.0), (4, 0.0)], 0));
+    cards.hear(&[file("b")], Some(&file("c")));
+    assert_eq!(cards.shares(), (vec![(0, 1.0), (2, 0.0), (4, 0.0)], 4));
+    cards.hear(&[file("c")], Some(&task));
+    assert_eq!((cards.shares(), cards.heard), ((vec![(0, 1.0), (2, 0.0), (4, 1.0)], 2), 3));
+    // The step after a cleanup may say again what ran along with it.
+    cards.hear(&[task.clone(), task], None);
+    assert_eq!(cards.shares(), (vec![(0, 1.0), (2, 1.0), (4, 1.0)], 2));
 }
 
 /// From the start page to a cleanup that fails: the files vanish first, so nothing reaches the real Trash.

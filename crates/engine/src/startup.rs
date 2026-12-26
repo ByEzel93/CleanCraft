@@ -5,7 +5,7 @@ use crate::busy::{self, Busy};
 use crate::images::{self, Image};
 use crate::lists;
 use crate::machine::{Machine, Places, ask, ask_as_administrator, ask_long, opened};
-use crate::progress::Progress;
+use crate::progress::{Mark, Progress};
 use crate::protection::{forget_script, networks};
 use crate::remove::{FileId, Handover, RemoveError, free_purgeable, move_to_trash, purgeable};
 use crate::rights;
@@ -497,7 +497,9 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
     let (tasks, others): (Vec<Work>, Vec<Work>) = works.into_iter().partition(|w| matches!(w, Work::Run(t) if t.needs_password()));
     let (services, others): (Vec<Work>, Vec<Work>) = others.into_iter().partition(|w| matches!(w, Work::StopService(_)));
     let (nets, others): (Vec<Work>, Vec<Work>) = others.into_iter().partition(|w| matches!(w, Work::ForgetNetwork(_)));
+    let on = |work: Option<&Work>| work.into_iter().for_each(|w| progress.work_on(Mark::Work(w.clone())));
     let mut end = |work: Work, result: Result<(), WorkError>| {
+        progress.end(Mark::Work(work.clone()));
         match (result, &work) {
             (Ok(()), Work::Run(task)) => {
                 remember(&places.home, *task, now);
@@ -508,6 +510,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
         }
         progress.step();
     };
+    on(tasks.iter().chain(&nets).chain(&services).next());
     let names: Vec<Task> = tasks.iter().filter_map(|w| if let Work::Run(t) = w { Some(*t) } else { None }).collect();
     if !places.is_real() {
         tasks.into_iter().chain(services).chain(nets).for_each(|work| end(work, Err(WorkError::OtherHome)));
@@ -538,15 +541,18 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
     let (tabs, others): (Vec<Work>, Vec<Work>) = others.into_iter().partition(|w| matches!(w, Work::CloseTab(_)));
     let keys: Vec<TabKey> = tabs.iter().filter_map(|w| if let Work::CloseTab(key) = w { Some(key.clone()) } else { None }).collect();
     if !keys.is_empty() {
+        on(tabs.first());
         let results = if places.is_real() { tabs::close(&keys, progress) } else { keys.iter().map(|_| Err(WorkError::OtherHome)).collect() };
         tabs.into_iter().zip(results).for_each(|(work, result)| end(work, result));
     }
     let (entries, others): (Vec<Work>, Vec<Work>) = others.into_iter().partition(|w| matches!(w, Work::Forget(..)));
+    on(entries.first());
     forget(entries, places, progress, &mut end);
     for work in others {
         if progress.is_stopped() {
             break;
         }
+        on(Some(&work));
         let result = match &work {
             Work::Run(Task::FreePurgeable) if places.is_real() => match free_purgeable(progress) {
                 0 => Err(WorkError::NothingFreed),
@@ -668,7 +674,11 @@ mod tests {
         let path = found.agents[0].path.clone();
         let works =
             vec![Work::Run(Task::FlushDns), Work::StopLogin("/Applications/Safari.app".into()), Work::StopAgent(path.clone()), Work::Run(Task::RepairHome)];
-        let out = tune(works, &found, &h.0, &Machine::default(), "", &Progress::default(), 5);
+        let progress = Progress::default();
+        let out = tune(works.clone(), &found, &h.0, &Machine::default(), "", &progress, 5);
+        // Those with the password come first, and each says for itself that it is over.
+        let order = [0, 3, 1, 2].map(|n: usize| Mark::Work(works[n].clone()));
+        assert_eq!((progress.ended(0), progress.ended(3), progress.current()), (order.to_vec(), vec![order[3].clone()], Some(order[3].clone())));
         assert!(out.done.is_empty() && path.exists() && !log(&h.0.home).exists());
         let reasons: Vec<_> = out.failed.into_iter().map(|f| f.1).collect();
         assert_eq!(reasons, [WorkError::OtherHome, WorkError::OtherHome, WorkError::OtherHome, WorkError::File(RemoveError::Changed)]);

@@ -756,7 +756,7 @@ Asks macOS to give up files it can do without, like copies of what is in iCloud.
 Without Full Disk Access, {} folders stayed unseen.	Tam Disk Erişimi olmadığı için {} klasöre bakılamadı.
 Give Access	Erişim Ver
 Get Info	Bilgi Al
-These apps are open. If you quit them, their files can go completely too:	Bu uygulamalar açık. Kapatırsan onlarınki de tam temizlenir:
+These apps are open. Quit them to clean and update them too. Updated ones open again:	Bu uygulamalar açık. Kapatırsan onlar da temizlenir, güncellenir. Güncellenenler yeniden açılır:
 Quit	Kapat
 Quit All	Hepsini Kapat
 quitting…	kapanıyor…
