@@ -84,7 +84,8 @@ jobs:
         run: |
           python scripts/demo-home.py "$RUNNER_TEMP/demo"
           mkdir -p target/pictures
-          unzip -q target/dist/*/*.zip -d "$RUNNER_TEMP/unpacked"
+          # Windows's own way, as somebody who downloads it does it.
+          powershell -NoProfile -Command "Expand-Archive -Path '$(ls target/dist/*/*.zip)' -DestinationPath '$(cygpath -w "$RUNNER_TEMP/unpacked")'"
           cd "$RUNNER_TEMP"/unpacked/*/
           ls -l
           ./CleanCraft.exe --home "$RUNNER_TEMP/demo" --screenshot "$GITHUB_WORKSPACE/target/pictures/zip.png"
