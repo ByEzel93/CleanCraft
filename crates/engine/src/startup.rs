@@ -599,7 +599,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self(Places::of(crate::sys::real(dir.path()).unwrap()), dir)
+            Self(Places::like_a_mac(crate::sys::real(dir.path()).unwrap()), dir)
         }
         fn at(&self, file: &str) -> PathBuf {
             self.0.home.join(file)
