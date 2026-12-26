@@ -24,8 +24,8 @@ use cleancraft_core::apps::Holds;
 use cleancraft_core::startup::Task;
 use cleancraft_core::{Base, CHROMIUM_CACHES, Category, Pick, RULES, Rule, Safety, is_apple, is_kept_cache};
 use rayon::prelude::*;
-use std::collections::HashSet;
-use std::io::ErrorKind;
+use std::collections::{BTreeSet, HashSet};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -209,6 +209,7 @@ fn wanted(pick: Pick, e: &Entry<'_>) -> bool {
     let solid = matches!(e.kind, Kind::File | Kind::Dir);
     let fits = match pick {
         Pick::Children | Pick::Attachments | Pick::OldVersions(_) => solid,
+        Pick::Except(names) => solid && !named(names),
         Pick::Named(names) => solid && named(names),
         Pick::Chromium => solid && named(CHROMIUM_CACHES),
         Pick::Files(exts) => e.kind == Kind::File && has_ext(exts),
@@ -249,7 +250,7 @@ fn judge(root: &Root, path: &Path, home: &Path, machine: &Machine) -> Option<Str
             return dead.then(|| judge::simulator_name(path).unwrap_or_else(|| name.into_owned()));
         }
         Pick::Attachments => return Some(judge::attachment_name(path).unwrap_or_else(|| name.into_owned())),
-        Pick::Children | Pick::ClosedLogs | Pick::Files(_) | Pick::Named(_) | Pick::Chromium => true,
+        Pick::Children | Pick::Except(_) | Pick::ClosedLogs | Pick::Files(_) | Pick::Named(_) | Pick::Chromium => true,
     };
     // Caches and logs are often named after the id of their app.
     let known = |id: &str| if matches!(root.rule.category, Category::AppCaches | Category::Logs) { icons::known_name(id) } else { None };
@@ -349,12 +350,37 @@ fn extras(places: &Places, machine: &Machine, walker: &Walker, blocked: &mut Vec
     found.into_iter().filter_map(item).collect()
 }
 
-/// Every candidate of the rules for these categories, not measured yet.
+/// What a rule wants of `folder` and no other rule has. Of something in which another rule has a place of its own, only
+/// the rest is taken, part by part.
+fn choose(pick: Pick, folder: &Path, claimed: &mut BTreeSet<PathBuf>, paths: &mut Vec<PathBuf>) -> io::Result<()> {
+    let mut shared = Vec::new();
+    list_dir(folder, |e| {
+        let child = folder.join(e.name);
+        if !wanted(pick, &e) || claimed.contains(&child) {
+            return;
+        }
+        // Paths sort part by part, so what is inside a folder comes right after it.
+        if claimed.range(child.clone()..).next().is_some_and(|p| p.starts_with(&child)) {
+            shared.push(child);
+        } else {
+            claimed.insert(child.clone());
+            paths.push(child);
+        }
+    })?;
+    // One that can't be listed stays as it is.
+    shared.iter().for_each(|part| drop(choose(pick, part, claimed, paths)));
+    Ok(())
+}
+
+/// Every candidate of the rules for these categories, not measured yet. The other rules keep their places to themselves.
 fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blocked: &mut Vec<PathBuf>) -> Vec<(Root, Vec<PathBuf>)> {
-    let mut claimed: HashSet<PathBuf> = HashSet::new();
+    let mut claimed: BTreeSet<PathBuf> = BTreeSet::new();
     let mut found: Vec<(Root, Vec<PathBuf>)> = Vec::new();
 
-    for rule in RULES.iter().filter(|r| of(r.category)) {
+    for rule in RULES {
+        // Nobody has to know about a folder that isn't looked at.
+        let mut unasked = Vec::new();
+        let blocked = if of(rule.category) { &mut *blocked } else { &mut unasked };
         let bases = match rule.base {
             Base::Home => vec![places.home.clone()],
             Base::Apps => places.app_folders(),
@@ -375,16 +401,14 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
                 app
             };
             claimed.insert(path.clone());
+            if !of(rule.category) {
+                continue;
+            }
             if matches!(rule.pick, Pick::Chromium) && !judge::is_chromium(&path) {
                 continue;
             }
             let mut paths = Vec::new();
-            let listed = list_dir(&path, |e| {
-                let child = path.join(e.name);
-                if wanted(rule.pick, &e) && claimed.insert(child.clone()) {
-                    paths.push(child);
-                }
-            });
+            let listed = choose(rule.pick, &path, &mut claimed, &mut paths);
             // Full Disk Access wouldn't open a folder that belongs to the system.
             if matches!(listed, Err(e) if e.kind() == ErrorKind::PermissionDenied && rule.base != Base::Users) {
                 blocked.push(path.clone());
@@ -392,10 +416,11 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
             if !paths.is_empty() {
                 let app = rule.app.map(str::to_owned).or(app);
                 let busy = rule.owner.into_iter().chain(app.as_deref()).any(|a| machine.runs(a)) || machine.holds_profile(&path);
+                let busy = busy || (rule.is_one && machine.uses(&path));
                 found.push((Root { rule, path, app, busy }, paths));
             }
         }
-        if rule.category == Category::Trash && places.is_real() {
+        if rule.category == Category::Trash && of(rule.category) && places.is_real() {
             found.extend(other_trashes(rule));
         }
     }
@@ -1011,6 +1036,54 @@ mod tests {
                 ("Library/Containers/com.apple.box/Data/Library/Caches/images", "com.apple.box · images", true),
                 ("Library/Containers/com.example.box/Data/Library/Caches/images", "com.example.box · images", true),
                 ("Library/Containers/com.example.box/Data/Library/Logs/box.log", "com.example.box · box.log", true),
+            ],
+        );
+    }
+
+    /// The editors keep earlier versions of a person's code among their caches.
+    #[test]
+    fn local_history_stays() {
+        let h = Home::new();
+        let (storm, studio) = ("Library/Caches/JetBrains/WebStorm2026.2", "Library/Caches/Google/AndroidStudio2026.1");
+        let mut files = vec!["Library/Caches/Google/Chrome/x".to_owned(), "Library/Caches/JetBrains/WebStorm2026.1/index/x".into()];
+        for editor in [storm, studio] {
+            files.extend(["LocalHistory/changes.storageData", "caches/content.dat", "index/x", "plugins-sandbox/x"].map(|f| format!("{editor}/{f}")));
+        }
+        h.junk(&files.iter().map(String::as_str).collect::<Vec<_>>());
+        let open = Machine { open: [h.at(storm).join("index/x")].into(), ..Machine::default() };
+        let want = |storm_goes: bool| {
+            [
+                ("Library/Caches/Google/AndroidStudio2026.1/index", "AndroidStudio2026.1 · index", true),
+                ("Library/Caches/Google/AndroidStudio2026.1/plugins-sandbox", "AndroidStudio2026.1 · plugins-sandbox", false),
+                ("Library/Caches/Google/Chrome", "Chrome", true),
+                ("Library/Caches/JetBrains/WebStorm2026.1/index", "WebStorm2026.1 · index", true),
+                ("Library/Caches/JetBrains/WebStorm2026.2/index", "WebStorm2026.2 · index", storm_goes),
+                ("Library/Caches/JetBrains/WebStorm2026.2/plugins-sandbox", "WebStorm2026.2 · plugins-sandbox", false),
+            ]
+        };
+        h.expect(&Machine::default(), &want(true));
+        h.expect(&open, &want(false));
+        let used = |machine: &Machine| h.scan(machine).items.iter().filter(|i| i.in_use).count();
+        assert_eq!((used(&Machine::default()), used(&open)), (0, 2), "an open editor needs all of its caches");
+        // Turned off in the settings, the history isn't somebody else's cache either.
+        let prefs = Prefs { skip: [Category::DevTools].into(), ..Prefs::default() };
+        let left = scan(&h.places, &Machine::default(), &Walker::default(), &prefs);
+        assert_eq!(left.items.iter().map(|i| i.path.clone()).collect::<Vec<_>>(), [h.at("Library/Caches/Google/Chrome")]);
+    }
+
+    #[test]
+    fn caches_that_hold_more_than_copies_wait_for_a_person() {
+        let h = Home::new();
+        let poetry = ["artifacts/x", "cache/x", "virtualenvs/shop-py3.14/bin/python"].map(|f| format!("Library/Caches/pypoetry/{f}"));
+        let rclone = ["webgui/x", "vfs/drive/not sent yet", "vfsMeta/drive/x"].map(|f| format!("Library/Caches/rclone/{f}"));
+        h.junk(&poetry.iter().chain(&rclone).map(String::as_str).collect::<Vec<_>>());
+        h.expect(
+            &Machine::default(),
+            &[
+                ("Library/Caches/pypoetry/artifacts", "Poetry · artifacts", true),
+                ("Library/Caches/pypoetry/cache", "Poetry · cache", true),
+                ("Library/Caches/pypoetry/virtualenvs", "Poetry · virtualenvs", false),
+                ("Library/Caches/rclone/webgui", "rclone · webgui", false),
             ],
         );
     }
