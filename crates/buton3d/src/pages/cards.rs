@@ -145,11 +145,19 @@ impl Flow {
         };
         let all = if none { found(g.bytes(), g.items.len()) } else { found(bytes, picked) };
         let cleaned = self.cleaned.iter().find(|c| c.1 == g.name);
+        let missed = self.missed.iter().find(|m| m.0 == i).map_or(0, |m| m.1);
+        let over = || if missed > 0 { w.partly.replace("{}", &missed.to_string()) } else { w.finished.to_owned() };
         let (big, small) = match (self.stage, cleaned) {
             _ if g.soon => (w.soon.into(), g.note.clone()),
-            (Stage::Done, Some(c)) => (found(c.2, c.3), w.finished.into()),
+            (Stage::Done, Some(c)) => (found(c.2, c.3), over()),
+            // Satırların işareti kalkmıştır; kaç tane olduğu yine de bilinir.
+            (Stage::Done, None) if missed > 0 => (found(g.bytes(), missed), w.failed.into()),
             (Stage::Done, None) | (Stage::Cleaning, _) if !g.items.is_empty() && !used => (all, w.skipped.into()),
-            (Stage::Cleaning, _) if used => (all, self.state(w, i).into()),
+            (Stage::Cleaning, _) if used && self.is_over(i) => match picked.saturating_sub(missed) {
+                0 => (all, w.failed.into()),
+                done => (found(bytes, done), over()),
+            },
+            (Stage::Cleaning, _) if used => (all, w.waiting.into()),
             _ => (all, note),
         };
         let busy = match self.stage {
@@ -159,16 +167,11 @@ impl Flow {
         Say { big, small, busy, quiet: g.soon || turn == Turn::Waiting }
     }
 
-    /// Çalışırken büyük olmayan kart: ya bitti ya da sırada.
-    fn state(&self, w: &Words, i: usize) -> &'static str {
+    /// Çalışırken büyük olmayan kart ya bitmiştir ya da sırasını bekler.
+    fn is_over(&self, i: usize) -> bool {
         let used = self.section.groups.iter().enumerate().filter(|(_, g)| g.on && g.picked().next().is_some()).map(|(i, _)| i);
         let used: Vec<usize> = used.collect();
-        let at = used.iter().position(|u| *u == i).unwrap_or_default();
-        if self.share(&used, at) >= 1.0 {
-            w.finished
-        } else {
-            w.waiting
-        }
+        self.share(&used, used.iter().position(|u| *u == i).unwrap_or_default()) >= 1.0
     }
 }
 
@@ -307,6 +310,36 @@ fn focused(n: usize, k: usize) -> Vec<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pages::data::{Headline, Item, Section};
+    use crate::Icon;
+
+    #[test]
+    fn a_card_counts_only_what_was_done() {
+        let mut s = Section::new(Theme::GREEN, "T", "");
+        s.summary = true;
+        let rows = |n: usize| (0..n).map(|_| Item::new("a", "", 0)).collect();
+        let headline = Headline::count(["none", ""], "{} update", "{} updates");
+        s.groups = [3, 2, 1].map(|n| Group { headline: headline.clone(), ..Group::new(Icon::Up, n.to_string(), "", "", rows(n)) }).into();
+        let mut f = Flow::new(s);
+        f.stage = Stage::Cleaning;
+        let words = Words::default();
+        let say = |f: &Flow, i| {
+            let say = f.say(&words, i, Turn::Over, true);
+            (say.big, say.small)
+        };
+        let text = |big: &str, small: &str| (big.to_owned(), small.to_owned());
+        f.show_work(vec![(0, 1.0), (1, 1.0), (2, 0.0)], 2);
+        f.missed = vec![(0, 2), (1, 2)];
+        assert_eq!(say(&f, 0), text("1 update", "tamamlandı, 2 yapılamadı"));
+        assert_eq!([say(&f, 1), say(&f, 2)], [text("2 updates", "yapılamadı"), text("1 update", "bekliyor…")]);
+        // Bitince de öyle.
+        for (g, stayed) in [(0, 2), (1, 2)] {
+            f.section.groups[g].items.iter_mut().take(stayed).for_each(|i| i.picked = false);
+        }
+        f.clean_done();
+        assert_eq!(say(&f, 0), text("1 update", "tamamlandı, 2 yapılamadı"));
+        assert_eq!([say(&f, 1), say(&f, 2)], [text("2 updates", "yapılamadı"), text("1 update", "tamamlandı")]);
+    }
 
     fn apart(all: &[Rect], low: f32) {
         for (i, a) in all.iter().enumerate() {

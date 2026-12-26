@@ -43,6 +43,10 @@ Changes made while moving the design into the app:
 - For an update only the app itself has to be closed. What it keeps running in the background goes on with the old
   version until it starts anew, as with the updaters that apps bring along. An app that was quit from the question opens
   again after its update, behind the others, also when the update failed.
+- An app whose signature names nobody is never updated by CleanCraft, because nobody could tell that the new version is
+  from the same maker. It is listed with those that update themselves. Labels of Finder that a maker left on the files of
+  a new version are taken off before the check: no signature covers them, and the strict check refuses them.
+- A card of Smart Care counts what was really done. What didn't work is said beside it, also when nothing did.
 - The menus beside the Apple logo are our own (`apps/cleancraft/src/bar.rs`, words in `crates/ui-egui/src/menu.rs`): in the
   language of the page, with the settings, "Check for Updates…" and a key for every page. Turkish uses the words of
   Apple's own apps. They are gone while the screen is wiped, so that a cloth on the keys can't quit CleanCraft.

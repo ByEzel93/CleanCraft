@@ -20,9 +20,9 @@ pub struct Progress {
     turn: AtomicUsize,
     /// The name of what is being looked at.
     sight: Mutex<String>,
-    /// What is being cleaned or done, and what is over, however it went. The order is up to the work.
+    /// What is being cleaned or done, and what is over and whether it worked. The order is up to the work.
     current: Mutex<Option<Mark>>,
-    ended: Mutex<Vec<Mark>>,
+    ended: Mutex<Vec<(Mark, bool)>>,
 }
 
 impl Progress {
@@ -66,14 +66,14 @@ impl Progress {
     pub fn current(&self) -> Option<Mark> {
         self.current.lock().ok()?.clone()
     }
-    /// Says that this is over, whether it worked or not.
-    pub fn end(&self, mark: Mark) {
+    /// Says that this is over, and whether it worked.
+    pub fn end(&self, mark: Mark, well: bool) {
         if let Ok(mut ended) = self.ended.lock() {
-            ended.push(mark);
+            ended.push((mark, well));
         }
     }
-    /// What is over, without the first `known`.
-    pub fn ended(&self, known: usize) -> Vec<Mark> {
+    /// What is over and whether it worked, without the first `known`.
+    pub fn ended(&self, known: usize) -> Vec<(Mark, bool)> {
         self.ended.lock().map(|all| all.get(known..).unwrap_or_default().to_vec()).unwrap_or_default()
     }
     pub fn step(&self) {

@@ -371,7 +371,7 @@ fn a_finished_cleanup_counts_only_what_moved() {
     flow.section.groups = vec![buton3d::pages::Group::new(Icon::Trash, "A", "", "Clean", vec![item(0, 10), item(1, 20), item(2, 40).unpicked()])];
     flow.stage = Stage::Cleaning;
     assert!(settle(&mut flow, &HashSet::from([0]), &HashMap::from([(1, "changed since the scan")]), true));
-    assert_eq!(flow.stage, Stage::Done);
+    assert_eq!((flow.stage, flow.missed.clone()), (Stage::Done, vec![(0, 1)]));
     let left: Vec<_> = flow.section.groups[0].items.iter().map(|i| (i.tag, i.picked)).collect();
     assert_eq!(left, [(1, false), (2, false)]);
 
@@ -453,15 +453,16 @@ fn each_card_follows_its_own_work() {
     let task = Mark::Work(Work::Run(Task::FreePurgeable));
     let mut cards = Cards::new([(0, file("a")), (0, file("b")), (2, task.clone()), (4, file("c"))].into_iter());
     assert_eq!(cards.shares(), (vec![(0, 0.0), (2, 0.0), (4, 0.0)], 0));
-    cards.hear(&[file("a")], Some(&file("b")));
+    cards.hear(&[(file("a"), true)], Some(&file("b")));
     assert_eq!(cards.shares(), (vec![(0, 0.5), (2, 0.0), (4, 0.0)], 0));
-    cards.hear(&[file("b")], Some(&file("c")));
+    cards.hear(&[(file("b"), false)], Some(&file("c")));
     assert_eq!(cards.shares(), (vec![(0, 1.0), (2, 0.0), (4, 0.0)], 4));
-    cards.hear(&[file("c")], Some(&task));
+    cards.hear(&[(file("c"), true)], Some(&task));
     assert_eq!((cards.shares(), cards.heard), ((vec![(0, 1.0), (2, 0.0), (4, 1.0)], 2), 3));
     // The step after a cleanup may say again what ran along with it.
-    cards.hear(&[task.clone(), task], None);
+    cards.hear(&[(task.clone(), true), (task, false)], None);
     assert_eq!(cards.shares(), (vec![(0, 1.0), (2, 1.0), (4, 1.0)], 2));
+    assert_eq!(cards.missed, [(0, 1)].into(), "only what is said first counts");
 }
 
 /// From the start page to a cleanup that fails: the files vanish first, so nothing reaches the real Trash.

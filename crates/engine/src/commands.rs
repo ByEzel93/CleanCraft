@@ -560,8 +560,8 @@ impl Session {
     pub fn working_on(&self) -> Option<Mark> {
         self.walker.progress.current()
     }
-    /// What the running cleanup, or else the last one, is done with, without the first `known`.
-    pub fn ended(&self, known: usize) -> Vec<Mark> {
+    /// What the running cleanup, or else the last one, is done with and whether it worked, without the first `known`.
+    pub fn ended(&self, known: usize) -> Vec<(Mark, bool)> {
         self.walker.progress.ended(known)
     }
     /// What this and earlier cleanups moved to the Trash, oldest first.

@@ -94,6 +94,8 @@ struct Cards {
     of: HashMap<Mark, Vec<usize>>,
     /// How much of each card is over, and how much there is.
     counts: BTreeMap<usize, (usize, usize)>,
+    /// How much of a card didn't work.
+    missed: BTreeMap<usize, usize>,
     /// How much of what the running step said was heard.
     heard: usize,
     now: Option<usize>,
@@ -109,13 +111,18 @@ impl Cards {
         cards
     }
 
-    fn hear(&mut self, ended: &[Mark], current: Option<&Mark>) {
+    fn hear(&mut self, ended: &[(Mark, bool)], current: Option<&Mark>) {
         // What is over can be the last thing that was begun.
         self.now = current.and_then(|m| self.of.get(m)).and_then(|c| c.first()).copied().or(self.now);
         self.heard += ended.len();
         // Said again by a later step, it doesn't count again.
-        for card in ended.iter().filter_map(|m| self.of.remove(m)).flatten() {
-            self.counts.entry(card).or_default().0 += 1;
+        for (mark, well) in ended {
+            for card in self.of.remove(mark).into_iter().flatten() {
+                self.counts.entry(card).or_default().0 += 1;
+                if !well {
+                    *self.missed.entry(card).or_default() += 1;
+                }
+            }
         }
     }
 
@@ -1521,8 +1528,10 @@ impl Shell {
         let ended = self.session.ended(self.tally.cards.heard);
         self.tally.cards.hear(&ended, current.as_ref());
         let (shares, now) = self.tally.cards.shares();
+        let missed = self.tally.cards.missed.iter().map(|(card, n)| (*card, *n)).collect();
         if let Some(flow) = self.flow(page).filter(|f| f.stage == Stage::Cleaning && !shares.is_empty()) {
             flow.show_work(shares, now);
+            flow.missed = missed;
         }
     }
 
@@ -2005,7 +2014,13 @@ fn shares(turn: usize, part: f32) -> f32 {
 /// Brings a page up to date after a cleanup. True when it now shows that the cleanup is finished.
 fn settle(flow: &mut Flow, gone: &HashSet<usize>, why: &HashMap<usize, &str>, finished: bool) -> bool {
     // What was asked for but stayed must not count as cleaned.
-    let stayed: HashSet<usize> = if finished { flow.targets().iter().map(|(_, i)| i.tag).filter(|t| !gone.contains(t)).collect() } else { HashSet::new() };
+    let asked: Vec<(usize, usize)> = if finished { flow.targets().iter().map(|(card, i)| (*card, i.tag)).collect() } else { Vec::new() };
+    let stayed: HashSet<usize> = asked.iter().map(|a| a.1).filter(|t| !gone.contains(t)).collect();
+    if finished {
+        let mut missed = BTreeMap::new();
+        asked.iter().filter(|a| stayed.contains(&a.1)).for_each(|a| *missed.entry(a.0).or_insert(0) += 1);
+        flow.missed = missed.into_iter().collect();
+    }
     // An update has the path of its app, but nothing happened to it.
     for item in flow.section.groups.iter_mut().filter(|g| !g.opens).flat_map(|g| &mut g.items) {
         if let Some(why) = why.get(&item.tag) {

@@ -35,6 +35,8 @@ scanning…	taranıyor…
 working…	yapılıyor…
 skipped	atlandı
 finished	tamamlandı
+finished, {} failed	tamamlandı, {} yapılamadı
+failed	yapılamadı
 Other items	Diğer öğeler
 used	kullanılıyor
 New	Yeni

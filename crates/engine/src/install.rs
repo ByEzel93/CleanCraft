@@ -88,6 +88,15 @@ fn app_in(folder: &Path, id: &str) -> Option<PathBuf> {
 
 /// Unpacks an archive or a disk image into `bench` and returns the app in it. What the file is, its content says.
 pub(crate) fn unpack(file: &Path, bench: &Path, id: &str, progress: &Progress) -> Option<PathBuf> {
+    let app = take_out(file, bench, id, progress)?;
+    // Some makers leave labels of Finder on their files. No signature covers them, so the strict check doesn't allow them.
+    for label in ["com.apple.FinderInfo", "com.apple.ResourceFork"] {
+        let _ = ask("/usr/bin/xattr", &["-d", "-r", label, app.to_str()?]);
+    }
+    Some(app)
+}
+
+fn take_out(file: &Path, bench: &Path, id: &str, progress: &Progress) -> Option<PathBuf> {
     let mut head = [0; 6];
     let mut open = File::open(file).ok()?;
     open.read_exact(&mut head).ok()?;
@@ -125,6 +134,11 @@ fn requirement(app: &Path) -> Option<String> {
     let text = ask("/usr/bin/codesign", &["-d", "-r-", app.to_str()?]).filter(|a| a.0)?.1;
     let rule = text.lines().find_map(|l| l.split_once("designated => "))?.1.trim();
     (rule.contains("anchor") && !rule.contains("cdhash")).then(|| rule.to_owned())
+}
+
+/// Whether the app's signature says who made it. Of any other nobody can tell that a new version is from the same maker.
+pub(crate) fn names_its_maker(app: &Path) -> bool {
+    requirement(app).is_some()
 }
 
 pub(crate) fn fits(app: &Path, requirement: &str, progress: &Progress) -> bool {
@@ -219,12 +233,13 @@ pub(crate) fn all(works: Vec<Work>, known: &[Update], closed: &HashSet<PathBuf>,
         if let Some(app) = asked.and_then(|u| u.path.to_str()).filter(|a| !is_open_at(Path::new(a))) {
             let _ = ask("/usr/bin/open", &["-g", app]);
         }
+        let well = end.is_ok();
         match end {
             Ok(()) => out.done.push(work.clone()),
             Err(_) if progress.is_stopped() => break,
             Err(why) => out.failed.push((work.clone(), why)),
         }
-        progress.end(Mark::Work(work));
+        progress.end(Mark::Work(work), well);
         progress.step();
     }
     out
@@ -258,7 +273,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
         let source = base.join("source");
-        app(&source, "2.0");
+        let labelled = app(&source, "2.0");
+        let label = format!("{:0<64}", "4150504C3F3F3F3F");
+        run("/usr/bin/xattr", &["-wx", "com.apple.FinderInfo", &label, labelled.to_str().unwrap()]);
+        assert!(!fits(&labelled, "identifier \"com.example.some\"", &Progress::default()), "Finder's label is in the way");
         let from = source.to_str().unwrap();
         let file = |name: &str| base.join(name).to_str().unwrap().to_owned();
         run("/usr/bin/ditto", &["-c", "-k", "--keepParent", from, &file("a.zip")]);

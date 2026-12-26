@@ -1,7 +1,7 @@
 //! Which installed apps have a newer version. Asks the address each app names for its own updates, and
 //! Apple for apps from the App Store. Nothing is downloaded or installed: the app or the App Store does that.
 use crate::apps::can_move;
-use crate::install::Download;
+use crate::install::{Download, names_its_maker};
 use crate::machine::{Machine, ask};
 use crate::progress::Progress;
 use cleancraft_core::versions::compare;
@@ -287,7 +287,7 @@ pub(crate) fn check(apps: &[Candidate], progress: &Progress, fetch: impl Fn(&str
 
     let found = Mutex::new(Vec::new());
     let add = |app: &Candidate, to: String, download: Option<Download>| {
-        let download = download.filter(|_| can_move(&app.path));
+        let download = download.filter(|_| can_move(&app.path) && names_its_maker(&app.path));
         let store = matches!(app.source, Source::Store(_));
         let update = Update { path: app.path.clone(), name: app.name.clone(), from: app.version.clone(), to, store, system: false, download };
         found.lock().unwrap_or_else(PoisonError::into_inner).push(update);

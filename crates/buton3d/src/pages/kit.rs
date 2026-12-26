@@ -40,6 +40,9 @@ pub struct Words {
     pub running: &'static str,
     pub skipped: &'static str,
     pub finished: &'static str,
+    /// Bir kısmı yapılamayan iş; `{}` kaç tane olduğudur.
+    pub partly: &'static str,
+    pub failed: &'static str,
     pub other_items: &'static str,
     pub system_item: &'static str,
     /// Kalması gereken ama içinden seçilebilen klasör.
@@ -115,6 +118,8 @@ impl Default for Words {
             running: "yapılıyor…",
             skipped: "atlandı",
             finished: "tamamlandı",
+            partly: "tamamlandı, {} yapılamadı",
+            failed: "yapılamadı",
             other_items: "Diğer öğeler",
             system_item: "Sistemin çalışması için gerekli, kaldırılamaz.",
             open_it: "Bu klasör kalır; açıp içinden seçebilirsin.",

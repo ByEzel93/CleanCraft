@@ -83,6 +83,8 @@ pub struct Flow {
     pub turn: usize,
     /// Temizlikte her bölümün ne kadarı bitti. Boşsa bölümler sırayla gidiyor sayılır.
     shares: Vec<(usize, f32)>,
+    /// Denenip de yapılamayanlar: bölüm ve kaç tane.
+    pub missed: Vec<(usize, usize)>,
     /// O sırada bakılan şeyin adı.
     pub sight: String,
     /// Alttaki yuvarlak düğmenin yeri.
@@ -115,6 +117,7 @@ impl Flow {
             progress: 0.0,
             turn: 0,
             shares: Vec::new(),
+            missed: Vec::new(),
             sight: String::new(),
             button: Slot::default(),
             only: None,
@@ -304,6 +307,7 @@ impl Flow {
     fn begin_clean(&mut self) -> Event {
         self.progress = 0.0;
         self.shares.clear();
+        self.missed.clear();
         self.stage = Stage::Cleaning;
         Event::CleanStarted
     }

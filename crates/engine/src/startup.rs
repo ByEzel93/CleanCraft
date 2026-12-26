@@ -499,7 +499,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
     let (nets, others): (Vec<Work>, Vec<Work>) = others.into_iter().partition(|w| matches!(w, Work::ForgetNetwork(_)));
     let on = |work: Option<&Work>| work.into_iter().for_each(|w| progress.work_on(Mark::Work(w.clone())));
     let mut end = |work: Work, result: Result<(), WorkError>| {
-        progress.end(Mark::Work(work.clone()));
+        progress.end(Mark::Work(work.clone()), result.is_ok());
         match (result, &work) {
             (Ok(()), Work::Run(task)) => {
                 remember(&places.home, *task, now);
@@ -677,8 +677,8 @@ mod tests {
         let progress = Progress::default();
         let out = tune(works.clone(), &found, &h.0, &Machine::default(), "", &progress, 5);
         // Those with the password come first, and each says for itself that it is over.
-        let order = [0, 3, 1, 2].map(|n: usize| Mark::Work(works[n].clone()));
-        assert_eq!((progress.ended(0), progress.ended(3), progress.current()), (order.to_vec(), vec![order[3].clone()], Some(order[3].clone())));
+        let order = [0, 3, 1, 2].map(|n: usize| (Mark::Work(works[n].clone()), false));
+        assert_eq!((progress.ended(0), progress.ended(3), progress.current()), (order.to_vec(), vec![order[3].clone()], Some(order[3].0.clone())));
         assert!(out.done.is_empty() && path.exists() && !log(&h.0.home).exists());
         let reasons: Vec<_> = out.failed.into_iter().map(|f| f.1).collect();
         assert_eq!(reasons, [WorkError::OtherHome, WorkError::OtherHome, WorkError::OtherHome, WorkError::File(RemoveError::Changed)]);
