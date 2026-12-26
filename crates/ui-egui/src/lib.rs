@@ -5,6 +5,7 @@ mod alerts;
 mod care;
 mod crowd;
 pub mod i18n;
+mod local;
 pub mod menu;
 mod pages;
 mod results;
@@ -13,7 +14,7 @@ mod theme;
 
 use crate::crowd::Crowd;
 use crate::i18n::{fill, tr};
-use crate::pages::{Goal, Page};
+use crate::pages::{Goal, MAC, Page};
 pub use crate::theme::{OVERHANG, font};
 use buton3d::pages::settings::Change;
 use buton3d::pages::{Activity, Answer, Carousel, Control, Event, Flow, Pick, Place, Row, Settings, Slot, Stage, Style, Tools, size_text};
@@ -319,7 +320,8 @@ impl Shell {
         let mut browser = pages::browser();
         browser.button.band = OVERHANG;
         let (tools, goals) = pages::tools(&session.prefs().stars);
-        let tops = vec![PathBuf::from("/"), session.home().to_path_buf()];
+        let home = session.home();
+        let tops = vec![cleancraft_engine::main_disk(home), home.to_path_buf()];
         let mut shell = Self {
             ctx: ctx.clone(),
             session,
@@ -729,7 +731,7 @@ impl Shell {
         let nth = known.unwrap_or(self.tops.len());
         if known.is_none() {
             let name = folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy().into_owned();
-            let icon = if folder.parent() == Some("/Volumes".as_ref()) { Icon::Disk } else { Icon::Folder };
+            let icon = if folder.parent().is_none_or(|p| p == Path::new("/Volumes")) { Icon::Disk } else { Icon::Folder };
             if let Some(Control::Picker { options, .. }) = self.flow(Page::DiskMap).and_then(|f| f.section.control.as_mut()) {
                 options.insert(nth, (icon, name));
             }
@@ -1247,7 +1249,7 @@ impl Shell {
                     Control::Options { .. } => 0,
                 });
                 match (page, picked) {
-                    (Page::Clutter, Some(picked)) => self.dispatch(Command::LookIn(Part::Clutter, pages::clutter_folder(self.session.home(), picked))),
+                    (Page::Clutter, Some(picked)) => self.dispatch(Command::LookIn(Part::Clutter, pages::clutter_folder(&self.session, picked))),
                     (Page::DiskMap, Some(picked)) => {
                         // Past the folders comes the line that asks for another one.
                         self.asking = picked >= self.tops.len();
@@ -1669,7 +1671,7 @@ impl Shell {
 
     /// Without Full Disk Access a page finds less than there is, so it says so itself, with a way to change it.
     fn say_blocked(&mut self, part: Part, blocked: usize) {
-        let shut = blocked > 0 && !self.session.has_disk_access();
+        let shut = MAC && blocked > 0 && !self.session.has_disk_access();
         let text = || [fill("Without Full Disk Access, {} folders stayed unseen.", &[&blocked.to_string()]), tr("Give Access").to_owned()];
         if let Some(flow) = self.showing(part) {
             flow.section.hint = shut.then(text);
@@ -1866,7 +1868,9 @@ impl Shell {
         }
         if !blocked.is_empty() {
             let note = fill("{} folders couldn't be opened.", &[&blocked.len().to_string()]);
-            tips.push((Theme::ORANGE, Icon::Lock, tr("Give Full Disk Access").to_owned(), note, Tip::DiskAccess));
+            // Elsewhere no switch opens them: they belong to the system or to somebody else.
+            let (title, tip) = if MAC { (tr("Give Full Disk Access"), Tip::DiskAccess) } else { (tr("Some folders stay closed"), Tip::Nothing) };
+            tips.push((Theme::ORANGE, Icon::Lock, title.to_owned(), note, tip));
         }
         if self.session.last_clean().is_some_and(|l| l.apps_guarded) {
             let note = tr("Turn on CleanCraft under App Management.").to_owned();

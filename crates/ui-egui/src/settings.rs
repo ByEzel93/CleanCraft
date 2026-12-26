@@ -406,10 +406,10 @@ fn mail() -> Body {
 }
 
 /// The lists that things can be hidden from, the one that new things go to first.
-fn piles() -> [(Theme, Icon, &'static str, Vec<Shelf>); 13] {
+fn piles() -> Vec<(Theme, Icon, &'static str, Vec<Shelf>)> {
     let files = |all: &[Category]| all.iter().map(|c| Shelf::Files(*c)).collect::<Vec<_>>();
     let junk = [branches()[0].3, branches()[1].3, &[Category::Trash]].concat();
-    [
+    let mut all = vec![
         (Theme::GREEN, Icon::Drop, tr("System Junk"), files(&junk)),
         (Theme::TEAL, Icon::Folder, tr("Large & Old Files"), files(&[Category::LargeFiles, Category::Projects, Category::Worktrees])),
         (Theme::TEAL, Icon::Copy, tr("Duplicates"), files(&[Category::Duplicates])),
@@ -423,32 +423,40 @@ fn piles() -> [(Theme, Icon, &'static str, Vec<Shelf>); 13] {
         (Theme::VIOLET, Icon::Spark, tr("AI Files"), files(branches()[2].3)),
         (Theme::ORANGE, Icon::Power, tr("Starts by itself"), vec![Shelf::Startup]),
         (Theme::PLUM, Icon::Layers, tr("Other"), vec![Shelf::Other]),
-    ]
+    ];
+    // Without a page there is nothing to hide from.
+    if !MAC {
+        all = all.drain(1..6).collect();
+    }
+    all
 }
 
 fn ignored(book: &mut Book, session: &Session) -> Body {
-    let mut lists = piles().map(|p| (p, Vec::<(Shelf, PathBuf)>::new()));
+    let mut lists: Vec<_> = piles().into_iter().map(|p| (p, Vec::<(Shelf, PathBuf)>::new())).collect();
     for (shelf, path) in session.ignored().iter() {
         let nth = lists.iter().position(|((.., shelves), _)| shelves.contains(&shelf)).unwrap_or(lists.len() - 1);
         if let Some((_, things)) = lists.get_mut(nth) {
             things.push((shelf, path.to_path_buf()));
         }
     }
-    let piles = lists.map(|((theme, icon, name, shelves), things)| {
-        let back = |(shelf, path): &(Shelf, PathBuf)| Command::Unignore(*shelf, path.clone());
-        let clear = book.note(Deed::Do(things.iter().map(back).collect()));
-        // What starts by itself has no file that somebody could point at.
-        let add = shelves.first().filter(|s| **s != Shelf::Startup).map(|s| book.note(Deed::Add(*s)));
-        let thing = |it: &(Shelf, PathBuf)| Thing {
-            key: book.note(Deed::Do(vec![back(it)])),
-            icon: if it.1.extension().is_some_and(|x| x == "app") { Icon::Apps } else { icon },
-            name: it.1.file_name().unwrap_or(it.1.as_os_str()).to_string_lossy().into_owned(),
-            note: crate::results::short(it.1.parent().unwrap_or(&it.1), session.home()),
-        };
-        Pile { theme, icon, name: name.to_owned(), things: things.iter().map(thing).collect(), add, clear }
-    });
+    let piles: Vec<Pile> = lists
+        .into_iter()
+        .map(|((theme, icon, name, shelves), things)| {
+            let back = |(shelf, path): &(Shelf, PathBuf)| Command::Unignore(*shelf, path.clone());
+            let clear = book.note(Deed::Do(things.iter().map(back).collect()));
+            // What starts by itself has no file that somebody could point at.
+            let add = shelves.first().filter(|s| **s != Shelf::Startup).map(|s| book.note(Deed::Add(*s)));
+            let thing = |it: &(Shelf, PathBuf)| Thing {
+                key: book.note(Deed::Do(vec![back(it)])),
+                icon: if it.1.extension().is_some_and(|x| x == "app") { Icon::Apps } else { icon },
+                name: it.1.file_name().unwrap_or(it.1.as_os_str()).to_string_lossy().into_owned(),
+                note: crate::results::short(it.1.parent().unwrap_or(&it.1), session.home()),
+            };
+            Pile { theme, icon, name: name.to_owned(), things: things.iter().map(thing).collect(), add, clear }
+        })
+        .collect();
     let clear = book.note(Deed::Do(vec![Command::UnignoreAll]));
-    Body::Piles { note: tr("What you hid from the results of scans:").to_owned(), piles: piles.into(), clear }
+    Body::Piles { note: tr("What you hid from the results of scans:").to_owned(), piles, clear }
 }
 
 /// The tabs, and what their controls do.
@@ -458,7 +466,8 @@ pub fn tabs(session: &Session, access: bool) -> (Vec<Tab>, Vec<Deed>) {
     let first = tab(Outline::Gear, tr("General"), general(&mut book, session, access));
     // The others belong to pages that aren't there yet.
     if !MAC {
-        return (vec![first], book.0);
+        let hidden = tab(Outline::Never, tr("Ignore List"), ignored(&mut book, session));
+        return (vec![first, hidden], book.0);
     }
     let tabs = vec![
         first,

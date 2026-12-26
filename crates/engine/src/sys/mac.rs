@@ -230,6 +230,17 @@ pub(crate) fn disk_of(path: &Path) -> Option<Disk> {
     answered.then(|| Disk { whole: bytes(disk.f_blocks), free: bytes(disk.f_bavail), local: disk.f_flags & libc::MNT_LOCAL as u32 != 0 })
 }
 
+/// Where the disk with the home folder starts.
+pub fn main_disk(home: &Path) -> PathBuf {
+    home.ancestors().last().unwrap_or(home).to_path_buf()
+}
+
+/// The disk under `/Volumes` that a path is on.
+pub(crate) fn other_disk(path: &Path) -> Option<PathBuf> {
+    let name = path.strip_prefix("/Volumes").ok()?.components().next()?;
+    Some(Path::new("/Volumes").join(name))
+}
+
 /// The connected disks that can be written to and that Finder shows, without the startup disk. It takes what macOS
 /// already knows, so a network disk that is gone can't hold it up.
 pub(crate) fn other_disks() -> Vec<PathBuf> {

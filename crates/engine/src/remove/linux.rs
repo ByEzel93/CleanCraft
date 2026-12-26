@@ -74,6 +74,19 @@ fn note_of(path: &Path) -> Option<PathBuf> {
     Some(path.parent()?.parent()?.join("info").join(name))
 }
 
+/// On a disk that others use too, somebody may have made this folder before, to read or keep what is thrown into it.
+fn keep_private(trash: &Path) -> io::Result<()> {
+    let meta = trash.symlink_metadata()?;
+    if !crate::sys::is_ours(&meta) {
+        return Err(ErrorKind::PermissionDenied.into());
+    }
+    if meta.permissions().mode() & 0o022 != 0 {
+        // Disks of Windows and cameras know no such rights, and then this does nothing.
+        let _ = std::fs::set_permissions(trash, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(())
+}
+
 fn throw_into(path: &Path, bin: &Bin) -> io::Result<PathBuf> {
     let folder = |path: &Path| match DirBuilder::new().recursive(true).mode(0o700).create(path) {
         Ok(()) if path.symlink_metadata()?.is_dir() => Ok(()),
@@ -81,8 +94,11 @@ fn throw_into(path: &Path, bin: &Bin) -> io::Result<PathBuf> {
         Err(e) => Err(e),
     };
     let name = path.file_name().ok_or(ErrorKind::InvalidInput)?;
+    let trash = bin.files.parent().ok_or(ErrorKind::InvalidInput)?;
+    folder(trash)?;
+    keep_private(trash)?;
     folder(&bin.files)?;
-    folder(&bin.files.parent().ok_or(ErrorKind::InvalidInput)?.join("info"))?;
+    folder(&trash.join("info"))?;
     let from = bin.top.as_ref().and_then(|top| path.strip_prefix(top).ok()).unwrap_or(path);
     let text = format!("[Trash Info]\nPath={}\nDeletionDate={}\n", encoded(from), now());
     for n in 1..10_000 {
@@ -211,12 +227,18 @@ mod tests {
         let home = crate::sys::real(t.path()).unwrap();
         let bin = || Bin { files: home.join(".local/share/Trash/files"), top: None };
         assert_eq!(bin_for(&home, &home).map(|b| b.files), Some(bin().files));
+        // One that others could write to is closed first, and one of somebody else is never used.
+        let trash = home.join(".local/share/Trash");
+        std::fs::create_dir_all(&trash).unwrap();
+        std::fs::set_permissions(&trash, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(keep_private(Path::new("/usr")).map_err(|e| e.kind()), Err(ErrorKind::PermissionDenied));
         let file = home.join("çöp 1.txt");
         for content in ["first", "second"] {
             std::fs::write(&file, content).unwrap();
             throw_into(&file, &bin()).unwrap();
             assert!(!file.exists());
         }
+        assert_eq!(trash.symlink_metadata().unwrap().permissions().mode() & 0o777, 0o700);
         let (first, second) = (bin().files.join("çöp 1.txt"), bin().files.join("çöp 1.txt.2"));
         assert_eq!([&first, &second].map(|f| std::fs::read_to_string(f).unwrap()), ["first", "second"]);
         let note = std::fs::read_to_string(note_of(&second).unwrap()).unwrap();

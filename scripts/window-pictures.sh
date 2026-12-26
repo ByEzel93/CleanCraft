@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Pictures of the window with a demo home: window-pictures.sh <home> <folder for the pictures>
+set -euo pipefail
+home=$1
+out=$2
+mkdir -p "$out"
+cargo build --locked -p cleancraft
+app=target/debug/cleancraft
+
+picture() {
+  local name=$1
+  shift
+  "$app" --home "$home" --screenshot "$out/$name.png" "$@"
+  test -s "$out/$name.png"
+}
+
+picture start --start-page --lang en
+picture start-tr --start-page --lang tr
+picture clutter --part 6
+picture clutter-list --part 6 --list-page
+picture map --part 7
+picture settings --settings 1

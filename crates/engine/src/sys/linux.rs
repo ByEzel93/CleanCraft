@@ -116,6 +116,22 @@ fn others(all: &[Mount]) -> Vec<PathBuf> {
     found
 }
 
+/// The connected disk that a path is on.
+pub(crate) fn other_disk(path: &Path) -> Option<PathBuf> {
+    // One may be mounted inside another.
+    other_disks().into_iter().filter(|disk| path.starts_with(disk)).max_by_key(|disk| disk.components().count())
+}
+
+fn top_of(all: &[Mount], home: &Path) -> PathBuf {
+    let holds = |m: &&Mount| home.starts_with(&m.place) && m.place != home;
+    all.iter().filter(holds).map(|m| m.place.clone()).max_by_key(|top| top.components().count()).unwrap_or_else(|| "/".into())
+}
+
+/// Where the disk with the home folder starts. Many systems give `/home` one of its own, and a map never leaves its disk.
+pub fn main_disk(home: &Path) -> PathBuf {
+    top_of(&mounted(), home)
+}
+
 /// The connected disks that can be written to and that file managers show, without the one Linux runs from.
 pub(crate) fn other_disks() -> Vec<PathBuf> {
     others(&mounted())
@@ -227,6 +243,16 @@ mod tests {
         let text = "/dev/nvme0n1p2 / ext4 rw,relatime 0 0\nproc /proc proc rw 0 0\n/dev/sda1 /media/me/My\\040Stick vfat rw,nosuid 0 0\n\
                     /dev/sr0 /media/me/CD iso9660 ro 0 0\nserver:/x /mnt/server nfs4 rw 0 0\n";
         assert_eq!(others(&mounts(text)), [PathBuf::from("/media/me/My Stick")]);
+    }
+
+    #[test]
+    fn the_map_starts_where_the_disk_with_the_home_folder_does() {
+        let top = |text: &str| top_of(&mounts(text), Path::new("/home/me"));
+        let root = "/dev/sda2 / btrfs rw 0 0\n";
+        assert_eq!(top(root), Path::new("/"));
+        assert_eq!(top(&format!("{root}/dev/sda2 /home btrfs rw 0 0\n/dev/sdb1 /home/me/disk ext4 rw 0 0\n")), Path::new("/home"));
+        // A home folder with a disk of its own is on the list anyway.
+        assert_eq!(top(&format!("{root}/dev/mapper/me /home/me ext4 rw 0 0\n")), Path::new("/"));
     }
 
     #[test]

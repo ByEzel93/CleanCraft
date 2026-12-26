@@ -1,19 +1,26 @@
 //! Finds pictures that show the same thing: shots taken one after the other, and smaller or edited
-//! versions of one. macOS's own `sips` makes a small upright version of each picture, so every format
-//! the Mac can open is read, and the comparing is done here on those small ones.
+//! versions of one. Each picture gets a small upright version first, and the comparing is done on those.
 use crate::album::{Album, Asset};
-use crate::machine::{Machine, ask};
+use crate::machine::Machine;
 use crate::progress::Progress;
 use rayon::prelude::*;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+/// How small versions are made: by macOS, or here.
+#[cfg_attr(target_os = "macos", path = "photos/mac.rs")]
+#[cfg_attr(not(target_os = "macos"), path = "photos/plain.rs")]
+mod own;
+use own::small_name;
+#[cfg(all(test, target_os = "macos"))]
+#[allow(dead_code)]
+mod plain;
+
 /// The longer side of a small picture.
 const SMALL: usize = 96;
-/// Pictures given to one `sips`. Starting it costs as much as a few pictures.
+/// Pictures that are made small together.
 const BATCH: usize = 16;
 
 /// A small upright version of a picture.
@@ -26,34 +33,6 @@ pub struct Picture {
 }
 
 impl Picture {
-    /// Reads the plain bitmaps `sips` writes: 24 or 32 bits a point, blue first, rows filled up to four bytes.
-    fn from_bmp(file: &[u8], longest: usize) -> Option<Self> {
-        let number = |at: usize| file.get(at..at + 4)?.try_into().ok().map(i32::from_le_bytes);
-        let (start, width, height) = (usize::try_from(number(10)?).ok()?, usize::try_from(number(18)?).ok()?, number(22)?);
-        let depth = match file.get(28..30)? {
-            [24, 0] => 3,
-            [32, 0] => 4,
-            _ => return None,
-        };
-        let rows = height.unsigned_abs() as usize;
-        if width == 0 || rows == 0 || width > longest || rows > longest || !file.starts_with(b"BM") {
-            return None;
-        }
-        let mut rgb = Vec::with_capacity(width * rows * 3);
-        for y in 0..rows {
-            // A height below zero means that the first row is the top one.
-            let row = if height < 0 { y } else { rows - 1 - y };
-            let at = start.checked_add(row * (width * depth).next_multiple_of(4))?;
-            for point in file.get(at..at + width * depth)?.chunks_exact(depth) {
-                let [blue, green, red, alpha @ ..] = point else { return None };
-                // What shows through is white, as on a page.
-                let over = |c: u8| alpha.first().map_or(c, |a| (255 - (255 - u32::from(c)) * u32::from(*a) / 255) as u8);
-                rgb.extend([over(*red), over(*green), over(*blue)]);
-            }
-        }
-        Some(Self { width, height: rows, rgb })
-    }
-
     /// The part of the picture between these shares of its width and height.
     fn part(&self, [left, top]: [f32; 2], share: f32) -> Self {
         let (width, height) = ((self.width as f32 * share) as usize, (self.height as f32 * share) as usize);
@@ -256,29 +235,15 @@ fn details(shots: &[&Shot], temp: &Path, progress: &Progress) -> HashMap<PathBuf
 }
 
 fn details_of_files(paths: Vec<(PathBuf, u64)>, temp: &Path, progress: &Progress) -> HashMap<PathBuf, Detail> {
-    let side = Detail::SIDE.to_string();
     let look = |(nth, batch): (usize, &Vec<(PathBuf, u64)>)| {
         let folder = temp.join(format!("large {nth}"));
-        let ready = !progress.is_stopped() && fs::create_dir(&folder).is_ok();
-        let paths: Option<Vec<&str>> = batch.iter().map(|(p, _)| p.to_str()).collect();
-        if let (true, Some(paths), Some(out)) = (ready, paths, folder.to_str()) {
-            let _ = ask("/usr/bin/sips", &[&["-s", "format", "bmp", "-Z", &side], paths.as_slice(), &["--out", out]].concat());
-        }
-        let read = |path: &PathBuf| {
-            let file = folder.join(small_name(path)?);
-            let detail = Detail::of(&Picture::from_bmp(&fs::read(&file).ok()?, Detail::SIDE)?);
-            // They are a few megabytes each.
-            let _ = fs::remove_file(file);
-            Some((path.clone(), detail?))
-        };
-        batch.iter().filter_map(|(path, _)| read(path)).collect::<Vec<_>>()
+        let paths: Vec<&Path> = if progress.is_stopped() { Vec::new() } else { batch.iter().map(|(p, _)| p.as_path()).collect() };
+        let mut found = Vec::new();
+        // They are a few megabytes each, so none waits for the others.
+        own::shrink(&paths, Detail::SIDE, &folder, |path, picture| found.extend(Detail::of(&picture).map(|d| (path.to_path_buf(), d))));
+        found
     };
     batches(paths).par_iter().enumerate().flat_map_iter(look).collect()
-}
-
-/// The name `sips` gives the small version of a picture.
-fn small_name(path: &Path) -> Option<String> {
-    Some(format!("{}.bmp", path.file_stem()?.to_str()?))
 }
 
 /// Parts the pictures into batches without two of one name in any, because `sips` would write one over the other.
@@ -307,42 +272,18 @@ fn batches(paths: Vec<(PathBuf, u64)>) -> Vec<Vec<(PathBuf, u64)>> {
     done
 }
 
-/// Reads `sips -g pixelWidth -g pixelHeight`: a line with the path, then one for each number.
-fn pixels(text: &str) -> Vec<u64> {
-    let mut found: Vec<u64> = Vec::new();
-    for line in text.lines() {
-        match line.strip_prefix("  pixelWidth: ").or_else(|| line.strip_prefix("  pixelHeight: ")) {
-            Some(number) => {
-                if let Some(last) = found.last_mut() {
-                    *last *= number.trim().parse().unwrap_or(0);
-                }
-            }
-            None => found.push(1),
-        }
-    }
-    found
-}
-
 /// Makes the small versions in `folder`, a new one that nothing else uses.
 fn shrink<'a>(batch: &[(PathBuf, u64)], folder: &Path) -> Vec<Shot<'a>> {
-    let (Some(out), Some(paths)) = (folder.to_str(), batch.iter().map(|(p, _)| p.to_str()).collect::<Option<Vec<_>>>()) else { return Vec::new() };
-    if fs::create_dir(folder).is_err() {
-        return Vec::new();
-    }
-    let sizes = ask("/usr/bin/sips", &[&["-g", "pixelWidth", "-g", "pixelHeight"], paths.as_slice()].concat());
-    let sizes = sizes.map(|(_, text)| pixels(&text)).filter(|s| s.len() == batch.len()).unwrap_or_else(|| vec![0; batch.len()]);
-    let small = SMALL.to_string();
-    // It answers with an error when one picture can't be read; the others are there all the same.
-    if ask("/usr/bin/sips", &[&["-s", "format", "bmp", "-Z", &small], paths.as_slice(), &["--out", out]].concat()).is_none() {
-        return Vec::new();
-    }
-    let shot = |((path, len), pixels): (&(PathBuf, u64), u64)| {
-        let picture = Picture::from_bmp(&fs::read(folder.join(small_name(path)?)).ok()?, SMALL)?;
-        let look = Look::of(&picture)?;
+    let paths: Vec<&Path> = batch.iter().map(|(p, _)| p.as_path()).collect();
+    let points = own::points(&paths);
+    let known: HashMap<&Path, (u64, u64)> = batch.iter().zip(points).map(|((path, len), points)| (path.as_path(), (*len, points))).collect();
+    let mut shots = Vec::new();
+    own::shrink(&paths, SMALL, folder, |path, picture| {
+        let (Some(look), Some((len, pixels))) = (Look::of(&picture), known.get(path).copied()) else { return };
         let picture = OnceLock::from(Some(Arc::new(picture)));
-        Some(Shot { path: path.clone(), look, picture, pixels, len: *len, held: None, loved: false, screenshot: false })
-    };
-    batch.iter().zip(sizes).filter_map(shot).collect()
+        shots.push(Shot { path: path.to_path_buf(), look, picture, pixels, len, held: None, loved: false, screenshot: false });
+    });
+    shots
 }
 
 /// A picture that looks like another one, which stays.
@@ -440,8 +381,8 @@ fn tell(mut set: Vec<&Shot>, details: &HashMap<PathBuf, Detail>, machine: &Machi
 mod tests {
     use super::*;
     use crate::album::tests::Made;
-    #[cfg(target_os = "macos")]
     use crate::remove::FileId;
+    use std::fs;
     use std::hash::{DefaultHasher, Hash, Hasher};
 
     /// A made-up view: a few soft lights on a slope. `seed` picks the view, `shift` moves the camera
@@ -493,7 +434,6 @@ mod tests {
     }
 
     /// Files and pictures in Photos are compared with each other. The heart and the library decide what stays.
-    #[cfg(target_os = "macos")]
     #[test]
     fn pictures_in_photos_are_compared_too() {
         let dir = tempfile::tempdir().unwrap();
@@ -510,7 +450,9 @@ mod tests {
                 loved: name.starts_with("loved"),
                 screenshot: name.starts_with("screen"),
             };
-            (asset, Picture::from_bmp(&body, 600).unwrap())
+            // Rows run from the bottom up, and these need no filling.
+            let rgb = body[54..].chunks(96 * 3).rev().flatten().copied().collect();
+            (asset, Picture { width: 96, height: 64, rgb })
         };
         let album = Made(vec![
             held("1", "same.heic", view(1, 0.0, GREY, 96, 64), [600, 400]),
@@ -532,7 +474,6 @@ mod tests {
         assert_eq!(got, [["b.heic", "a.heic"], ["export.bmp", "same.heic"], ["large.heic", "loved small.heic"]].map(|p| p.map(str::to_owned)));
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn the_best_of_similar_pictures_stays() {
         let files = [
@@ -552,7 +493,6 @@ mod tests {
     }
 
     /// The same view with something to focus on, once sharp, once from a shaking hand and once in the dark.
-    #[cfg(target_os = "macos")]
     #[test]
     fn the_sharp_one_stays() {
         let (width, height) = (900, 600);
@@ -615,6 +555,31 @@ mod tests {
             let names: HashSet<_> = batch.iter().map(|(p, _)| small_name(p).unwrap().to_lowercase()).collect();
             assert_eq!(names.len(), batch.len());
         }
-        assert_eq!(pixels("/a b.jpg\n  pixelWidth: 30\n  pixelHeight: 20\n/c.jpg\n  pixelWidth: <nil>\n  pixelHeight: <nil>\n"), [600, 0]);
+    }
+
+    /// What is made here has to look like what macOS makes, or other systems would judge pictures in another way.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn small_versions_are_alike_on_every_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("view.bmp");
+        fs::write(&file, view(3, 0.0, [1.0, 0.8, 0.6], 640, 420)).unwrap();
+        let made = |ending: &str, kind: &str| {
+            let to = dir.path().join(format!("{kind}.{ending}"));
+            let names = [file.to_str().unwrap(), to.to_str().unwrap()];
+            assert!(crate::machine::ask("/usr/bin/sips", &["-s", "format", kind, names[0], "--out", names[1]]).unwrap().0);
+            to
+        };
+        for path in [file.clone(), made("jpg", "jpeg"), made("png", "png"), made("tif", "tiff")] {
+            let mut both = Vec::new();
+            own::shrink(&[&path], SMALL, &dir.path().join("out"), |_, picture| both.push(picture));
+            let _ = fs::remove_dir_all(dir.path().join("out"));
+            plain::shrink(&[&path], SMALL, dir.path(), |_, picture| both.push(picture));
+            let [theirs, ours] = &both[..] else { panic!("{} wasn't read twice", path.display()) };
+            assert_eq!([theirs.width, theirs.height], [ours.width, ours.height]);
+            let apart: u32 = theirs.rgb.iter().zip(&ours.rgb).map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
+            assert!(apart / (ours.rgb.len() as u32) < 6, "{}: {apart}", path.display());
+            assert_eq!((own::points(&[&path]), plain::points(&[&path])), (vec![640 * 420], vec![640 * 420]));
+        }
     }
 }
