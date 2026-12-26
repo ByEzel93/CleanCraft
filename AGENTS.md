@@ -17,6 +17,9 @@ Checks: `cargo fmt-check`, `cargo lint`, `cargo test --workspace`. To see the wi
 `cleancraft --home <demo folder> --screenshot shot.png [--part 1-10] [--start-page | --list-page [card]] [--lang tr]`,
 or `--settings [1-7]` for a tab of the settings.
 
+Way of working: open an issue, make the change on a branch, open a pull request that says `Closes #<issue>`, and merge it once
+GitHub's checks (`.github/workflows/ci.yml`) are green. A release is never made there.
+
 A release: raise the version in `Cargo.toml`, `crates/buton3d/Cargo.toml` and `Info.plist`, merge, then run `scripts/release.sh`
 and give its files to `gh release create` with the tag `v<version>`. Installed copies look for that tag, for
 `CleanCraft-<version>-macos-universal.dmg` and for our signature. The key is in `~/.cleancraft-release` (made by
