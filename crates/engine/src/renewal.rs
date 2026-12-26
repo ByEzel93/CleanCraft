@@ -194,7 +194,7 @@ mod tests {
         let old = app(&base.join("old"), "0.0.3");
         app(&base.join("new"), "0.0.4");
         let image = base.join("a.dmg");
-        run("/usr/bin/hdiutil", &["create", "-quiet", "-fs", "HFS+", "-srcfolder", base.join("new").to_str().unwrap(), image.to_str().unwrap()]);
+        crate::images::make(&base, &["-fs", "HFS+", "-srcfolder", "new", "a.dmg"]);
         let get = |to: &Path| fs::copy(&image, to).is_ok();
         let same_id = format!("identifier \"{ID}\"");
         let go = |wanted: &str, rule: &str| replace(&old, wanted, rule, get, &Progress::default());

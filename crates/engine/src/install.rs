@@ -3,7 +3,7 @@
 //! What comes from the network is only used when macOS says that it is signed by the maker of the installed app and
 //! accepts it like any new app. The old version goes to the Trash, so it can be put back.
 use crate::machine::{Machine, ask, ask_all, ask_long};
-use crate::progress::Progress;
+use crate::progress::{Mark, Progress};
 use crate::remove::{Bench, FileId, RemoveError};
 use crate::startup::{Tuned, Work, WorkError};
 use crate::updates::Update;
@@ -191,12 +191,14 @@ pub(crate) fn all(works: Vec<Work>, known: &[Update], machine: &Machine, progres
         if progress.is_stopped() {
             break;
         }
+        progress.work_on(Mark::Work(work.clone()));
         let update = known.iter().find(|u| work == Work::Update(u.path.clone()));
         match update.map_or(Err(WorkError::File(RemoveError::Gone)), |u| install(u, machine, progress)) {
-            Ok(()) => out.done.push(work),
+            Ok(()) => out.done.push(work.clone()),
             Err(_) if progress.is_stopped() => break,
-            Err(why) => out.failed.push((work, why)),
+            Err(why) => out.failed.push((work.clone(), why)),
         }
+        progress.end(Mark::Work(work));
         progress.step();
     }
     out
@@ -235,7 +237,7 @@ mod tests {
         let file = |name: &str| base.join(name).to_str().unwrap().to_owned();
         run("/usr/bin/ditto", &["-c", "-k", "--keepParent", from, &file("a.zip")]);
         run("/usr/bin/tar", &["-czf", &file("a.tar.gz"), "-C", from, "."]);
-        run("/usr/bin/hdiutil", &["create", "-quiet", "-size", "5m", "-fs", "HFS+", "-srcfolder", from, &file("a.dmg")]);
+        crate::images::make(&base, &["-size", "5m", "-fs", "HFS+", "-srcfolder", from, &file("a.dmg")]);
         fs::write(file("a.txt"), "not an archive at all").unwrap();
         for (name, works) in [("a.zip", true), ("a.tar.gz", true), ("a.dmg", true), ("a.txt", false)] {
             let bench = base.join(format!("bench {name}"));
