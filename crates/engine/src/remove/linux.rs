@@ -175,8 +175,21 @@ pub(super) fn may_ask_for(_: &Path) -> bool {
     false
 }
 
-/// Nothing here asks for a password to empty the Trash.
-pub(super) fn barrier(_: &Path, _: u64, _: u32) -> Barrier {
+/// Nothing here asks for a password to empty the Trash, so a folder of somebody else can't go from there. Tools that ran
+/// as administrator leave some.
+pub(super) fn barrier(top: &Path, disk: u64, user: u32) -> Barrier {
+    let mut next = vec![top.to_path_buf()];
+    while let Some(folder) = next.pop() {
+        let Ok(meta) = folder.symlink_metadata() else { continue };
+        if !meta.is_dir() {
+            continue;
+        }
+        if meta.dev() != disk || meta.uid() != user {
+            return Barrier::Closed;
+        }
+        let inside = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+        next.extend(inside.filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()));
+    }
     Barrier::None
 }
 
@@ -220,6 +233,16 @@ pub(crate) fn leave_in_cloud(_: &Path, _: &Path, _: FileId) -> Result<(), Remove
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folders_of_somebody_else_cant_go() {
+        let t = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(t.path().join("a/b")).unwrap();
+        let (disk, user) = (t.path().symlink_metadata().unwrap().dev(), crate::sys::user());
+        assert_eq!(barrier(t.path(), disk, user), Barrier::None);
+        assert_eq!(barrier(t.path(), disk, user + 1), Barrier::Closed);
+        assert_eq!(barrier(t.path(), disk + 1, user), Barrier::Closed);
+    }
 
     #[test]
     fn what_is_thrown_away_can_be_found_again() {

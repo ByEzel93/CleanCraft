@@ -266,6 +266,12 @@ pub(crate) fn usage(path: &Path, meta: &std::fs::Metadata, walker: &Walker) -> U
     if meta.is_dir() { walker.measure(path) } else { Usage { bytes: sys::room(meta), files: 1, newest: sys::changed(meta), ..Usage::default() } }
 }
 
+/// A folder may go to the Trash with a part that the system opens for nobody, like some caches of Shortcuts. Nobody could
+/// empty it from there, so it stays where it is. What belongs to everyone goes with the password instead.
+fn would_get_stuck(category: Category, everyones: bool, barrier: Barrier) -> bool {
+    category != Category::Trash && !everyones && barrier == Barrier::Closed
+}
+
 /// Measures one candidate. `None` when there is nothing in it to clean.
 fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Walker) -> Option<Item> {
     let rule = root.rule;
@@ -292,10 +298,13 @@ fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Wal
         _ => rule.safety,
     };
     // What can't go isn't offered, and what needs the password says so.
-    let barrier = if rule.category == Category::Trash { barrier(&path, id.dev) } else { Barrier::None };
-    let closed = barrier == Barrier::Closed || (rule.category == Category::Trash && usage.held > 0);
+    let barrier = if rule.category == Category::Trash || usage.denied > 0 { barrier(&path, id.dev) } else { Barrier::None };
+    if would_get_stuck(rule.category, everyones, barrier) {
+        return None;
+    }
+    let closed = rule.category == Category::Trash && (barrier == Barrier::Closed || usage.held > 0);
     let safety = if closed { Safety::Review } else { safety };
-    let guarded = barrier == Barrier::Password || (everyones && !apps::can_move(&path));
+    let guarded = (rule.category == Category::Trash && barrier == Barrier::Password) || (everyones && !apps::can_move(&path));
     let in_use = root.busy || machine.runs(&name) || machine.uses(&path);
     let mut item = Item {
         in_use,
@@ -852,6 +861,15 @@ mod tests {
     }
 
     #[cfg(target_os = "macos")]
+    #[test]
+    fn what_could_never_leave_the_trash_stays_where_it_is() {
+        use Barrier::{Closed, None as Nothing, Password};
+        assert!(would_get_stuck(Category::AppCaches, false, Closed));
+        assert!(!would_get_stuck(Category::AppCaches, false, Nothing) && !would_get_stuck(Category::AppCaches, false, Password));
+        // It lies there already, and the page says why; what belongs to everyone goes with the password.
+        assert!(!would_get_stuck(Category::Trash, false, Closed) && !would_get_stuck(Category::SystemCaches, true, Closed));
+    }
+
     #[test]
     fn simulator_systems_go_only_when_somebody_picks_them() {
         let runtime = |path: &str| crate::machine::Runtime { id: "A".into(), name: "iOS 27.2".into(), path: path.into(), bytes: 5 };
