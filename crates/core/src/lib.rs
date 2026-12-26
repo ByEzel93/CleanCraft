@@ -3,6 +3,7 @@ pub mod alerts;
 pub mod apps;
 pub mod clutter;
 pub mod drives;
+pub mod host;
 pub mod map;
 pub mod origin;
 pub mod projects;

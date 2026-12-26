@@ -1,6 +1,8 @@
 //! What is going on on this computer right now, so that nothing in use is cleaned by mistake.
+use crate::homes::{self, Folders};
 use crate::progress::Progress;
 use crate::sys;
+use cleancraft_core::host::Host;
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashSet};
 use std::io::Read;
@@ -22,6 +24,9 @@ pub struct Places {
     pub user_cache: Option<PathBuf>,
     /// The person's own home folder on this computer, not a folder that merely looks like one.
     pub(crate) real: bool,
+    /// The system whose rules count here.
+    pub(crate) host: Host,
+    pub(crate) folders: Folders,
 }
 
 impl Places {
@@ -30,7 +35,16 @@ impl Places {
         let real = std::env::home_dir().and_then(|h| sys::real(&h).ok()).is_some_and(|h| h == home);
         let user_cache = real.then(|| own::user_cache(&home)).flatten();
         // Every person on a Mac has one.
-        Self { real: real && (user_cache.is_some() || !cfg!(target_os = "macos")), user_cache, home }
+        let real = real && (user_cache.is_some() || !cfg!(target_os = "macos"));
+        let host = if real { Host::HERE } else { homes::host_of(&home) };
+        let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|config| real && config.is_absolute());
+        Self { real, user_cache, host, folders: Folders::of(&home, host, config), home }
+    }
+
+    /// A folder that is no home folder, with the rules for a Mac.
+    #[cfg(test)]
+    pub(crate) fn like_a_mac(home: PathBuf) -> Self {
+        Self { real: false, user_cache: None, host: Host::Mac, folders: Folders::of(&home, Host::Mac, None), home }
     }
 
     pub(crate) fn is_real(&self) -> bool {

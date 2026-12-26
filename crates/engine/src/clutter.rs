@@ -12,7 +12,7 @@ use crate::sys::note;
 use crate::twins::{self, Loose, Twin};
 use crate::walk::{Kind, Usage, Walker, list_dir};
 use crate::worktrees;
-use cleancraft_core::clutter::{APP_FOLDERS, CLOSED_FOLDERS, Ground, LARGE, OPEN_FOLDERS, ground, is_closed, is_part, is_picture, is_screenshot, is_seen};
+use cleancraft_core::clutter::{Ground, LARGE, OPEN_FOLDERS, app_folders, closed_folders, ground, is_closed, is_part, is_picture, is_screenshot, is_seen};
 use cleancraft_core::{Category, Safety};
 use rayon::prelude::*;
 use std::collections::BTreeSet;
@@ -38,6 +38,7 @@ impl Found {
 }
 
 struct Scan<'a> {
+    places: &'a Places,
     home: &'a Path,
     machine: &'a Machine,
     walker: &'a Walker,
@@ -86,7 +87,7 @@ impl Scan<'_> {
         }
         let inside = crate::sys::inside(self.home, folder);
         let inside = inside.as_deref();
-        if inside.is_some_and(|f| CLOSED_FOLDERS.contains(&f)) || self.builds.contains(folder) {
+        if inside.is_some_and(|f| closed_folders(self.places.host).contains(&f)) || self.builds.contains(folder) {
             return files;
         }
         self.walker.progress.look_at(&folder.to_string_lossy());
@@ -108,13 +109,14 @@ impl Scan<'_> {
         if matches!(listed, Err(e) if e.kind() == ErrorKind::PermissionDenied) {
             files.blocked.push(folder.to_path_buf());
         }
-        if inside.is_some_and(|f| OPEN_FOLDERS.contains(&f)) {
+        let place = folder.strip_prefix(self.home);
+        if inside.is_some_and(|f| OPEN_FOLDERS.contains(&f)) || place.is_ok_and(|p| self.places.folders.named.iter().any(|f| f == p)) {
             here = Ground::Open;
         }
         if here == Ground::Tool {
             return Files::default();
         }
-        let built = built || here == Ground::Project || inside.is_some_and(|f| APP_FOLDERS.contains(&f));
+        let built = built || here == Ground::Project || inside.is_some_and(|f| app_folders(self.places.host).contains(&f));
         files.found.iter_mut().for_each(|f| f.built = built);
         folders.par_iter().map(|f| self.gather(f, built)).reduce(Files::default, Files::merge).merge(files)
     }
@@ -288,7 +290,7 @@ fn app_in_note(note: &[u8]) -> Option<String> {
 
 /// Goes through `folder`, which must be the home folder or lie in it.
 pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) -> Report {
-    let mut scan = Scan { home: &places.home, machine, walker, builds: BTreeSet::new() };
+    let mut scan = Scan { places, home: &places.home, machine, walker, builds: BTreeSet::new() };
     let mut report = Report::default();
     // A folder that can't be resolved for lack of permission is kept, so that listing it reports it.
     let real = |folder: &Path| crate::sys::real(folder).map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == folder);
@@ -296,7 +298,7 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
         return report;
     }
     // The library belongs to the pictures of the person, not to a folder that merely looks like a home.
-    let asks = places.is_real() && scan.home.join("Pictures").starts_with(folder);
+    let asks = places.is_real() && places.folders.pictures.starts_with(folder);
     let mut projects = projects::Found::default();
     let library = || if asks { Library::open(&walker.progress) } else { Default::default() };
     let ((library, access), Files { found: files, blocked }) = std::thread::scope(|s| {
@@ -309,8 +311,7 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
     });
     let worktrees: Vec<PathBuf> = projects.repositories.iter().flat_map(|r| worktrees::of(r)).filter(|w| w.starts_with(folder) && *w != folder).collect();
     (report.photos, report.blocked) = (access, blocked);
-    let downloads = scan.home.join("Downloads");
-    let downloads = Some(downloads.as_path()).filter(|d| d.starts_with(folder) && real(d));
+    let downloads = Some(places.folders.downloads.as_path()).filter(|d| d.starts_with(folder) && real(d));
 
     let is_shot = |f: &&Found| !f.built && f.name().is_some_and(is_picture);
     let progress = &walker.progress;
@@ -340,7 +341,7 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
     }
     listed.items.extend(worktrees.iter().map(|i| i.path.clone()));
     shots.retain(|i| !listed.has(&i.path));
-    shots.extend(scan.shots(&files, &scan.home.join("Downloads"), &listed));
+    shots.extend(scan.shots(&files, &places.folders.downloads, &listed));
     listed.items.extend(shots.iter().map(|i| i.path.clone()));
     let brought = downloads.map(|d| scan.downloaded(d, &listed)).unwrap_or_default();
     progress.step();
@@ -371,7 +372,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self(Places { home: crate::sys::real(dir.path()).unwrap(), user_cache: None, real: false }, dir)
+            Self(Places::like_a_mac(crate::sys::real(dir.path()).unwrap()), dir)
         }
         fn at(&self, file: &str) -> PathBuf {
             self.0.home.join(file)

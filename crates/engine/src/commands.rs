@@ -431,6 +431,16 @@ impl Session {
     pub fn home(&self) -> &std::path::Path {
         &self.home
     }
+
+    /// Where the person's downloads arrive. On Linux the folder has a name in their language.
+    pub fn downloads(&self) -> PathBuf {
+        Places::of(self.home.clone()).folders.downloads
+    }
+
+    pub fn pictures(&self) -> PathBuf {
+        Places::of(self.home.clone()).folders.pictures
+    }
+
     pub fn phase(&self) -> Phase {
         self.phase
     }

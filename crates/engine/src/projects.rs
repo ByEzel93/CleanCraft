@@ -16,7 +16,7 @@ const SMALLEST: u64 = 1_000_000;
 /// How deep below the home folder projects are looked for.
 const DEEPEST: usize = 7;
 /// Folders of the home folder that hold other things. Hidden ones belong to programs.
-const OTHERS: &[&str] = &["Library", "Applications", "Movies", "Music", "Pictures", "Public"];
+const OTHERS: &[&str] = &["Library", "Applications", "Movies", "Music", "Pictures", "Public", "AppData", "scoop", "snap"];
 /// Folders that look like one file to a person.
 const BUNDLES: &[&str] = &["app", "bundle", "framework", "photoslibrary", "xcodeproj", "xcworkspace", "xcarchive"];
 
@@ -157,10 +157,12 @@ mod tests {
         let home = crate::sys::real(dir.path()).unwrap();
         let big = 1_500_000;
         // A project, one without its file, the home folder itself, a small one and one inside another.
-        for file in ["work/shop/package.json", "work/shop/web/package.json", "package.json", "tiny/package.json", "Library/x/package.json"] {
+        for file in
+            ["work/shop/package.json", "work/shop/web/package.json", "package.json", "tiny/package.json", "Library/x/package.json", "AppData/x/package.json"]
+        {
             put(home.join(file), 10);
         }
-        for folder in ["work/shop", "work/shop/web", "work/loose", "", "Library/x", "work/shop/node_modules/inner"] {
+        for folder in ["work/shop", "work/shop/web", "work/loose", "", "Library/x", "AppData/x", "work/shop/node_modules/inner"] {
             put(home.join(folder).join("node_modules/a/b.js"), big);
         }
         put(home.join("work/shop/node_modules/inner/package.json"), 10);

@@ -3,9 +3,9 @@ use crate::i18n::{fill, tr};
 use buton3d::pages::{Activity, Carousel, Control, Section, Slide, Tool, Tools, size_text};
 use buton3d::{Icon, Theme};
 use cleancraft_core::protection::Depth;
-use cleancraft_engine::{Cloud, Look, Part};
+use cleancraft_engine::{Cloud, Look, Part, Session};
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Page {
@@ -99,7 +99,7 @@ impl Page {
 
     /// Whether the work behind the page exists. The others show what is coming and offer nothing to press.
     pub fn ready(self) -> bool {
-        self != Self::Mail && (MAC || matches!(self, Self::Tools | Self::Activity))
+        self != Self::Mail && (MAC || matches!(self, Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity))
     }
 
     /// Whose scan the page shows. The others have none.
@@ -120,11 +120,11 @@ impl Page {
 }
 
 /// The folders to choose from on My Clutter's start page.
-pub fn clutter_folder(home: &Path, picked: usize) -> PathBuf {
+pub fn clutter_folder(session: &Session, picked: usize) -> PathBuf {
     match picked {
-        1 => home.join("Downloads"),
-        2 => home.join("Pictures"),
-        _ => home.to_path_buf(),
+        1 => session.downloads(),
+        2 => session.pictures(),
+        _ => session.home().to_path_buf(),
     }
 }
 
