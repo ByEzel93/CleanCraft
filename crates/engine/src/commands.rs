@@ -862,6 +862,7 @@ impl Session {
                 self.startup.agents.retain(|a| !stopped(&a.path));
                 self.startup.services.retain(|s| !s.paths.first().is_some_and(stopped));
                 self.startup.images.retain(|i| !tuned.done.contains(&Work::Eject(i.volume.clone())));
+                self.startup.servers.retain(|s| !tuned.done.contains(&Work::EndServer(s.process)));
                 self.startup.busy.retain(|b| !tuned.done.contains(&Work::Quit(b.app.process)));
                 self.protection.grants.retain(|g| !tuned.done.iter().any(|w| matches!(w, Work::Revoke(client, _) if *client == g.client)));
                 self.protection.scraps.retain(|s| !tuned.done.contains(&Work::Erase(s.browser.id, s.trace)));

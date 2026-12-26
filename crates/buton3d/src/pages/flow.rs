@@ -808,7 +808,8 @@ impl Group {
     }
 }
 
-/// Sonuç kartlarının yerleri: ilki uzundur, dört kartta ikincisi geniştir. Altıdan sonrası küçük kartlara bölünür.
+/// Sonuç kartlarının yerleri: ilki uzundur, dört kartta ikincisi geniştir. Altıdan sonrası küçük kartlara bölünür;
+/// tek sayıda kartta üst sırada bir eksik kart durur, iki sıra da genişliği doldurur.
 fn bento(n: usize) -> Vec<Rect> {
     const TOP: f32 = 281.0;
     const TALL: f32 = 408.0;
@@ -825,9 +826,11 @@ fn bento(n: usize) -> Vec<Rect> {
         4 => vec![first, at(x1, TOP, two, half), at(x1, low, third, half), at(x2, low, third, half)],
         5 => vec![first, at(x1, TOP, third, half), at(x2, TOP, third, half), at(x1, low, third, half), at(x2, low, third, half)],
         _ => {
-            let cols = n.div_ceil(2);
-            let w = (WIDE - GAP * (cols as f32 - 1.0)) / cols as f32;
-            (0..n).map(|i| at(LEFT + (i % cols) as f32 * (w + GAP), if i < cols { TOP } else { low }, w, half)).collect()
+            let row = |cols: usize, y: f32| {
+                let w = (WIDE - GAP * (cols as f32 - 1.0)) / cols as f32;
+                (0..cols).map(move |i| at(LEFT + i as f32 * (w + GAP), y, w, half))
+            };
+            row(n / 2, TOP).chain(row(n - n / 2, low)).collect()
         }
     }
 }

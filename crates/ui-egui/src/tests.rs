@@ -601,7 +601,7 @@ fn performance_lists_tasks_and_background_items() {
     assert_eq!(r.stage(Page::Performance), Stage::Results);
     let flow = r.shell.flow(Page::Performance).unwrap();
     assert_eq!(flow.section.found, "2 suggested tasks are ready");
-    assert_eq!(flow.section.groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [7, 0, 1, 0, 0, 0]);
+    assert_eq!(flow.section.groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [7, 0, 1, 0, 0, 0, 0]);
     assert_eq!(flow.targets().iter().map(|(_, i)| i.name.as_str()).collect::<Vec<_>>(), ["Forget remembered web addresses", "Free up purgeable space"]);
     let row = flow.section.groups[2].items[0].clone();
     assert_eq!((row.name.as_str(), row.detail.as_str(), row.picked), ("com.me.backup", "Starts at login", false));

@@ -224,6 +224,12 @@ fn list_startup(found: &Startup) {
     found.images.iter().for_each(|i| println!("   · {}  {}  {}", i.name, human(i.bytes), i.file.display()));
     println!("Busy apps  {}", found.busy.len());
     found.busy.iter().for_each(|b| println!("   · {}  {:.0}% of a core, {}", b.app.name, b.load, human(b.memory)));
+    println!("Local servers  {}", found.servers.len());
+    for s in &found.servers {
+        let ports: Vec<String> = s.ports.iter().map(u16::to_string).collect();
+        let alone = if s.is_forgotten() { ", forgotten" } else { "" };
+        println!("   · {:?}  port {}, {} hours, {}{alone}  {}", s.kind, ports.join(", "), s.age / 3600, human(s.memory), s.folder.display());
+    }
     println!("In System Settings  {}", found.services.len());
     for s in &found.services {
         println!("   · {}  {}", s.name, memory(s.running));

@@ -959,3 +959,19 @@ a newer one is in its place	yerinde yenisi var
 New: {}	Yeni: {}
 What Grew	Ne Büyüdü
 Since the last look ({})	Son bakıştan beri ({})
+Port {}	Port {}
+Ports {}	Port {}
+for {} min	{} dakikadır açık
+for {} h	{} saattir açık
+for {} d	{} gündür açık
+its folder is gone	klasörü artık yok
+its terminal is closed	terminali kapanmış
+Other devices in your network can reach it.	Ağındaki öbür cihazlar da ona ulaşabilir.
+Only this Mac can reach it.	Ona yalnızca bu Mac ulaşabilir.
+Local Servers	Yerel Sunucular
+Development servers and databases that hold a port of your Mac, often long after their terminal was closed.	Mac'inde bir portu tutan geliştirme sunucuları ve veritabanları. Çoğu, terminali kapandıktan sonra da çalışmayı sürdürür.
+End	Sonlandır
+servers	sunucu
+{} Local Server	{} Yerel Sunucu
+{} Local Servers	{} Yerel Sunucu
+it is still running	hâlâ çalışıyor
