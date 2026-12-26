@@ -68,4 +68,11 @@ else:
     file("İndirilenler/tool_1.4_amd64.deb", 29)
     file(".local/share/Painter/data.bin", 27)
     file(".local/share/Trash/files/old.iso", 14)
+    # An app from Flatpak, and what one that is gone left behind.
+    boxed = ".local/share/flatpak"
+    file(f"{boxed}/app/org.example.Easel/current/active/files/bin/easel", 41)
+    entry = home / boxed / "exports/share/applications/org.example.Easel.desktop"
+    entry.parent.mkdir(parents=True)
+    entry.write_text("[Desktop Entry]\nType=Application\nName=Easel\nExec=flatpak run org.example.Easel\n", encoding="utf-8")
+    file(".var/app/org.example.Gone/data/pictures", 18)
 print(home.resolve())
