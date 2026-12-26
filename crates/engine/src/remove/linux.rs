@@ -1,6 +1,6 @@
 //! How Linux desktops throw things away: a folder for the files and one for notes about where each came from, as
 //! freedesktop.org describes it. Every file manager reads them.
-use super::{FileId, RemoveError, told};
+use super::{Barrier, FileId, RemoveError, told};
 use crate::progress::Progress;
 use std::ffi::CString;
 use std::fmt::Write as _;
@@ -199,6 +199,11 @@ pub(super) fn is_trash(folder: &Path) -> bool {
 /// Nothing is asked for with a password so far.
 pub(super) fn may_ask_for(_: &Path) -> bool {
     false
+}
+
+/// Nothing here asks for a password to empty the Trash.
+pub(super) fn barrier(_: &Path, _: u64, _: u32) -> Barrier {
+    Barrier::None
 }
 
 /// Some tools take the right to change their folders from everybody, which also keeps what is in them from going.

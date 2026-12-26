@@ -26,9 +26,10 @@ pub struct Thrown {
 }
 
 impl Thrown {
-    /// `None` for what must not come back: malware, and files of a cloud, which has a Trash of its own.
+    /// `None` for what must not come back: malware, and files of a cloud, which has a Trash of its own. What was deleted
+    /// from the Trash can't.
     pub(crate) fn new(piece: &Piece, to: PathBuf, category: Category) -> Option<Self> {
-        let stays = matches!(category, Category::Threats | Category::CloudFiles | Category::LocalCopies);
+        let stays = matches!(category, Category::Threats | Category::CloudFiles | Category::LocalCopies | Category::Trash);
         (!stays).then(|| Self { from: piece.path.clone(), to, number: piece.id.ino, category, bytes: piece.bytes })
     }
 
