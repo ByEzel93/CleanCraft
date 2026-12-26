@@ -497,7 +497,7 @@ pub(crate) mod tests {
         run("/usr/bin/zip", &["-qr", "fine.zip", "in"]);
         home.put("Downloads/in/bad.sh", BAD);
         run("/usr/bin/zip", &["-qr", "bad.zip", "in"]);
-        run("/usr/bin/hdiutil", &["create", "-quiet", "-fs", "HFS+", "-volname", "Bad", "-srcfolder", "in", "bad.dmg"]);
+        crate::images::make(&home.0.home.join("Downloads"), &["-fs", "HFS+", "-volname", "Bad", "-srcfolder", "in", "bad.dmg"]);
         fs::remove_dir_all(home.0.home.join("Downloads/in")).unwrap();
 
         let names = |look: Look| home.threats(look).iter().map(|i| i.label.clone()).collect::<Vec<_>>();
@@ -509,7 +509,7 @@ pub(crate) mod tests {
         let known = fs::read_to_string(home.0.home.join("Library/Application Support/CleanCraft/harmless.txt")).unwrap();
         assert_eq!(known.lines().count(), 2, "the edition of the rules and one harmless archive");
         // The same for an image, although macOS leaves a note at it.
-        run("/usr/bin/hdiutil", &["create", "-quiet", "-size", "1m", "-fs", "HFS+", "-volname", "Fine", "fine.dmg"]);
+        crate::images::make(&home.0.home.join("Downloads"), &["-size", "1m", "-fs", "HFS+", "-volname", "Fine", "fine.dmg"]);
         let looks = |images| {
             names(Look { images, ..Look::default() });
             Known::load(&home.0.home, Rules::from_text(MADE_UP).unwrap().edition).marks

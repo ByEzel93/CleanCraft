@@ -21,7 +21,9 @@ use buton3d::{Icon, Theme};
 use cleancraft_core::Category;
 use cleancraft_core::alerts::Topic;
 use cleancraft_core::startup::Task;
-use cleancraft_engine::{Access, Alert, Care, Command, Face, Favour, ICON_SIDE, Motion, OpenApp, Part, Phase, Picture, Renewal, Session, Shelf, Speed, Work};
+use cleancraft_engine::{
+    Access, Alert, Care, Command, Face, Favour, ICON_SIDE, Mark, Motion, OpenApp, Part, Phase, Picture, Renewal, Session, Shelf, Speed, Work,
+};
 use egui::load::SizedTexture;
 use egui::{Align2, Color32, Rect, Sense, TextureHandle, Ui, UiBuilder, ViewportCommand, pos2, vec2};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
@@ -84,9 +86,50 @@ impl Pace {
     }
 }
 
+/// How far each card of a page has come with its work. Files and tasks of several cards may take turns.
+#[derive(Default)]
+struct Cards {
+    /// The cards that wait for this.
+    of: HashMap<Mark, Vec<usize>>,
+    /// How much of each card is over, and how much there is.
+    counts: BTreeMap<usize, (usize, usize)>,
+    /// How much of what the running step said was heard.
+    heard: usize,
+    now: Option<usize>,
+}
+
+impl Cards {
+    fn new(rows: impl Iterator<Item = (usize, Mark)>) -> Self {
+        let mut cards = Self::default();
+        for (card, mark) in rows {
+            cards.of.entry(mark).or_default().push(card);
+            cards.counts.entry(card).or_default().1 += 1;
+        }
+        cards
+    }
+
+    fn hear(&mut self, ended: &[Mark], current: Option<&Mark>) {
+        // What is over can be the last thing that was begun.
+        self.now = current.and_then(|m| self.of.get(m)).and_then(|c| c.first()).copied().or(self.now);
+        self.heard += ended.len();
+        // Said again by a later step, it doesn't count again.
+        for card in ended.iter().filter_map(|m| self.of.remove(m)).flatten() {
+            self.counts.entry(card).or_default().0 += 1;
+        }
+    }
+
+    /// The part of each card that is over, and the card to look at.
+    fn shares(&self) -> (Vec<(usize, f32)>, usize) {
+        let shares: Vec<_> = self.counts.iter().map(|(card, (over, all))| (*card, *over as f32 / (*all).max(1) as f32)).collect();
+        let open = shares.iter().find(|s| s.1 < 1.0).or(shares.last()).map_or(0, |s| s.0);
+        (shares, self.now.unwrap_or(open))
+    }
+}
+
 /// What the finished steps of a page's work did.
 #[derive(Default)]
 struct Tally {
+    cards: Cards,
     rows: usize,
     /// Tags of rows that are done, and why others aren't.
     gone: HashSet<usize>,
@@ -1280,6 +1323,10 @@ impl Shell {
             _ => news,
         };
         if over {
+            // The next step begins to count anew.
+            if let Some(Running::Clean(page, _) | Running::Tune(page, _)) = self.running {
+                self.follow_cards(page);
+            }
             match self.running.take() {
                 Some(Running::Scan(part)) => {
                     self.finish_scan(part);
@@ -1355,6 +1402,7 @@ impl Shell {
                 if self.tally.rows == 0 {
                     self.dispatch(Command::Begin);
                 }
+                self.tally.cards.heard = 0;
                 let running = match step {
                     Step::Clean(paths, tasks) => {
                         let rows = paths.len();
@@ -1398,19 +1446,26 @@ impl Shell {
                 }
             }
             Some(Running::Clean(page, _) | Running::Tune(page, _)) => {
-                let done = self.tally.rows + done;
-                if let Some(flow) = self.flow(page).filter(|f| f.stage == Stage::Cleaning) {
-                    let mut counts: Vec<(usize, usize)> = Vec::new();
-                    for (group, _) in flow.targets() {
-                        match counts.last_mut() {
-                            Some((g, n)) if *g == group => *n += 1,
-                            _ => counts.push((group, 1)),
-                        }
-                    }
-                    flow.progress = paced(counts.into_iter().map(|c| c.1), done);
-                }
+                self.follow_cards(page);
             }
             Some(Running::Back) | None => {}
+        }
+    }
+
+    /// Shows on each card how far its own work has come, whatever the order.
+    fn follow_cards(&mut self, page: Page) {
+        if self.tally.cards.counts.is_empty() {
+            let rows = self.flow(page).map(|f| f.targets().iter().map(|(card, item)| (*card, item.tag)).collect::<Vec<_>>()).unwrap_or_default();
+            let mark = |tag| self.work(page, tag).map(Mark::Work).or_else(|| self.path(page, tag).map(Mark::Item));
+            self.tally.cards = Cards::new(rows.into_iter().filter_map(|(card, tag)| Some((card, mark(tag)?))));
+        }
+        // First what is begun: by the time the rest is read, it may be over.
+        let current = self.session.working_on();
+        let ended = self.session.ended(self.tally.cards.heard);
+        self.tally.cards.hear(&ended, current.as_ref());
+        let (shares, now) = self.tally.cards.shares();
+        if let Some(flow) = self.flow(page).filter(|f| f.stage == Stage::Cleaning && !shares.is_empty()) {
+            flow.show_work(shares, now);
         }
     }
 
@@ -1888,20 +1943,6 @@ fn shares(turn: usize, part: f32) -> f32 {
     let past: f32 = TIMES.iter().take(turn).sum();
     let now = TIMES.get(turn).copied().unwrap_or_default();
     (past + now * part.min(1.0)) / TIMES.iter().sum::<f32>()
-}
-
-/// Progress for a page that gives each of its groups an equal share of the ring, though they hold
-/// different numbers of items: a group is ticked off exactly when its last item is done.
-fn paced(counts: impl ExactSizeIterator<Item = usize>, done: usize) -> f32 {
-    let groups = counts.len().max(1) as f32;
-    let mut left = done;
-    for (nth, count) in counts.enumerate() {
-        if left < count {
-            return (nth as f32 + left as f32 / count as f32) / groups;
-        }
-        left -= count;
-    }
-    1.0
 }
 
 /// Brings a page up to date after a cleanup. True when it now shows that the cleanup is finished.

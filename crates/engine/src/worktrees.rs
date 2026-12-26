@@ -175,14 +175,15 @@ mod tests {
         let later = crate::now() as i64 + WEEK + 60;
         let found = |now: i64| {
             let mut found: Vec<Item> = all.iter().filter_map(|p| item(p.clone(), &all, &Machine::default(), &Walker::default(), now)).collect();
-            found.sort_by(|a, b| a.label.cmp(&b.label));
+            // Not by the label: the start of a commit can be anything.
+            found.sort_by(|a, b| a.path.file_name().cmp(&b.path.file_name()));
             found
         };
         assert_eq!(found(crate::now() as i64).len(), 0, "somebody has just made them");
         let items = found(later);
         let told: Vec<_> = items.iter().map(|i| (i.label.as_str(), i.path.file_name().unwrap().to_str().unwrap())).collect();
-        assert_eq!(told[1..], [("shop · done", "done"), ("shop · own", "own")]);
-        assert_eq!(told[0].1, "loose", "its commit is on a branch");
+        assert_eq!([told[0], told[2]], [("shop · done", "done"), ("shop · own", "own")]);
+        assert_eq!((told.len(), told[1].1), (3, "loose"), "its commit is on a branch");
         assert!(items.iter().all(|i| is_spare(i) && !i.selected_by_default()));
         assert_eq!(items[2].parts.as_ref().unwrap().about, Some(About::WorkingCopy { overlooked: vec![".env".into()] }));
 

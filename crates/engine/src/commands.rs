@@ -16,6 +16,7 @@ use crate::install;
 use crate::machine::{Machine, Places};
 use crate::map::{self, Map};
 use crate::prefs::{Care, Prefs};
+use crate::progress::Mark;
 use crate::protection::{self, About, Protection};
 use crate::remove::RemoveError;
 use crate::renewal::{self, Renewal};
@@ -551,6 +552,14 @@ impl Session {
     /// The name of what the running scan looks at.
     pub fn sight(&self) -> String {
         self.walker.progress.sight()
+    }
+    /// What the running cleanup is at.
+    pub fn working_on(&self) -> Option<Mark> {
+        self.walker.progress.current()
+    }
+    /// What the running cleanup, or else the last one, is done with, without the first `known`.
+    pub fn ended(&self, known: usize) -> Vec<Mark> {
+        self.walker.progress.ended(known)
     }
     /// What this and earlier cleanups moved to the Trash, oldest first.
     pub fn history(&self) -> &[Cleaned] {

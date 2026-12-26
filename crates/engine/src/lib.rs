@@ -67,7 +67,7 @@ pub use map::{Map, Node, Shape, scan as scan_map};
 pub use net::{Device, Drive as Volume, Guard, Kind as DeviceKind, Link, Network, Speed, test_speed};
 pub use photos::{Flaw, Picture};
 pub use prefs::{Care, Language, Motion, Prefs, Remind};
-pub use progress::Progress;
+pub use progress::{Mark, Progress};
 pub use protection::{About, Protection, scan as scan_protection};
 pub use remove::{FileId, RemoveError};
 pub use renewal::{Hitch, Renewal, VERSION, open_after};

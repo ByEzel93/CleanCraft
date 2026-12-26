@@ -53,6 +53,16 @@ pub(crate) fn eject(volume: &Path, found: &[Image], progress: &Progress) -> bool
     ask_long(HDIUTIL, &["detach", path], Duration::from_secs(60), progress).is_some_and(|a| a.0)
 }
 
+/// Makes an image for a test, beside or in `folder`. One after the other: of several made at the same moment, macOS now
+/// and then leaves one half open, and then nobody can look into it.
+#[cfg(test)]
+pub(crate) fn make(folder: &Path, options: &[&str]) {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let done = std::process::Command::new(HDIUTIL).args(["create", "-quiet"]).args(options).current_dir(folder).status().unwrap();
+    assert!(done.success(), "{options:?}");
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,10 +96,8 @@ mod tests {
         std::fs::create_dir(&inside).unwrap();
         std::fs::write(inside.join("x"), "x").unwrap();
         let run = |args: &[&str]| ask_long(HDIUTIL, args, Duration::from_secs(60), &Progress::default()).is_some_and(|a| a.0);
-        assert!(run(&["create", "-quiet", "-volname", &name, "-srcfolder", inside.to_str().unwrap(), "-format", "UDZO", file.to_str().unwrap()]));
-        // macOS turns it down now and then while it is busy with other images.
-        let attach = || run(&["attach", "-quiet", "-nobrowse", "-readonly", file.to_str().unwrap()]);
-        assert!((0..5).any(|n| attach() || (std::thread::sleep(Duration::from_secs(n)), false).1));
+        make(&home, &["-volname", &name, "-srcfolder", "in", "-format", "UDZO", "small.dmg"]);
+        assert!(run(&["attach", "-quiet", "-nobrowse", "-readonly", file.to_str().unwrap()]));
 
         let volume = Path::new("/Volumes").join(&name);
         let found = scan(&Places::of(home.clone()), &Machine::default());
