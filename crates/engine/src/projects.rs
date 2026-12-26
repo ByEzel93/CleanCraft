@@ -20,7 +20,24 @@ const OTHERS: &[&str] = &["Library", "Applications", "Movies", "Music", "Picture
 /// Folders that look like one file to a person.
 const BUNDLES: &[&str] = &["app", "bundle", "framework", "photoslibrary", "xcodeproj", "xcworkspace", "xcarchive"];
 
-fn search(folder: &Path, home: &Path, depth: usize, walker: &Walker) -> Vec<PathBuf> {
+/// What a look through projects finds.
+#[derive(Default)]
+pub(crate) struct Found {
+    /// Folders that tools filled.
+    pub builds: BTreeSet<PathBuf>,
+    /// The tops of git's repositories.
+    pub repositories: Vec<PathBuf>,
+}
+
+impl Found {
+    fn merge(mut self, mut other: Self) -> Self {
+        self.builds.append(&mut other.builds);
+        self.repositories.append(&mut other.repositories);
+        self
+    }
+}
+
+fn search(folder: &Path, home: &Path, depth: usize, walker: &Walker) -> Found {
     let (mut folders, mut files, mut newer) = (Vec::new(), Vec::new(), Vec::new());
     // What can't be read is somebody else's, or another scan says so.
     let _ = list_dir(folder, |e| {
@@ -31,20 +48,23 @@ fn search(folder: &Path, home: &Path, depth: usize, walker: &Walker) -> Vec<Path
             _ => {}
         }
     });
-    let mut found = Vec::new();
+    let mut found = Found::default();
+    if folders.iter().any(|f| f == ".git") {
+        found.repositories.push(folder.to_path_buf());
+    }
     for name in folders {
         let path = folder.join(&name);
         // Nothing in the home folder itself: too much is beside it.
         let built = folder != home && builds(&name, |f| files.iter().any(|x| x == f)).any(|b| b.inside.is_none_or(|i| path.join(i).exists()));
         let bundle = path.extension().is_some_and(|x| BUNDLES.iter().any(|b| x.eq_ignore_ascii_case(b)));
         if built {
-            found.push(path);
+            found.builds.insert(path);
         } else if !name.starts_with('.') && !bundle && name != "node_modules" && !(folder == home && OTHERS.contains(&&*name)) {
             newer.push(path);
         }
     }
     if depth < DEEPEST && !walker.progress.is_stopped() {
-        found.par_extend(newer.par_iter().flat_map_iter(|f| search(f, home, depth + 1, walker)));
+        return newer.par_iter().map(|f| search(f, home, depth + 1, walker)).reduce(Found::default, Found::merge).merge(found);
     }
     found
 }
@@ -110,10 +130,11 @@ pub(crate) fn item(path: PathBuf, home: &Path, machine: &Machine, walker: &Walke
     })
 }
 
-/// Every such folder in `folder`, which is the home folder or lies in it. What git keeps is not among them.
-pub(crate) fn find(folder: &Path, home: &Path, walker: &Walker) -> BTreeSet<PathBuf> {
+/// Everything in `folder`, which is the home folder or lies in it. What git keeps is not among the builds.
+pub(crate) fn find(folder: &Path, home: &Path, walker: &Walker) -> Found {
     let free = |path: &PathBuf| path.parent().is_some_and(|project| !is_kept(path, repository(project, home).as_ref()));
-    search(folder, home, 0, walker).into_par_iter().filter(free).collect()
+    let found = search(folder, home, 0, walker);
+    Found { builds: found.builds.into_par_iter().filter(free).collect(), ..found }
 }
 
 #[cfg(test)]
@@ -127,7 +148,7 @@ mod tests {
 
     fn scan(home: &Path) -> Vec<Item> {
         let walker = Walker::default();
-        find(home, home, &walker).into_iter().filter_map(|p| item(p, home, &Machine::default(), &walker)).collect()
+        find(home, home, &walker).builds.into_iter().filter_map(|p| item(p, home, &Machine::default(), &walker)).collect()
     }
 
     #[test]

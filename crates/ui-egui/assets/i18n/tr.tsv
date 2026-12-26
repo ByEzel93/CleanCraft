@@ -788,7 +788,6 @@ Deleted Users	Silinmiş Kullanıcılar
 The home folders of removed accounts, kept as disk images. macOS asks for your password.	Kaldırılan hesapların ev klasörleri, disk görüntüsü olarak saklanır. macOS şifreni sorar.
 Folders of deleted users	Silinmiş kullanıcıların klasörleri
 Project Builds	Proje Derlemeleri
-Packages and builds inside your projects. The project's own tool makes them again, like npm install or cargo build.	Projelerinin içindeki paketler ve derlemeler. Projenin kendi aracı yeniden yapar, örneğin npm install ya da cargo build.
 Builds in projects	Projelerdeki derlemeler
 {} of Project Builds Found	{} Proje Derlemesi Bulundu
 {} on the disk	diskte {}
@@ -975,3 +974,11 @@ servers	sunucu
 {} Local Server	{} Yerel Sunucu
 {} Local Servers	{} Yerel Sunucu
 it is still running	hâlâ çalışıyor
+Screenshots	Ekran Görüntüleri
+Pictures and recordings of the screen, also in the Photos app. Smart picks those older than 30 days.	Ekranın resimleri ve kayıtları, Fotoğraflar uygulamasındakiler de. Akıllı seçim 30 günden eskileri işaretler.
+{} of Screenshots Found	{} Ekran Görüntüsü Bulundu
+Packages and builds that the project's own tool makes again, and git worktrees nobody touched for a week. Of those git has everything.	Projenin kendi aracının yeniden oluşturduğu paketler ve derlemeler, bir de bir haftadır dokunulmamış git worktree'leri. Onlardaki her şey git'te duruyor.
+Git worktree	Git worktree
+Git worktree, also holds {}	Git worktree, içinde {} de var
+Screenshots and recordings	Ekran görüntüleri ve kayıtları
+Forgotten git worktrees	Unutulmuş git worktree'leri

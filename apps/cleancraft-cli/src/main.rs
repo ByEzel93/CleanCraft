@@ -237,6 +237,17 @@ fn list_startup(found: &Startup) {
     }
 }
 
+/// What My Clutter is about.
+const CLUTTER: [Category; 7] = [
+    Category::LargeFiles,
+    Category::OldDownloads,
+    Category::Screenshots,
+    Category::Projects,
+    Category::Worktrees,
+    Category::SimilarPhotos,
+    Category::Duplicates,
+];
+
 fn list_protection(report: &Report, found: &Protection) {
     match found.checked {
         Some(files) => println!("{files} files compared with the malware rules of macOS"),
@@ -251,7 +262,7 @@ fn list_protection(report: &Report, found: &Protection) {
                 let entries = entries.map(|n| format!("{n} entries, ")).unwrap_or_default();
                 println!("   · {:<14}{trace:<10?}{entries}{profiles} profiles, {}{state}", browser.name, human(item.usage.bytes));
             }
-            Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_)) | None => {}
+            Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_) | About::WorkingCopy { .. }) | None => {}
         }
     }
     println!("App permissions  {}", found.grants.len());
@@ -314,7 +325,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Command::Scan { top, json } => {
             let mut report = scan(&places, &machine, &walker, &prefs);
             ignored.hide(&mut report);
-            let own = [Category::LargeFiles, Category::OldDownloads, Category::Projects, Category::DiskMap, Category::SimilarPhotos];
+            let own = CLUTTER.into_iter().chain([Category::DiskMap]).filter(|c| *c != Category::Duplicates).collect::<Vec<_>>();
             let here: Vec<_> = Category::ALL.into_iter().filter(|c| !own.contains(c)).collect();
             if json {
                 println!("{:#}", as_json(&report, &here));
@@ -327,12 +338,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let folder = folder.map_or(Ok(home), |f| f.canonicalize())?;
             let mut report = scan_clutter(&places, &folder, &machine, &walker);
             ignored.hide(&mut report);
-            let here = [Category::LargeFiles, Category::OldDownloads, Category::Projects, Category::SimilarPhotos, Category::Duplicates];
             if json {
-                println!("{:#}", as_json(&report, &here));
+                println!("{:#}", as_json(&report, &CLUTTER));
                 return Ok(());
             }
-            list(&report, &here, top);
+            list(&report, &CLUTTER, top);
             println!("took {:.2?}", start.elapsed());
         }
         Command::Apps { updates, top, json } => {

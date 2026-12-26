@@ -19,6 +19,7 @@ use crate::twins::{self, Twin};
 use crate::undo::Thrown;
 use crate::updates::Update;
 use crate::walk::{Entry, Kind, Usage, Walker, list_dir, other_disks};
+use crate::worktrees;
 use cleancraft_core::apps::Holds;
 use cleancraft_core::startup::Task;
 use cleancraft_core::{Base, CHROMIUM_CACHES, Category, Pick, RULES, Rule, Safety, is_apple, is_kept_cache};
@@ -78,7 +79,9 @@ impl Item {
     pub fn removable(&self) -> bool {
         match self.category {
             _ if self.goes_for_good() => !self.in_use,
-            Category::BrowserData | Category::LocalCopies | Category::AppExtras | Category::OldVersions | Category::Projects => !self.in_use,
+            Category::BrowserData | Category::LocalCopies | Category::AppExtras | Category::OldVersions | Category::Projects | Category::Worktrees => {
+                !self.in_use
+            }
             // It is stopped first.
             Category::Threats => true,
             Category::CloudFiles => !self.is_guarded(),
@@ -585,6 +588,8 @@ pub(crate) fn clean_and_run(mut items: Vec<Item>, tasks: &[Task], machine: &Mach
             out.failed.push((item, RemoveError::InUse));
         } else if alone {
             out.failed.push((item, RemoveError::LastCopy));
+        } else if item.category == Category::Worktrees && !worktrees::is_spare(&item) {
+            out.failed.push((item, RemoveError::Changed));
         } else {
             if item.category == Category::Threats {
                 threats::stop(&item);

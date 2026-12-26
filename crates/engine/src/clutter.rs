@@ -10,10 +10,12 @@ use crate::protection::About;
 use crate::remove::FileId;
 use crate::twins::{self, Loose, Twin};
 use crate::walk::{Kind, Usage, Walker, list_dir};
-use cleancraft_core::clutter::{APP_FOLDERS, CLOSED_FOLDERS, Ground, LARGE, OPEN_FOLDERS, ground, is_closed, is_part, is_picture};
+use crate::worktrees;
+use cleancraft_core::clutter::{APP_FOLDERS, CLOSED_FOLDERS, Ground, LARGE, OPEN_FOLDERS, ground, is_closed, is_part, is_picture, is_screenshot, is_seen};
 use cleancraft_core::{Category, Safety};
 use rayon::prelude::*;
 use std::collections::BTreeSet;
+use std::ffi::CStr;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -161,12 +163,13 @@ impl Scan<'_> {
         twins.into_par_iter().filter_map(item).collect()
     }
 
-    fn similar(&self, pictures: Vec<(PathBuf, u64)>, album: &dyn Album) -> Vec<Item> {
+    /// Pictures that look like a better one, and all screenshots in Photos.
+    fn similar(&self, pictures: Vec<(PathBuf, u64)>, album: &dyn Album) -> (Vec<Item>, Vec<Item>) {
         let (alike, assets) = photos::find(pictures, album, self.machine, &self.walker.progress);
         let usage = |a: &Asset| Usage { bytes: a.bytes, files: 1, newest: a.made, ..Usage::default() };
         let item = |Alike { path, picture, kept, kept_picture, flaw }| {
             let mut item = match assets.get(&path) {
-                Some(asset) => self.pictured(asset, usage(asset)),
+                Some(asset) => pictured(asset, Category::SimilarPhotos, usage(asset)),
                 None => {
                     let usage = self.measure(&path)?;
                     self.item(path, Category::SimilarPhotos, usage)?
@@ -180,25 +183,21 @@ impl Scan<'_> {
             item.parts = flaw.map(|flaw| Box::new(Parts { about: Some(About::Shot(flaw)), ..Parts::default() }));
             Some(item)
         };
-        alike.into_iter().filter_map(item).collect()
+        let shots = assets.values().filter(|a| a.screenshot && !a.loved && a.bytes > 0);
+        let shot = |a: &Asset| Item { last_used: Some(a.made), ..pictured(a, Category::Screenshots, usage(a)) };
+        let shots = shots.map(shot).collect();
+        (alike.into_iter().filter_map(item).collect(), shots)
     }
 
-    /// A picture in the Photos app.
-    fn pictured(&self, asset: &Asset, usage: Usage) -> Item {
-        Item {
-            label: asset.path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-            root: asset.path.parent().unwrap_or(&asset.path).to_path_buf(),
-            path: asset.path.clone(),
-            category: Category::SimilarPhotos,
-            safety: Safety::Review,
-            in_use: false,
-            usage,
-            id: asset.id,
-            kept: None,
-            last_used: None,
-            picture: None,
-            parts: None,
-        }
+    /// Pictures and films of the screen, by the note macOS keeps at them or by their name. In a folder that came as a
+    /// download they are a part of it.
+    fn shots(&self, files: &[Found], downloads: &Path, listed: &Listed) -> Vec<Item> {
+        const NOTE: &CStr = c"com.apple.metadata:kMDItemIsScreenCapture";
+        let is_shot = |f: &Found| f.name().is_some_and(|n| is_screenshot(n) || is_seen(n) && note(&f.path, NOTE).is_some_and(|n| is_yes(&n)));
+        let loose = |f: &Found| f.path.parent() == Some(downloads) || !f.path.starts_with(downloads);
+        let wanted = |f: &&Found| !f.built && loose(f) && !listed.has(&f.path) && is_shot(f);
+        let item = |f: &Found| Some(Item { last_used: Some(f.usage.newest), ..self.item(f.path.clone(), Category::Screenshots, f.usage)? });
+        files.par_iter().filter(wanted).filter_map(item).collect()
     }
 
     /// What lies directly in Downloads, with the app that brought it. Large files have their own list.
@@ -239,13 +238,42 @@ impl Scan<'_> {
     }
 }
 
+/// A picture in the Photos app.
+fn pictured(asset: &Asset, category: Category, usage: Usage) -> Item {
+    Item {
+        label: asset.path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        root: asset.path.parent().unwrap_or(&asset.path).to_path_buf(),
+        path: asset.path.clone(),
+        category,
+        safety: Safety::Review,
+        in_use: false,
+        usage,
+        id: asset.id,
+        kept: None,
+        last_used: None,
+        picture: None,
+        parts: None,
+    }
+}
+
+/// What macOS wrote down at a file under this name.
+fn note(path: &Path, name: &CStr) -> Option<Vec<u8>> {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
+    let mut note = vec![0u8; 512];
+    // SAFETY: both names are NUL-terminated and the length given is that of the buffer.
+    let len = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), note.as_mut_ptr().cast(), note.len(), 0, libc::XATTR_NOFOLLOW) };
+    note.truncate(usize::try_from(len).ok()?);
+    Some(note)
+}
+
+/// Whether a note is a property list that says yes.
+fn is_yes(note: &[u8]) -> bool {
+    plist::Value::from_reader(std::io::Cursor::new(note)).is_ok_and(|v| v.as_boolean() == Some(true))
+}
+
 /// The app that a file came with, from the note macOS keeps at it: marks, time, app and a number.
 fn brought_by(path: &Path) -> Option<String> {
-    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
-    let mut note = [0u8; 512];
-    // SAFETY: the path is NUL-terminated and the length given is that of the buffer.
-    let len = unsafe { libc::getxattr(path.as_ptr(), c"com.apple.quarantine".as_ptr(), note.as_mut_ptr().cast(), note.len(), 0, libc::XATTR_NOFOLLOW) };
-    app_in_note(note.get(..usize::try_from(len).ok()?)?)
+    app_in_note(&note(path, c"com.apple.quarantine")?)
 }
 
 fn app_in_note(note: &[u8]) -> Option<String> {
@@ -277,14 +305,17 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
     }
     // The library belongs to the pictures of the person, not to a folder that merely looks like a home.
     let asks = places.is_real() && scan.home.join("Pictures").starts_with(folder);
+    let mut projects = projects::Found::default();
     let library = || if asks { Library::open(&walker.progress) } else { Default::default() };
     let ((library, access), Files { found: files, blocked }) = std::thread::scope(|s| {
         // The first time macOS asks the person, which takes as long as they take.
         let library = s.spawn(library);
-        scan.builds = projects::find(folder, scan.home, walker);
+        projects = projects::find(folder, scan.home, walker);
+        scan.builds = std::mem::take(&mut projects.builds);
         let files = scan.gather(folder, false);
         (library.join().unwrap_or_default(), files)
     });
+    let worktrees: Vec<PathBuf> = projects.repositories.iter().flat_map(|r| worktrees::of(r)).filter(|w| w.starts_with(folder) && *w != folder).collect();
     (report.photos, report.blocked) = (access, blocked);
     let downloads = scan.home.join("Downloads");
     let downloads = Some(downloads.as_path()).filter(|d| d.starts_with(folder) && real(d));
@@ -295,24 +326,30 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
     progress.expect(photos::steps(files.iter().filter(is_shot).count(), library.len()) + 4);
     let builds = || {
         let found: Vec<Item> = scan.builds.par_iter().filter_map(|p| projects::item(p.clone(), scan.home, machine, walker)).collect();
+        let tops = [projects.repositories.as_slice(), &worktrees].concat();
+        let spare: Vec<Item> = worktrees.par_iter().filter_map(|w| worktrees::item(w.clone(), &tops, machine, walker, crate::now() as i64)).collect();
         progress.step();
-        found
+        (found, spare)
     };
     let copies = || {
         let found = scan.copies(&files, downloads);
         progress.step();
         found
     };
-    let (mut builds, copies) = rayon::join(builds, copies);
+    let ((mut builds, worktrees), copies) = rayon::join(builds, copies);
     let extra: BTreeSet<&Path> = copies.iter().map(|i| i.path.as_path()).collect();
     let is_extra = |path: &Path| path.ancestors().any(|a| extra.contains(a));
-    let similar = scan.similar(files.iter().filter(is_shot).filter(|f| !is_extra(&f.path)).map(|f| (f.path.clone(), f.len)).collect(), &library);
+    let (similar, mut shots) = scan.similar(files.iter().filter(is_shot).filter(|f| !is_extra(&f.path)).map(|f| (f.path.clone(), f.len)).collect(), &library);
 
     let mut listed = Listed::default();
     for item in copies.iter().chain(&similar) {
         listed.items.insert(item.path.clone());
         listed.kept.extend(item.kept.as_ref().map(|k| k.path.clone()));
     }
+    listed.items.extend(worktrees.iter().map(|i| i.path.clone()));
+    shots.retain(|i| !listed.has(&i.path));
+    shots.extend(scan.shots(&files, &scan.home.join("Downloads"), &listed));
+    listed.items.extend(shots.iter().map(|i| i.path.clone()));
     let brought = downloads.map(|d| scan.downloaded(d, &listed)).unwrap_or_default();
     progress.step();
     listed.items.extend(brought.iter().map(|i| i.path.clone()));
@@ -321,7 +358,7 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
 
     // A project in Downloads may go as a whole.
     builds.retain(|i| !listed.has(&i.path));
-    report.items = [copies, similar, brought, large, builds].concat();
+    report.items = [copies, similar, shots, brought, large, builds, worktrees].concat();
     report.blocked.sort();
     report.items.sort_by(|a, b| b.usage.bytes.cmp(&a.usage.bytes).then(a.path.cmp(&b.path)));
     report
