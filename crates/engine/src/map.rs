@@ -261,6 +261,17 @@ impl Map {
         (at.shape != Shape::Rest).then_some(path)
     }
 
+    /// The numbers from the first folder on the map down to what is at `path`.
+    pub fn way(&self, path: &Path) -> Option<Vec<usize>> {
+        let mut at = &self.root;
+        let names = path.strip_prefix(&self.folder).ok()?.components();
+        let step = |part: Component| {
+            at = at.children.iter().find(|c| c.shape != Shape::Rest && part.as_os_str() == c.name.as_str())?;
+            Some(at.tag)
+        };
+        names.map(step).collect()
+    }
+
     fn find(&self, path: &Path) -> Option<&Node> {
         path.strip_prefix(&self.folder).ok()?.components().try_fold(&self.root, |at, part| match part {
             Component::Normal(name) => at.children.iter().find(|c| c.shape != Shape::Rest && name == c.name.as_str()),
@@ -323,6 +334,20 @@ fn take(at: &mut Node, names: &[&str]) -> Option<(u64, u64)> {
     at.bytes = at.bytes.saturating_sub(gone.0);
     at.files = at.files.saturating_sub(gone.1);
     Some(gone)
+}
+
+#[cfg(test)]
+impl Node {
+    pub(crate) fn for_tests(name: &str, shape: Shape, bytes: u64, children: Vec<Self>, id: FileId) -> Self {
+        Self { bytes, children, ..node(name.to_owned(), shape, id) }
+    }
+}
+
+#[cfg(test)]
+impl Map {
+    pub(crate) fn for_tests(home: &Path, root: Node) -> Self {
+        Self { folder: home.to_path_buf(), root, hidden: 0, purgeable: 0, blocked: Vec::new(), home: home.to_path_buf() }
+    }
 }
 
 #[cfg(test)]

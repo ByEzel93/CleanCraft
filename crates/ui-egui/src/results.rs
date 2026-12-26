@@ -12,8 +12,8 @@ use cleancraft_core::startup::{Starts, Task};
 use cleancraft_core::tabs::{Fate, host};
 use cleancraft_core::{Category, Safety};
 use cleancraft_engine::{
-    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape, Startup, Tab,
-    Tabs, Take, Update, Work, is_in_photos,
+    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Growth, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape,
+    Startup, Tab, Tabs, Take, Update, Work, is_in_photos,
 };
 use egui::load::SizedTexture;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -482,6 +482,26 @@ pub fn map(map: &Map, home: &Path) -> Node {
         root = Node::folder(root.name, root.children).system();
     }
     root
+}
+
+/// What grew since an earlier look at the same place. `None` if nothing did.
+pub fn grown(growth: &Growth, map: &Map, home: &Path, now: u64) -> Option<buton3d::pages::Grown> {
+    let size = buton3d::pages::size_text;
+    let row = |g: &cleancraft_engine::Grown| {
+        let place = short(g.path.parent().unwrap_or(home), home);
+        let by = if g.is_new { fill("New: {}", &[&size(g.by)]) } else { format!("+{}", size(g.by)) };
+        Some(buton3d::pages::GrownRow {
+            name: g.path.file_name()?.to_string_lossy().into_owned(),
+            note: format!("{by} · {place}"),
+            folder: g.path.is_dir(),
+            way: map.way(&g.path)?,
+        })
+    };
+    let rows: Vec<_> = growth.all.iter().filter_map(row).collect();
+    let all: u64 = growth.all.iter().map(|g| g.by).sum();
+    let when = ago(now.saturating_sub(growth.since) as i64);
+    let (button, title) = (format!("{} · +{}", tr("What Grew"), size(all)), fill("Since the last look ({})", &[&when]));
+    (!rows.is_empty()).then_some(buton3d::pages::Grown { button, title, rows })
 }
 
 /// How long ago a moment was, in whole days, months or years.
