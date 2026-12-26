@@ -26,6 +26,7 @@ const TURKISH: &[(&str, [&str; 2])] = &[
     ("Çöp Sepeti'ni", ["Geri Dönüşüm Kutusu'nu", "Çöp Sepeti'ni"]),
     ("Çöp Sepeti", ["Geri Dönüşüm Kutusu", "Çöp Sepeti"]),
     ("Çöp'ü", ["Geri Dönüşüm Kutusu'nu", "Çöp'ü"]),
+    ("sepette", ["kutuda", "sepette"]),
     ("sepeti boşalt", ["kutuyu boşalt", "sepeti boşalt"]),
     ("Sepeti boşalt", ["Kutuyu boşalt", "Sepeti boşalt"]),
     ("macOS'tan", ["Windows'tan", "Linux'tan"]),

@@ -11,8 +11,8 @@ use crate::programs::Program;
 use crate::progress::{Mark, Progress};
 use crate::protection::{Malware, malware};
 use crate::remove::{
-    FileId, Handover, RemoveError, bins, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash,
-    trash,
+    Barrier, FileId, Handover, RemoveError, barrier, bins, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash,
+    move_to_trash, trash,
 };
 use crate::startup::{self, Chore, Tuned, Work};
 use crate::sys;
@@ -305,6 +305,11 @@ fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Wal
         Pick::Attachments if judge::is_untouched(&path) => Safety::Safe,
         _ => rule.safety,
     };
+    // What can't go isn't offered, and what needs the password says so.
+    let barrier = if rule.category == Category::Trash { barrier(&path, id.dev) } else { Barrier::None };
+    let closed = barrier == Barrier::Closed || (rule.category == Category::Trash && usage.held > 0);
+    let safety = if closed { Safety::Review } else { safety };
+    let guarded = barrier == Barrier::Password || (everyones && !apps::can_move(&path));
     let in_use = root.busy || machine.runs(&name) || machine.uses(&path);
     let mut item = Item {
         in_use,
@@ -317,7 +322,7 @@ fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Wal
         kept: None,
         last_used: None,
         picture: None,
-        parts: (everyones && !apps::can_move(&path)).then(|| Box::new(Parts { guarded: true, ..Parts::default() })),
+        parts: guarded.then(|| Box::new(Parts { guarded, ..Parts::default() })),
         path,
     };
     if item.in_use && item.goes_while_open() {
@@ -649,6 +654,8 @@ pub(crate) fn clean_and_run(mut items: Vec<Item>, tasks: &[Task], machine: &Mach
                     Ok(bytes) => out.moved.push(Item { usage: Usage { bytes, ..item.usage }, ..item }),
                     Err(e) => out.failed.push((item, e)),
                 },
+                // An app that belongs to the administrator is still theirs in the Trash.
+                Category::Trash if item.needs_password() => guarded.push(item),
                 _ if item.goes_for_good() => match delete(&item, machine, progress) {
                     Ok(()) => out.moved.push(item),
                     Err(e) => out.failed.push((item, e)),
