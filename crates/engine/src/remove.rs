@@ -176,6 +176,7 @@ pub(crate) fn delete_from_trash(path: &Path, root: &Path, expected: FileId) -> R
         return Err(RemoveError::OutsideRoot);
     }
     check(path, root, expected)?;
+    own::may_empty(path, root)?;
     if !path.symlink_metadata().map_err(told)?.is_dir() {
         std::fs::remove_file(path).map_err(told)?;
         own::forget_note(path);
