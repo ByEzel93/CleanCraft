@@ -241,7 +241,7 @@ fn folders(places: &Places, look: Look) -> Vec<(PathBuf, usize)> {
         all.extend(opened(Path::new("/Volumes")).filter(|p| !p.is_symlink() && is_local_disk(p)));
     }
     // A link leads somewhere else, and what lies in another one of these would be gone through twice.
-    all.retain(|f| f.canonicalize().is_ok_and(|real| real == *f));
+    all.retain(|f| crate::sys::real(f).is_ok_and(|real| real == *f));
     all.sort();
     all.dedup_by(|inner, outer| inner.starts_with(outer));
     // What works in the temporary folder puts itself at the top. Below are other people's builds and unpacked files.

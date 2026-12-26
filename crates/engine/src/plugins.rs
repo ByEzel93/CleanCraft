@@ -35,7 +35,7 @@ fn found(places: &Places) -> Vec<(PathBuf, PathBuf)> {
         for (folder, endings) in FOLDERS {
             let folder = library.join(folder);
             // A link leads somewhere else.
-            if !folder.canonicalize().is_ok_and(|real| real == folder) {
+            if !crate::sys::real(&folder).is_ok_and(|real| real == folder) {
                 continue;
             }
             let fits = |p: &PathBuf| p.extension().is_some_and(|x| endings.iter().any(|e| x.eq_ignore_ascii_case(e))) && !p.is_symlink();

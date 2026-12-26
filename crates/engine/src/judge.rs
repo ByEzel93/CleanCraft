@@ -41,7 +41,7 @@ pub fn is_untouched(path: &Path) -> bool {
 
 /// Older than the version that `link` starts. Without a working link nobody knows which one is needed.
 pub fn is_old_version(path: &Path, link: &Path) -> bool {
-    let Ok(active) = link.canonicalize() else { return false };
+    let Ok(active) = crate::sys::real(link) else { return false };
     let born = |p: &Path| p.symlink_metadata().and_then(|m| m.created()).ok();
     let older = matches!((born(path), born(&active)), (Some(this), Some(active)) if this < active);
     older && !active.starts_with(path)
@@ -51,7 +51,7 @@ pub fn is_old_version(path: &Path, link: &Path) -> bool {
 /// it by that link too.
 pub fn is_old_keg(path: &Path) -> bool {
     let link = || Some(path.ancestors().nth(3)?.join("opt").join(path.parent()?.file_name()?));
-    link().is_some_and(|link| link.canonicalize().is_ok_and(|active| active.parent() == path.parent()) && is_old_version(path, &link))
+    link().is_some_and(|link| crate::sys::real(&link).is_ok_and(|active| active.parent() == path.parent()) && is_old_version(path, &link))
 }
 
 /// A folder of an extension that the editor put on its list of those to delete, because it has a newer version or the

@@ -22,7 +22,7 @@ pub(crate) fn profiles(browser: &Browser, home: &Path) -> Vec<PathBuf> {
         Family::Chromium => std::iter::once(folder.clone()).chain(opened(&folder)).filter(|p| p.join("Preferences").is_file()).collect(),
         Family::Firefox => opened(&folder.join("Profiles")).filter(|p| p.is_dir()).collect(),
     };
-    all.retain(|p| p.canonicalize().is_ok_and(|real| real == *p));
+    all.retain(|p| crate::sys::real(p).is_ok_and(|real| real == *p));
     all
 }
 

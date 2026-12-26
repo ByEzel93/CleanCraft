@@ -208,7 +208,7 @@ pub(crate) fn app_paths(places: &Places) -> Vec<(PathBuf, PathBuf)> {
     let mut found = Vec::new();
     for folder in places.app_folders() {
         // The folder itself may not be a link to somewhere else.
-        if folder.canonicalize().is_ok_and(|real| real == folder) {
+        if crate::sys::real(&folder).is_ok_and(|real| real == folder) {
             let mut paths = Vec::new();
             bundles(&folder, 1, &mut paths);
             found.extend(paths.into_iter().map(|p| (p, folder.clone())));
@@ -254,7 +254,7 @@ fn shelves(home: &Path) -> (Vec<(&'static Shelf, String, PathBuf)>, Vec<PathBuf>
     let (mut found, mut blocked) = (Vec::new(), Vec::new());
     for shelf in SHELVES {
         let folder = home.join(shelf.folder);
-        if folder.canonicalize().is_ok_and(|real| real != folder) {
+        if crate::sys::real(&folder).is_ok_and(|real| real != folder) {
             continue;
         }
         let mut paths = Vec::new();
@@ -507,7 +507,7 @@ fn belongings(places: &Places, apps: &[App], known: &Known, shelves: &[(&'static
         for shelf in SHELVES.iter().filter(|s| s.named) {
             let root = places.home.join(shelf.folder).join(maker);
             let fits = |p: &PathBuf| p.is_dir() && !p.is_symlink() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| is_maker_entry(entry, n));
-            if root.canonicalize().is_ok_and(|real| real == root) {
+            if crate::sys::real(&root).is_ok_and(|real| real == root) {
                 with.extend(opened(&root).filter(fits).map(|path| Found { path, root: root.clone(), holds: shelf.holds }));
             }
         }

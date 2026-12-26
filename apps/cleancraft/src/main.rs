@@ -318,15 +318,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_min_inner_size(size)
         .with_visible(!args.background)
         .with_active(own_home && args.screenshot.is_none() && !args.background);
-    let mut options = eframe::NativeOptions { viewport, ..Default::default() };
-    #[cfg(target_os = "macos")]
-    if !own_home || args.screenshot.is_some() || args.background {
-        // Trying it out or taking a picture must not pull the person out of what they are doing.
-        options.event_loop_builder = Some(Box::new(|builder| {
-            use egui_winit::winit::platform::macos::EventLoopBuilderExtMacOS;
-            builder.with_activate_ignoring_other_apps(false);
-        }));
-    }
+    // Trying it out or taking a picture must not pull the person out of what they are doing.
+    let quiet = !own_home || args.screenshot.is_some() || args.background;
+    let options = eframe::NativeOptions { viewport, event_loop_builder: quiet.then(look::stay_behind).flatten(), ..Default::default() };
     eframe::run_native(
         "CleanCraft",
         options,

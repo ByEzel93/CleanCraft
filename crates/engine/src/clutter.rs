@@ -290,7 +290,7 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
     let mut scan = Scan { home: &places.home, machine, walker, builds: BTreeSet::new() };
     let mut report = Report::default();
     // A folder that can't be resolved for lack of permission is kept, so that listing it reports it.
-    let real = |folder: &Path| folder.canonicalize().map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == folder);
+    let real = |folder: &Path| crate::sys::real(folder).map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == folder);
     if !folder.starts_with(scan.home) || !real(folder) {
         return report;
     }

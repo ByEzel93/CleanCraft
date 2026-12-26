@@ -687,7 +687,9 @@ impl Shell {
 
     /// Lets the Disk Map start with the whole disk instead of the home folder.
     pub fn map_the_disk(&mut self) {
-        self.start_map_at(0);
+        if Page::DiskMap.ready() {
+            self.start_map_at(0);
+        }
     }
 
     fn start_map_at(&mut self, nth: usize) {

@@ -40,10 +40,10 @@ fn git(top: &Path, args: &[&str]) -> Option<String> {
 /// The folder in which git keeps its notes about the working copy at `top`. `None` when the two don't belong together.
 fn notes(top: &Path) -> Option<PathBuf> {
     let pointer = top.join(".git");
-    let notes = top.join(fs::read_to_string(&pointer).ok()?.strip_prefix("gitdir:")?.trim()).canonicalize().ok()?;
-    let back = notes.join(fs::read_to_string(notes.join("gitdir")).ok()?.trim()).canonicalize().ok()?;
+    let notes = crate::sys::real(&top.join(fs::read_to_string(&pointer).ok()?.strip_prefix("gitdir:")?.trim())).ok()?;
+    let back = crate::sys::real(&notes.join(fs::read_to_string(notes.join("gitdir")).ok()?.trim())).ok()?;
     let is_second = notes.parent()?.file_name()? == "worktrees";
-    (is_second && back == pointer.canonicalize().ok()?).then_some(notes)
+    (is_second && back == crate::sys::real(&pointer).ok()?).then_some(notes)
 }
 
 /// The name of its branch, or the start of the commit it is at, if git keeps that commit without this working copy.
@@ -80,7 +80,7 @@ fn overlooked(top: &Path) -> Option<Vec<String>> {
 /// The working copies of the repository at `top`, as far as they still exist.
 pub(crate) fn of(top: &Path) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(top.join(".git/worktrees")) else { return Vec::new() };
-    let place = |entry: PathBuf| entry.join(fs::read_to_string(entry.join("gitdir")).ok()?.trim()).parent()?.canonicalize().ok();
+    let place = |entry: PathBuf| crate::sys::real(entry.join(fs::read_to_string(entry.join("gitdir")).ok()?.trim()).parent()?).ok();
     entries.flatten().filter_map(|e| place(e.path())).collect()
 }
 

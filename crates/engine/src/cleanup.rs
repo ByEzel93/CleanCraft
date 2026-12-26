@@ -200,7 +200,7 @@ fn roots(rule: &'static Rule, base: &Path, blocked: &mut Vec<PathBuf>) -> Vec<(P
         found = next;
     }
     // A place that can't be resolved for lack of permission is kept, so that listing it reports it.
-    found.retain(|(path, _)| path.canonicalize().map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == *path));
+    found.retain(|(path, _)| crate::sys::real(path).map_or_else(|e| e.kind() == ErrorKind::PermissionDenied, |real| real == *path));
     found
 }
 
@@ -317,7 +317,7 @@ fn look(root: &Root, path: PathBuf, home: &Path, machine: &Machine, walker: &Wal
 /// The extra copies in Downloads. A folder may be one somebody works in, so a person decides about those.
 fn extras(places: &Places, machine: &Machine, walker: &Walker, blocked: &mut Vec<PathBuf>) -> Vec<Item> {
     let root = places.home.join("Downloads");
-    if root.canonicalize().is_ok_and(|real| real != root) {
+    if crate::sys::real(&root).is_ok_and(|real| real != root) {
         return Vec::new();
     }
     let found = twins::find(&root, machine, &walker.progress).unwrap_or_else(|e| {
@@ -407,7 +407,7 @@ fn other_trashes(rule: &'static Rule) -> Vec<(Root, Vec<PathBuf>)> {
     let look = |disk: PathBuf| {
         let path = disk.join(".Trashes").join(sys::user().to_string());
         // Not somebody else's place by way of a link.
-        path.canonicalize().ok().filter(|real| *real == path)?;
+        crate::sys::real(&path).ok().filter(|real| *real == path)?;
         let mut paths = Vec::new();
         list_dir(&path, |e| {
             if wanted(rule.pick, &e) {

@@ -663,7 +663,7 @@ impl Session {
             }
             Command::LookIn(Part::Map, folder) => {
                 // A disk's name in /Volumes can be a link to it.
-                if let Ok(folder) = folder.canonicalize() {
+                if let Ok(folder) = crate::sys::real(&folder) {
                     self.top = folder;
                 }
             }

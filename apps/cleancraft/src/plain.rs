@@ -32,7 +32,7 @@ pub mod folder {
 /// Only macOS lets an app keep the keyboard to itself.
 pub mod keys {
     #[derive(Default)]
-    pub struct Keys;
+    pub struct Keys(());
 
     impl Keys {
         pub fn lock(&mut self, _: bool) {}
@@ -53,6 +53,11 @@ pub mod look {
 
     pub fn wants_calm() -> bool {
         false
+    }
+
+    /// Whether a window comes to the front is up to the desktop.
+    pub fn stay_behind() -> Option<eframe::EventLoopBuilderHook> {
+        None
     }
 
     pub fn accent() -> Option<[f32; 3]> {
@@ -121,7 +126,7 @@ pub mod overhang {
     }
 
     #[derive(Default)]
-    pub struct Overhang;
+    pub struct Overhang(());
 
     impl Overhang {
         pub fn show(&mut self, _: &Context, _: &eframe::Frame, _: Option<&Face>, _: &FontId) -> bool {
@@ -132,7 +137,7 @@ pub mod overhang {
 
 pub mod shade {
     #[derive(Default)]
-    pub struct Shade;
+    pub struct Shade(());
 
     impl Shade {
         pub fn draw(&mut self, _: bool) {}

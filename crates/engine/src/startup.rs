@@ -292,7 +292,7 @@ fn recipes(folder: &Path) -> Vec<(PathBuf, Recipe)> {
 }
 
 pub(crate) fn all_recipes(folder: &Path) -> Vec<(PathBuf, Recipe)> {
-    if folder.canonicalize().is_ok_and(|real| real != folder) {
+    if crate::sys::real(folder).is_ok_and(|real| real != folder) {
         return Vec::new();
     }
     let files = opened(folder).filter(|p| p.extension().is_some_and(|x| x == "plist") && !p.is_symlink());
