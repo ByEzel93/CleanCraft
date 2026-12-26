@@ -273,6 +273,8 @@ pub(crate) fn row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> It
             Some(Holds::Settings) => tr("Settings"),
             Some(Holds::Data) | None => tr("App data"),
         },
+        // Somebody can try it, but nothing is promised.
+        (false, Safety::Review) if item.category == Category::Trash => tr("macOS or a lock holds on to it"),
         (false, Safety::Review) if item.removable() => tr("Check first"),
         _ => "",
     };

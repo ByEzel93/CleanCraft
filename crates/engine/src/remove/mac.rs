@@ -1,5 +1,5 @@
 //! How macOS throws things away, and what only a Mac has: purgeable space, pictures in Photos, copies of cloud files.
-use super::{FileId, RemoveError, check, told};
+use super::{Barrier, FileId, RemoveError, check, told};
 use crate::album;
 use crate::drives;
 use crate::progress::Progress;
@@ -70,16 +70,49 @@ pub(super) fn may_ask_for(root: &Path) -> bool {
         || home.is_some_and(|h| root.starts_with(h))
 }
 
+/// Whether somebody else's folder lets this person take things out of it.
+fn is_open_to_all(folder: &Path, meta: &std::fs::Metadata) -> bool {
+    meta.permissions().mode() & u32::from(libc::S_ISVTX) == 0 && crate::sys::may_change(folder)
+}
+
+/// What keeps `user` from deleting something. A file only needs the folder it lies in.
+pub(super) fn barrier(top: &Path, disk: u64, user: u32) -> Barrier {
+    // macOS answers this way about folders it keeps from everybody, while a folder of somebody else is just forbidden.
+    let is_closed = |e: &io::Error| e.raw_os_error() == Some(libc::EPERM);
+    let mut end = Barrier::None;
+    let mut next = vec![top.to_path_buf()];
+    while let Some(folder) = next.pop() {
+        let meta = match folder.symlink_metadata() {
+            Ok(meta) if meta.dev() == disk => meta,
+            Err(e) if !is_closed(&e) => continue,
+            _ => return Barrier::Closed,
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        if meta.uid() != user && !is_open_to_all(&folder, &meta) {
+            end = Barrier::Password;
+        }
+        match std::fs::read_dir(&folder) {
+            Ok(inside) => next.extend(inside.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path())),
+            Err(e) if is_closed(&e) => return Barrier::Closed,
+            Err(_) => {}
+        }
+    }
+    end
+}
+
 /// Some tools take the right to change their folders from everybody, which also keeps what is in them from going.
 pub(super) fn open_folders(top: &Path, disk: u64) -> Result<(), RemoveError> {
     let mut next = vec![top.to_path_buf()];
     while let Some(folder) = next.pop() {
         let meta = folder.symlink_metadata().map_err(told)?;
-        if meta.dev() != disk || meta.uid() != crate::sys::user() {
+        let mine = meta.uid() == crate::sys::user();
+        if meta.dev() != disk || !(mine || is_open_to_all(&folder, &meta)) {
             return Err(RemoveError::NotAllowed);
         }
         let mode = meta.permissions().mode();
-        if mode & 0o700 != 0o700 {
+        if mine && mode & 0o700 != 0o700 {
             std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode | 0o700)).map_err(told)?;
         }
         let inside = std::fs::read_dir(&folder).map_err(told)?.flatten();

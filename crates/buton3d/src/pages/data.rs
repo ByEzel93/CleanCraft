@@ -232,6 +232,8 @@ pub struct Group {
     pub headline: Headline,
     /// Özet kartı büyükken yazanlar: taranırken ve çalışırken.
     pub busy: [String; 2],
+    /// İş bitince özet kartındaki "tamamlandı"nın yanına yazılan.
+    pub after: String,
     /// Sonuç kartında türlerin yerine satırların kendi simgeleri görünür (uygulamalar).
     pub faces: bool,
 }
@@ -296,6 +298,7 @@ impl Group {
             manager: String::new(),
             headline: Headline::default(),
             busy: Default::default(),
+            after: String::new(),
             faces: false,
         }
     }
