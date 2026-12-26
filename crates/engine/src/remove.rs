@@ -14,7 +14,6 @@ use crate::machine::ask_long;
 use crate::progress::Progress;
 use crate::walk::Walker;
 use block2::{Block, RcBlock};
-use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 use objc2_photos::{PHAssetChangeRequest, PHPhotoLibrary, PHPhotosError};
@@ -438,7 +437,6 @@ unsafe extern "C" {
         queue: *const c_void,
         end: &Block<dyn Fn(u8, u64, *mut AnyObject)>,
     );
-    fn CSDiskSpaceCancelRecovery(operation: *const AnyObject);
     fn dispatch_get_global_queue(class: isize, flags: usize) -> *const c_void;
 }
 
@@ -452,35 +450,33 @@ pub(crate) fn purgeable() -> u64 {
 /// Asks macOS to give up what it calls purgeable, and says how much room that made. macOS chooses what goes. It may do
 /// nothing it would have to ask a person about, so the snapshots of Time Machine stay.
 pub(crate) fn free_purgeable(progress: &Progress) -> u64 {
+    recover(Path::new("/"), purgeable(), progress)
+}
+
+/// Has macOS make `more` room on the disk at `root`.
+fn recover(root: &Path, more: u64, progress: &Progress) -> u64 {
     const NO_QUESTIONS: c_int = 1;
     const LONGEST: Duration = Duration::from_secs(10 * 60);
-    let root = Path::new("/");
     let free = || crate::walk::free_space(root).unwrap_or_default();
     let before = free();
-    let disk = NSURL::fileURLWithPath(&NSString::from_str("/"));
+    let disk = NSURL::fileURLWithPath(&NSString::from_str(&root.to_string_lossy()));
     let (send, receive) = channel();
     let end = RcBlock::new(move |_: u8, _: u64, _: *mut AnyObject| {
         // Nobody listens any more once it took too long.
         let _ = send.send(());
     });
-    let mut operation = std::ptr::null_mut();
     // SAFETY: the arguments are the ones Apple documents. The function copies the block, and it keeps its own hold on
-    // the disk. The number of the operation is handed over, which `Retained` releases.
-    let operation = unsafe {
+    // the disk. It could also name the operation, to cancel it. Apple's header says that the caller has to release that
+    // name, but the function has already done so itself, and it uses the name once more after calling the block. Who
+    // follows the header ends the program, so it isn't asked for.
+    unsafe {
         let queue = dispatch_get_global_queue(0, 0);
-        CSDiskSpaceStartRecovery(&raw const *disk, before.saturating_add(purgeable()), NO_QUESTIONS, &raw mut operation, queue, &end);
-        Retained::from_raw(operation)
-    };
+        CSDiskSpaceStartRecovery(&raw const *disk, before.saturating_add(more), NO_QUESTIONS, std::ptr::null_mut(), queue, &end);
+    }
     let start = Instant::now();
-    let mut stopping = false;
     while receive.recv_timeout(Duration::from_millis(200)) == Err(RecvTimeoutError::Timeout) {
-        let late = start.elapsed() > LONGEST;
-        if let Some(operation) = operation.as_ref().filter(|_| !stopping && (late || progress.is_stopped())) {
-            // SAFETY: it is the number macOS gave out above.
-            unsafe { CSDiskSpaceCancelRecovery(&raw const **operation) };
-            stopping = true;
-        }
-        if start.elapsed() > LONGEST + Duration::from_secs(30) {
+        // What macOS has begun it brings to an end by itself.
+        if progress.is_stopped() || start.elapsed() > LONGEST {
             break;
         }
     }
@@ -569,10 +565,26 @@ pub fn leave_in_cloud(path: &Path, root: &Path, expected: FileId) -> Result<(), 
 mod tests {
     use super::*;
 
-    /// Only asks. Nothing in the tests may start the recovery itself.
+    /// Only asks. Nothing in the tests may start the recovery on a real disk.
     #[test]
     fn macos_guesses_what_it_could_give_up() {
         assert!(purgeable() < crate::walk::used_space(Path::new("/")).unwrap());
+    }
+
+    /// On a small disk image, where there is nothing to give up. macOS still uses what it was given after it has said
+    /// that it is done, so this once ended the whole program.
+    #[test]
+    fn asking_for_room_ends_well_every_time() {
+        let t = tempfile::tempdir().unwrap();
+        let base = t.path().canonicalize().unwrap();
+        let (image, disk) = (base.join("small.dmg"), base.join("disk"));
+        let run = |args: &[&str]| assert!(std::process::Command::new("/usr/bin/hdiutil").args(args).status().unwrap().success());
+        run(&["create", "-quiet", "-size", "5m", "-fs", "HFS+", "-volname", "Small", image.to_str().unwrap()]);
+        run(&["attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", disk.to_str().unwrap(), image.to_str().unwrap()]);
+        for _ in 0..20 {
+            recover(&disk, 1 << 20, &Progress::default());
+        }
+        run(&["detach", "-quiet", "-force", disk.to_str().unwrap()]);
     }
     use std::fs;
     use std::os::unix::fs::symlink;
