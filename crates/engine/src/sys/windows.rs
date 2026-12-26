@@ -315,7 +315,8 @@ pub(crate) fn parents() -> Vec<(u32, u32)> {
 
 /// Starts a program as a double click does, and gives its process. Windows asks for an administrator if it needs one.
 pub(crate) fn launch(program: &str, words: &str) -> io::Result<u32> {
-    let (program, words) = (wide(Path::new(program)), wide(Path::new(words)));
+    // The words are no path: their `/` has to stay.
+    let (program, words): (_, Vec<u16>) = (wide(Path::new(program)), words.encode_utf16().chain([0]).collect());
     let mut how = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
