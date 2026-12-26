@@ -146,7 +146,14 @@ impl Flow {
         let all = if none { found(g.bytes(), g.items.len()) } else { found(bytes, picked) };
         let cleaned = self.cleaned.iter().find(|c| c.1 == g.name);
         let missed = self.missed.iter().find(|m| m.0 == i).map_or(0, |m| m.1);
-        let over = || if missed > 0 { w.partly.replace("{}", &missed.to_string()) } else { w.finished.to_owned() };
+        // Kart dardır: yapılamayan varsa "tamamlandı" demeye yer kalmaz.
+        let after = Some(&g.after).filter(|a| self.stage == Stage::Done && !a.is_empty());
+        let over = || match (missed, after) {
+            (0, None) => w.finished.to_owned(),
+            (0, Some(after)) => format!("{}, {after}", w.finished),
+            (_, None) => w.partly.replace("{}", &missed.to_string()),
+            (_, Some(after)) => format!("{missed} {}, {after}", w.failed),
+        };
         let (big, small) = match (self.stage, cleaned) {
             _ if g.soon => (w.soon.into(), g.note.clone()),
             (Stage::Done, Some(c)) => (found(c.2, c.3), over()),

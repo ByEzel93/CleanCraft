@@ -362,6 +362,21 @@ fn a_failed_cleanup_says_why_and_counts_nothing() {
     assert!(r.shell.note.is_some());
 }
 
+/// What was deleted for good doesn't wait anywhere, and a task has no files.
+#[test]
+fn the_card_says_what_still_waits_in_the_trash() {
+    let item = |tag, bytes| {
+        let mut i = buton3d::pages::Item::new("x", "", bytes);
+        i.tag = tag;
+        i
+    };
+    let (mut thrown, mut task) = (item(1, 7_000_000), item(2, 9_000_000));
+    (thrown.forever, task.no_file) = (true, true);
+    let group = buton3d::pages::Group::new(Icon::Trash, "A", "", "Clean", vec![item(0, 5_000_000), thrown, task, item(3, 1_000_000)]);
+    assert_eq!(super::waiting(&group, &HashSet::from([0, 1, 2])), "5 MB in the Trash");
+    assert_eq!(super::waiting(&group, &HashSet::from([1, 2])), "");
+}
+
 #[test]
 fn a_finished_cleanup_counts_only_what_moved() {
     let item = |tag, bytes| {
