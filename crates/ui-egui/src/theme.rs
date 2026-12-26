@@ -113,7 +113,7 @@ fn words() -> Words {
         picked: tr("{} selected"),
         info: tr("Get Info"),
         inside: tr("Look inside"),
-        apps_open: tr("These apps are open. If you quit them, their files can go completely too:"),
+        apps_open: tr("These apps are open. Quit them to clean and update them too. Updated ones open again:"),
         quit: tr("Quit"),
         quit_all: tr("Quit All"),
         quitting: tr("quitting…"),

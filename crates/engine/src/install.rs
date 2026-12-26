@@ -2,6 +2,7 @@
 //!
 //! What comes from the network is only used when macOS says that it is signed by the maker of the installed app and
 //! accepts it like any new app. The old version goes to the Trash, so it can be put back.
+use crate::crowd::is_open_at;
 use crate::machine::{Machine, ask, ask_all, ask_long};
 use crate::progress::{Mark, Progress};
 use crate::remove::{Bench, FileId, RemoveError};
@@ -9,12 +10,15 @@ use crate::startup::{Tuned, Work, WorkError};
 use crate::updates::Update;
 use cleancraft_core::versions::compare;
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const LONG: Duration = Duration::from_secs(20 * 60);
+/// How long an app may take to quit.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Where a new version is.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -168,23 +172,40 @@ fn prepare(update: &Update, id: &str, bench: &Path, progress: &Progress) -> Resu
     if newer && fits(&new, &rule, progress) && is_accepted(&new) { Ok(new) } else { Err(WorkError::NotTrusted) }
 }
 
-fn install(update: &Update, machine: &Machine, progress: &Progress) -> Result<(), WorkError> {
+/// Whether the app stays open. One that was asked to quit gets a moment for it.
+fn stays_open(app: &Path, asked: bool, progress: &Progress) -> bool {
+    let end = Instant::now() + if asked { PATIENCE } else { Duration::ZERO };
+    while is_open_at(app) {
+        if Instant::now() >= end || progress.is_stopped() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    false
+}
+
+fn install(update: &Update, asked: bool, progress: &Progress) -> Result<(), WorkError> {
     let app = &update.path;
     let gone = || WorkError::File(RemoveError::Gone);
     let found = FileId::of(app).map_err(|_| gone())?;
     let id = info(app).and_then(|i| text(&i, "CFBundleIdentifier")).ok_or_else(gone)?;
-    if machine.runs(&id) || machine.uses(app) {
+    if stays_open(app, asked, progress) {
         return Err(WorkError::AppIsOpen);
     }
     let folder = tempfile::Builder::new().prefix("CleanCraft-").tempdir().map_err(|_| WorkError::Unfinished)?;
     let new = prepare(update, &id, &folder.path().canonicalize().map_err(|_| WorkError::Unfinished)?, progress)?;
     let bench = Bench::new(app).map_err(WorkError::File)?;
     fs::rename(new, &bench.copy).map_err(|_| WorkError::Unfinished)?;
+    // Loading takes a while, and somebody may have opened it.
+    if is_open_at(app) {
+        return Err(WorkError::AppIsOpen);
+    }
     bench.swap(app, app.parent().ok_or_else(gone)?, found).map_err(WorkError::File)
 }
 
-/// Installs the chosen updates of `known`, one after the other.
-pub(crate) fn all(works: Vec<Work>, known: &[Update], machine: &Machine, progress: &Progress) -> Tuned {
+/// Installs the chosen updates of `known`, one after the other. Apps in `closed` were quit for this, so they open again,
+/// behind the others.
+pub(crate) fn all(works: Vec<Work>, known: &[Update], closed: &HashSet<PathBuf>, progress: &Progress) -> Tuned {
     progress.expect(works.len());
     let mut out = Tuned::default();
     for work in works {
@@ -193,7 +214,12 @@ pub(crate) fn all(works: Vec<Work>, known: &[Update], machine: &Machine, progres
         }
         progress.work_on(Mark::Work(work.clone()));
         let update = known.iter().find(|u| work == Work::Update(u.path.clone()));
-        match update.map_or(Err(WorkError::File(RemoveError::Gone)), |u| install(u, machine, progress)) {
+        let asked = update.filter(|u| closed.contains(&u.path));
+        let end = update.map_or(Err(WorkError::File(RemoveError::Gone)), |u| install(u, asked.is_some(), progress));
+        if let Some(app) = asked.and_then(|u| u.path.to_str()).filter(|a| !is_open_at(Path::new(a))) {
+            let _ = ask("/usr/bin/open", &["-g", app]);
+        }
+        match end {
             Ok(()) => out.done.push(work.clone()),
             Err(_) if progress.is_stopped() => break,
             Err(why) => out.failed.push((work.clone(), why)),

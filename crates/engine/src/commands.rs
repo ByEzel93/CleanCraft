@@ -365,6 +365,8 @@ pub struct Session {
     /// Where the Disk Map starts.
     top: PathBuf,
     last_clean: Option<LastClean>,
+    /// Apps that were asked to quit since the last scan. Updated ones open again.
+    closed: HashSet<PathBuf>,
     /// The time that cleanups get which belong together.
     begun: Option<u64>,
     undo: Undo,
@@ -413,6 +415,7 @@ impl Session {
             tuned: None,
             ran: Tuned::default(),
             last_clean: None,
+            closed: HashSet::new(),
             begun: None,
             undo: Undo::load(&home),
             restored: None,
@@ -577,7 +580,7 @@ impl Session {
         }
         let items: Vec<&Item> = self.report(part).items.iter().filter(|i| paths.contains(&i.path)).collect();
         let update = |app: &OpenApp| self.report(part).updates.iter().any(|u| u.can_install() && u.path == app.path && paths.contains(&u.path));
-        OpenApp::all().into_iter().filter(|app| update(app) || app.blocks(&items, &self.home)).collect()
+        OpenApp::running().into_iter().filter(|(docked, app)| update(app) || app.blocks(*docked, &items, &self.home)).map(|(_, app)| app).collect()
     }
 
     pub fn dispatch(&mut self, command: Command) {
@@ -608,7 +611,9 @@ impl Session {
             Command::Fold(part, path) if !busy => self.results_mut(part).fold(&path),
             Command::LookInto(..) | Command::Fold(..) => {}
             Command::Quit(apps) => {
+                let open = OpenApp::running();
                 for app in apps {
+                    self.closed.extend(open.iter().filter(|(_, a)| a.process == app).map(|(_, a)| a.path.clone()));
                     OpenApp::quit(app);
                 }
             }
@@ -1099,11 +1104,12 @@ impl Session {
         let mut updates = self.apps.report.updates.clone();
         let known: HashSet<PathBuf> = updates.iter().map(|u| u.path.clone()).collect();
         updates.extend(self.care.report.updates.iter().filter(|u| !known.contains(&u.path)).cloned());
+        let closed = std::mem::take(&mut self.closed);
         let (newer, works): (Vec<Work>, Vec<Work>) = works.into_iter().partition(|w| matches!(w, Work::Update(_)));
         self.run(move || {
             let places = Places::of(home);
             let machine = Machine::now(&places);
-            let mut out = install::all(newer, &updates, &machine, &walker.progress);
+            let mut out = install::all(newer, &updates, &closed, &walker.progress);
             let tuned = startup::tune(works, &found, &places, &machine, &question, &walker.progress, history::now() as i64);
             for part in [ran, tuned] {
                 out.done.extend(part.done);
