@@ -329,7 +329,7 @@ impl Shell {
             session,
             style: theme::style(),
             place: Place::Edge,
-            page: Page::default(),
+            page: Page::first(),
             flows,
             tools,
             goals,

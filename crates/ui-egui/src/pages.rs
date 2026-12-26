@@ -105,6 +105,11 @@ impl Page {
             && (MAC || matches!(self, Self::Cleanup | Self::Performance | Self::Applications | Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity))
     }
 
+    /// The page CleanCraft opens with: nobody should be met by one that can't do anything yet.
+    pub fn first() -> Self {
+        [Self::SmartCare, Self::Cleanup].into_iter().find(|page| page.ready()).unwrap_or_default()
+    }
+
     /// Whose scan the page shows. The others have none.
     pub fn part(self) -> Option<Part> {
         match self {
