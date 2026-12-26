@@ -39,7 +39,10 @@ jobs:
       - name: Tools
         run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends desktop-file-utils squashfs-tools xvfb mesa-vulkan-drivers libgl1-mesa-dri
       - name: Build
-        run: scripts/package-linux.sh
+        # What was kept from an earlier run may hold the packages of another version.
+        run: |
+          rm -rf target/dist target/pictures
+          scripts/package-linux.sh
       - name: Open each one
         run: |
           python3 scripts/demo-home.py "$RUNNER_TEMP/demo"
@@ -79,7 +82,10 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Build
-        run: scripts/package-windows.sh
+        # What was kept from an earlier run may hold the packages of another version.
+        run: |
+          rm -rf target/dist target/pictures
+          scripts/package-windows.sh
       - name: Open it
         run: |
           python scripts/demo-home.py "$RUNNER_TEMP/demo"
