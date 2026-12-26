@@ -192,6 +192,70 @@ pub fn is_picture(file: &str) -> bool {
     ends_in(file, PICTURES)
 }
 
+/// How programs call a picture or a film of the screen, in small plain letters. A date or a number follows.
+const SHOTS: &[&str] = &[
+    // macOS, in the languages most people use it in.
+    "screenshot",
+    "screen shot",
+    "screen recording",
+    "ekran resmi",
+    "ekran goruntusu",
+    "ekran kaydi",
+    "bildschirmfoto",
+    "bildschirmaufnahme",
+    "capture d’ecran",
+    "capture d'ecran",
+    "enregistrement de l’ecran",
+    "captura de pantalla",
+    "grabacion de pantalla",
+    "schermata",
+    "registrazione schermo",
+    "captura de tela",
+    "gravacao de tela",
+    "schermafbeelding",
+    "schermopname",
+    "skarmavbild",
+    "снимок экрана",
+    "запись экрана",
+    "スクリーンショット",
+    "画面収録",
+    "截屏",
+    "录屏",
+    "截圖",
+    // Phones, simulators and other tools.
+    "simulator screenshot",
+    "simulator screen recording",
+    "rpreplay_final",
+    "cleanshot",
+    "shottr",
+    "snapzy",
+    "xnapper",
+    "scr-",
+];
+
+/// Whether a file is named like a picture or a film of the screen.
+pub fn is_screenshot(file: &str) -> bool {
+    // An accent is either a part of its letter or a sign of its own after it.
+    let plain = |c: char| match c {
+        'á' | 'ã' | 'ä' | 'å' => 'a',
+        'ç' => 'c',
+        'é' => 'e',
+        'ı' => 'i',
+        'ó' | 'ö' => 'o',
+        'ü' => 'u',
+        c => c,
+    };
+    let is_sign = |c: &char| ('\u{300}'..='\u{36f}').contains(c);
+    let name: String = file.to_lowercase().chars().filter(|c| !is_sign(c)).map(plain).collect();
+    let told = |shot: &str| name.strip_prefix(shot).is_some_and(|rest| rest.contains(|c: char| c.is_ascii_digit()));
+    is_seen(file) && SHOTS.iter().any(|s| told(s))
+}
+
+/// A picture or a film.
+pub fn is_seen(file: &str) -> bool {
+    matches!(FileKind::of(file), FileKind::Pictures | FileKind::Videos)
+}
+
 /// Part of a program or a web page rather than something a person keeps. So is a file whose name says nothing.
 pub fn is_part(file: &str) -> bool {
     ends_in(file, PARTS) || file.rsplit_once('.').is_none_or(|(stem, _)| stem.is_empty())
@@ -224,6 +288,20 @@ mod tests {
         assert!(is_closed(".config") && is_closed("Photos Library.photoslibrary") && is_closed("Notes.APP"));
         assert!(!is_closed("2026 Holiday") && !is_closed("app"));
         assert!(is_picture("a.HEIC") && !is_picture("a.dng") && !is_picture("jpg"));
+        for shot in [
+            "Screenshot 2026-12-26 at 10.00.00.png",
+            "Ekran Resmi 2026-12-26 10.00.00.png",
+            "Ekran Go\u{308}ru\u{308}ntu\u{308}su\u{308} 2026.png",
+            "Ekran Görüntüsü 3.png",
+            "Capture d’écran 2026.png",
+            "CleanShot 2026-12-26.mp4",
+            "SCR-20261226-abcd.png",
+        ] {
+            assert!(is_screenshot(shot), "{shot}");
+        }
+        for other in ["Screenshot design.png", "My Screenshot 1.png", "Screenshot 2026.zip", "Screen.png", "holiday 1.jpg"] {
+            assert!(!is_screenshot(other), "{other}");
+        }
         assert!(is_part("index.php") && is_part("16384") && !is_part("bill.pdf"));
     }
 }

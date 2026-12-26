@@ -73,7 +73,7 @@ fn app_kinds() -> [Kind; 5] {
 }
 
 /// The cards of My Clutter, in the order of [`Category::ALL`] too.
-fn clutter_kinds() -> [Kind; 5] {
+fn clutter_kinds() -> [Kind; 6] {
     [
         Kind {
             icon: Icon::Folder,
@@ -90,10 +90,17 @@ fn clutter_kinds() -> [Kind; 5] {
             found: tr("{} of Downloads Found"),
         },
         Kind {
+            icon: Icon::Camera,
+            name: tr("Screenshots"),
+            note: tr("Pictures and recordings of the screen, also in the Photos app. Smart picks those older than 30 days."),
+            holds: &[Category::Screenshots],
+            found: tr("{} of Screenshots Found"),
+        },
+        Kind {
             icon: Icon::Code,
             name: tr("Project Builds"),
-            note: tr("Packages and builds inside your projects. The project's own tool makes them again, like npm install or cargo build."),
-            holds: &[Category::Projects],
+            note: tr("Packages and builds that the project's own tool makes again, and git worktrees nobody touched for a week. Of those git has everything."),
+            holds: &[Category::Projects, Category::Worktrees],
             found: tr("{} of Project Builds Found"),
         },
         Kind {
@@ -558,7 +565,7 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
             }
             if let Some(used) = item.last_used.filter(|_| !item.in_use) {
                 row.detail = ago(now - used);
-                row.smart = item.category == Category::OldDownloads && now - used > OLD;
+                row.smart = matches!(item.category, Category::OldDownloads | Category::Screenshots) && now - used > OLD;
             }
             let word = match about(item) {
                 Some(About::Brought(by)) => {
@@ -569,6 +576,11 @@ pub fn clutter(report: &Report, home: &Path, now: i64, mut picture: impl FnMut(&
                     let (word, bit) = flaw_text(flaw);
                     row.fits |= 1 << (own + bit);
                     Some(word.to_owned())
+                }
+                Some(About::WorkingCopy { overlooked }) => {
+                    let names = overlooked.iter().take(2).map(String::as_str).collect::<Vec<_>>().join(", ");
+                    let more = if overlooked.len() > 2 { "…" } else { "" };
+                    Some(if names.is_empty() { tr("Git worktree").to_owned() } else { fill("Git worktree, also holds {}", &[&format!("{names}{more}")]) })
                 }
                 _ => None,
             };
@@ -978,7 +990,7 @@ fn guarded_row(tag: usize, item: &cleancraft_engine::Item, home: &Path) -> Item 
             row.detail = if item.in_use { fill("Quit {} first", &[browser.name]) } else { count.unwrap_or_default() };
             row.tip = format!("{loss}\n{}", tip(&item.path, home, &belongings(item.parts.as_deref().unwrap_or(&Parts::default()), home)));
         }
-        Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_)) | None => {}
+        Some(About::Cloud { .. } | About::Shot(_) | About::Brought(_) | About::WorkingCopy { .. }) | None => {}
     }
     row
 }

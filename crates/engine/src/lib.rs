@@ -43,6 +43,7 @@ mod undo;
 mod updates;
 mod vitals;
 mod walk;
+mod worktrees;
 mod wrapped;
 
 pub use album::{Access, is_in_photos};

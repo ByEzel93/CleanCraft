@@ -1094,7 +1094,7 @@ fn threat(item: &Item) -> Option<String> {
         // Of a changed app the name only says who signed it.
         About::Threat { altered: true, .. } => Some(item.label.clone()),
         About::Threat { name, .. } => Some(name.clone()),
-        About::Trace { .. } | About::Cloud { .. } | About::Shot(_) | About::Brought(_) => None,
+        About::Trace { .. } | About::Cloud { .. } | About::Shot(_) | About::Brought(_) | About::WorkingCopy { .. } => None,
     }
 }
 

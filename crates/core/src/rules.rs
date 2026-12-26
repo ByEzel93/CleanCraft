@@ -49,8 +49,12 @@ pub enum Category {
     DiskMap,
     LargeFiles,
     OldDownloads,
+    /// Pictures and films of the screen.
+    Screenshots,
     /// What tools built inside projects and can build again.
     Projects,
+    /// Working copies that git put beside a repository.
+    Worktrees,
     /// After the ones above: by then it is settled whether the picture that stays did stay.
     SimilarPhotos,
     /// Cleaned last, so that one of each is sure to stay.
@@ -58,7 +62,7 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 34] = [
         Self::Threats,
         Self::BrowserData,
         Self::CloudFiles,
@@ -88,7 +92,9 @@ impl Category {
         Self::DiskMap,
         Self::LargeFiles,
         Self::OldDownloads,
+        Self::Screenshots,
         Self::Projects,
+        Self::Worktrees,
         Self::SimilarPhotos,
         Self::Duplicates,
     ];
@@ -112,6 +118,7 @@ impl Category {
             Self::Xcode => "Xcode leftovers",
             Self::DevTools => "Developer tools",
             Self::Projects => "Builds in projects",
+            Self::Worktrees => "Forgotten git worktrees",
             Self::AiTools => "AI tool leftovers",
             Self::AiModels => "Local AI models",
             Self::MailDownloads => "Attachments opened in Mail",
@@ -130,6 +137,7 @@ impl Category {
             Self::PlugIns => "Plug-ins",
             Self::LargeFiles => "Large files",
             Self::OldDownloads => "Downloads",
+            Self::Screenshots => "Screenshots and recordings",
             Self::DiskMap => "Picked on the Disk Map",
             Self::SimilarPhotos => "Similar pictures",
             Self::Duplicates => "Extra copies",
@@ -150,6 +158,7 @@ impl Category {
             Self::Xcode => "xcode",
             Self::DevTools => "dev-tools",
             Self::Projects => "projects",
+            Self::Worktrees => "worktrees",
             Self::AiTools => "ai-tools",
             Self::AiModels => "ai-models",
             Self::MailDownloads => "mail-downloads",
@@ -168,6 +177,7 @@ impl Category {
             Self::PlugIns => "plug-ins",
             Self::LargeFiles => "large-files",
             Self::OldDownloads => "old-downloads",
+            Self::Screenshots => "screenshots",
             Self::DiskMap => "disk-map",
             Self::SimilarPhotos => "similar-photos",
             Self::Duplicates => "duplicates",
