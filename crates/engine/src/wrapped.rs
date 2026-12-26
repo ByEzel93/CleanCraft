@@ -155,10 +155,13 @@ pub(crate) fn in_image<T>(file: &Path, progress: &Progress, see: impl Fn(&Path) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use std::fs;
 
+    #[cfg(target_os = "macos")]
     const LONG: &str = "a-name-that-is-much-longer-than-the-hundred-letters-that-the-head-of-a-file-in-such-a-stream-has-room-for-so-it-comes-first.py";
 
+    #[cfg(target_os = "macos")]
     fn made(folder: &Path) {
         fs::create_dir(folder.join("in")).unwrap();
         for (name, text) in [("run", "#!/bin/sh\necho hello there\n"), (LONG, "print('no mark in front')\n"), ("letter.txt", "nothing that could run\n")] {
@@ -167,10 +170,12 @@ mod tests {
         fs::write(folder.join("in/big"), [&b"#!"[..], &vec![b'x'; 70_000]].concat()).unwrap();
     }
 
+    #[cfg(target_os = "macos")]
     fn run(folder: &Path, program: &str, args: &[&str]) {
         assert!(Command::new(program).args(args).current_dir(folder).stdout(Stdio::null()).status().unwrap().success(), "{args:?}");
     }
 
+    #[cfg(target_os = "macos")]
     fn sizes(file: &Path) -> Vec<usize> {
         let mut seen = Vec::new();
         let end: Option<()> = in_archive(file, &Progress::default(), |bytes| {
@@ -183,6 +188,7 @@ mod tests {
         seen
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn sees_what_can_run_in_an_archive() {
         let t = tempfile::tempdir().unwrap();
@@ -212,6 +218,7 @@ mod tests {
         assert_eq!(number(&[0x80, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1]), Some((2 << 32) + 1));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn looks_into_an_image_and_closes_it() {
         let t = tempfile::tempdir().unwrap();

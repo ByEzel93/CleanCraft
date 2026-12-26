@@ -362,6 +362,7 @@ mod tests {
     use crate::walk::Kind::File;
     use std::fs;
 
+    #[cfg(target_os = "macos")]
     const DAY: i64 = 24 * 60 * 60;
 
     struct Home(Places, #[allow(dead_code)] tempfile::TempDir);
@@ -451,6 +452,7 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn downloads_are_listed_with_the_app_they_came_with() {
         let h = Home::new();

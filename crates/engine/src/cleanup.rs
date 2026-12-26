@@ -818,6 +818,7 @@ mod tests {
         format!("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>{entries}</dict></plist>")
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn simulator_systems_go_only_when_somebody_picks_them() {
         let runtime = |path: &str| crate::machine::Runtime { id: "A".into(), name: "iOS 27.2".into(), path: path.into(), bytes: 5 };
@@ -835,6 +836,7 @@ mod tests {
     }
 
     /// In a home folder of its own, so this never goes near the real Trash.
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_trash_is_emptied_for_good() {
         let h = Home::new();
@@ -1085,6 +1087,7 @@ mod tests {
         h.expect(&Machine::default(), &[("Library/Application Support/MobileSync/Backup/a-old", "Phone a, 2025-01-02", false)]);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn damaged_settings_and_changed_attachments_are_told_apart() {
         let h = Home::new();

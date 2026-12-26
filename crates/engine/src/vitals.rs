@@ -280,6 +280,7 @@ mod tests {
     }
 
     /// Only looks.
+    #[cfg(target_os = "macos")]
     #[test]
     fn this_mac_answers() {
         let home = tempfile::tempdir().unwrap();

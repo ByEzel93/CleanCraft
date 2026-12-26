@@ -329,6 +329,7 @@ mod tests {
         assert_eq!(extras(&["a/1.bin", "c/3.bin", "Downloads/4.bin"]), []);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_clone_is_not_an_extra_copy() {
         let t = tempfile::tempdir().unwrap();

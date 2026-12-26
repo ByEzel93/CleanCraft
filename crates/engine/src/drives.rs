@@ -333,10 +333,12 @@ mod tests {
         path
     }
 
+    #[cfg(target_os = "macos")]
     fn mark(path: &Path, name: &str) {
         assert!(std::process::Command::new("/usr/bin/xattr").args(["-w", name, "1"]).arg(path).status().unwrap().success());
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn finds_the_drives_of_a_home() {
         let (_t, home) = home();
@@ -398,6 +400,7 @@ mod tests {
         assert_eq!(sort(&file(false, large, large), State::default(), false, true), None);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_kept_folder_keeps_its_files() {
         let (_t, home) = home();
@@ -408,6 +411,7 @@ mod tests {
         assert!(is_pinned(&path, &root) && !is_pinned(&path, &home.join("drive/kept/deep")));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn reads_when_a_file_was_opened() {
         let (_t, home) = home();

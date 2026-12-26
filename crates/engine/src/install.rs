@@ -248,8 +248,10 @@ pub(crate) fn all(works: Vec<Work>, known: &[Update], closed: &HashSet<PathBuf>,
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
     use std::process::Command;
 
+    #[cfg(target_os = "macos")]
     fn app(folder: &Path, version: &str) -> PathBuf {
         let app = folder.join("Some App.app");
         fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
@@ -263,11 +265,13 @@ mod tests {
         app
     }
 
+    #[cfg(target_os = "macos")]
     fn run(program: &str, args: &[&str]) {
         let out = Command::new(program).args(args).output().unwrap();
         assert!(out.status.success(), "{program}: {}", String::from_utf8_lossy(&out.stderr));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn every_kind_of_archive_gives_its_app() {
         let dir = tempfile::tempdir().unwrap();
@@ -298,6 +302,7 @@ mod tests {
         assert_eq!(unpack(&base.join("a.zip"), &source, "com.example.missing", &Progress::default()), None);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_signature_that_names_nobody_is_not_enough() {
         let dir = tempfile::tempdir().unwrap();
@@ -305,6 +310,7 @@ mod tests {
         assert!(requirement(Path::new("/System/Applications/Calculator.app")).is_some_and(|r| r.contains("anchor apple")));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn only_newer_versions_for_this_mac_go_in() {
         let dir = tempfile::tempdir().unwrap();

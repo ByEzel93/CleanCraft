@@ -170,7 +170,7 @@ pub fn undo(home: &Path, time: u64, question: &str, progress: &Progress) -> io::
     Ok(restored)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
     use crate::history::Cleaned;

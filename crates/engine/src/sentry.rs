@@ -338,6 +338,7 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn an_app_thrown_away_by_hand_leaves_files() {
         let home = tempfile::tempdir().unwrap();

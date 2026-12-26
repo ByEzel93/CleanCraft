@@ -250,6 +250,13 @@ fn folders(places: &Places, look: Look) -> Vec<(PathBuf, usize)> {
 }
 
 /// The programs of running processes.
+#[cfg(not(target_os = "macos"))]
+fn running() -> Vec<(u32, PathBuf)> {
+    sys::processes().into_iter().filter_map(|(process, _)| Some((process, sys::program_of(process)?))).collect()
+}
+
+/// The programs of running processes.
+#[cfg(target_os = "macos")]
 fn running() -> Vec<(u32, PathBuf)> {
     let text = ask("/bin/ps", &["-axo", "pid=,comm="]).unwrap_or_default().1;
     let read = |line: &str| {
@@ -489,6 +496,7 @@ pub(crate) mod tests {
 
     pub(crate) const BAD: &str = "#!/bin/sh\necho made-up threat for a test\n";
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn finds_threats_that_are_packed() {
         let home = Home::new();
@@ -641,6 +649,7 @@ pub(crate) mod tests {
     }
 
     /// They change with every update, so this says early when they can no longer be read.
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_rules_of_this_mac_can_be_read() {
         let rules = Rules::of_macos().unwrap();

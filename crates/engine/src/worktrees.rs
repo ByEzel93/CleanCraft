@@ -20,6 +20,7 @@ const WEEK: i64 = 7 * 24 * 60 * 60;
 const UNFINISHED: &[&str] = &["locked", "modules", "rebase-merge", "rebase-apply", "sequencer", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"];
 
 /// macOS has a stand-in for git that asks to install the real one, so only a real one is run.
+#[cfg(target_os = "macos")]
 fn program() -> Option<&'static str> {
     static FOUND: OnceLock<Option<&'static str>> = OnceLock::new();
     const PLACES: [&str; 4] = [
@@ -29,6 +30,18 @@ fn program() -> Option<&'static str> {
         "/usr/local/bin/git",
     ];
     *FOUND.get_or_init(|| PLACES.into_iter().find(|p| Path::new(p).exists()))
+}
+
+/// The git that a terminal would run. A folder that isn't named in full could be anywhere.
+#[cfg(not(target_os = "macos"))]
+fn program() -> Option<&'static str> {
+    static FOUND: OnceLock<Option<String>> = OnceLock::new();
+    let find = || {
+        let folders = std::env::var_os("PATH")?;
+        let places = std::env::split_paths(&folders).filter(|f| f.is_absolute()).map(|f| f.join(if cfg!(windows) { "git.exe" } else { "git" }));
+        places.into_iter().find(|p| p.is_file())?.into_os_string().into_string().ok()
+    };
+    FOUND.get_or_init(find).as_deref()
 }
 
 /// Asks git about a working copy. It writes nothing and runs nothing that a repository may have set up.

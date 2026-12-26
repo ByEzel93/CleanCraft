@@ -413,6 +413,7 @@ mod tests {
         assert!(scan(&h.places, Path::new("/usr/share/man"), &Walker::default()).root.children.iter().all(|c| !c.free && !c.opens));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_locked_file_holds_the_folders_around_it() {
         let h = Home::new(&FILES);

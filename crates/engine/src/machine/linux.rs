@@ -78,7 +78,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let [read, written, free] = ["read here", "written", "free"].map(|n| dir.path().join(n));
         for file in [&read, &written, &free] {
-            fs::write(file, "x").unwrap();
+            fs::write(file, "text").unwrap();
         }
         let _reads = fs::File::open(&read).unwrap();
         let _writes = fs::OpenOptions::new().append(true).open(&written).unwrap();

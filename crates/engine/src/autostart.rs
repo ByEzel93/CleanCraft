@@ -48,7 +48,7 @@ pub(crate) fn turn_off(home: &Path) -> Result<(), RemoveError> {
     move_to_trash(&file, file.parent().unwrap_or(home), id).map(drop)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 

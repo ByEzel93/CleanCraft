@@ -440,6 +440,7 @@ fn tell(mut set: Vec<&Shot>, details: &HashMap<PathBuf, Detail>, machine: &Machi
 mod tests {
     use super::*;
     use crate::album::tests::Made;
+    #[cfg(target_os = "macos")]
     use crate::remove::FileId;
     use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -492,6 +493,7 @@ mod tests {
     }
 
     /// Files and pictures in Photos are compared with each other. The heart and the library decide what stays.
+    #[cfg(target_os = "macos")]
     #[test]
     fn pictures_in_photos_are_compared_too() {
         let dir = tempfile::tempdir().unwrap();
@@ -530,6 +532,7 @@ mod tests {
         assert_eq!(got, [["b.heic", "a.heic"], ["export.bmp", "same.heic"], ["large.heic", "loved small.heic"]].map(|p| p.map(str::to_owned)));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_best_of_similar_pictures_stays() {
         let files = [
@@ -549,6 +552,7 @@ mod tests {
     }
 
     /// The same view with something to focus on, once sharp, once from a shaking hand and once in the dark.
+    #[cfg(target_os = "macos")]
     #[test]
     fn the_sharp_one_stays() {
         let (width, height) = (900, 600);

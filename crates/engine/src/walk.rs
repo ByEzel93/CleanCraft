@@ -160,6 +160,7 @@ mod tests {
     }
 
     /// `cp -c` makes clones: files that share their room until one is changed.
+    #[cfg(target_os = "macos")]
     #[test]
     fn clones_are_counted_once() {
         let t = tempfile::tempdir().unwrap();
@@ -173,6 +174,7 @@ mod tests {
         assert_eq!(Walker::default().measure(t.path()).bytes, 2 * one);
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn locked_files_are_noticed() {
         let t = tempfile::tempdir().unwrap();
@@ -189,6 +191,7 @@ mod tests {
         assert_eq!((found, held), (vec![("locked".into(), true), ("open".into(), false)], 1));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn reading_leaves_no_trace() {
         let t = tempfile::tempdir().unwrap();

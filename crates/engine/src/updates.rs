@@ -388,6 +388,7 @@ mod tests {
         <item><sparkle:version>400</sparkle:version><sparkle:minimumSystemVersion>99.0</sparkle:minimumSystemVersion></item>
         <item><enclosure url="https://x/w.exe" sparkle:version="500" sparkle:os="windows"/></item></channel></rss>"#;
 
+    #[cfg(target_os = "macos")]
     fn candidate(name: &str, version: &str, build: &str, source: Source) -> Candidate {
         Candidate { path: format!("/Applications/{name}.app").into(), name: name.into(), version: version.into(), build: build.into(), source }
     }
@@ -457,6 +458,7 @@ mod tests {
         assert_eq!(Hurdle::of(Path::new("/System/Applications/Calculator.app")), Some(Hurdle::Locked));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn only_newer_versions_are_listed() {
         let apps = [
