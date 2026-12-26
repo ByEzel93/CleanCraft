@@ -227,7 +227,7 @@ mod tests {
     fn looks_into_an_image_and_closes_it() {
         let t = tempfile::tempdir().unwrap();
         made(t.path());
-        run(t.path(), "/usr/bin/hdiutil", &["create", "-quiet", "-fs", "HFS+", "-volname", "Made up", "-srcfolder", "in", "a.dmg"]);
+        crate::images::make(t.path(), &["-fs", "HFS+", "-volname", "Made up", "-srcfolder", "in", "a.dmg"]);
         let image = t.path().join("a.dmg");
         let found = in_image(&image, &Progress::default(), |place| place.join("run").is_file().then(|| place.to_path_buf()));
         let place = found.unwrap().unwrap();

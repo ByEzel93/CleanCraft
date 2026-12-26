@@ -579,7 +579,7 @@ mod tests {
         let base = t.path().canonicalize().unwrap();
         let (image, disk) = (base.join("small.dmg"), base.join("disk"));
         let run = |args: &[&str]| assert!(std::process::Command::new("/usr/bin/hdiutil").args(args).status().unwrap().success());
-        run(&["create", "-quiet", "-size", "5m", "-fs", "HFS+", "-volname", "Small", image.to_str().unwrap()]);
+        crate::images::make(&base, &["-size", "5m", "-fs", "HFS+", "-volname", "Small", image.to_str().unwrap()]);
         run(&["attach", "-quiet", "-nobrowse", "-noautoopen", "-mountpoint", disk.to_str().unwrap(), image.to_str().unwrap()]);
         for _ in 0..20 {
             recover(&disk, 1 << 20, &Progress::default());
