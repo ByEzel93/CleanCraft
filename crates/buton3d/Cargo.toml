@@ -1,6 +1,6 @@
 [package]
 name = "buton3d"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2021"
 license.workspace = true
 description = "3D görünümlü butonlar: saf Rust çizim, isteğe bağlı egui bileşenleri"

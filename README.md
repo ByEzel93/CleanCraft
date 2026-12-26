@@ -4,12 +4,13 @@
 
 <br>
 
-[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey?logo=apple)](#build-from-source)
+[![Download](https://img.shields.io/github/v/release/ByEzel93/CleanCraft?label=download&color=b92bd6)](https://github.com/ByEzel93/CleanCraft/releases/latest)
+[![Platform: macOS](https://img.shields.io/badge/platform-macOS-lightgrey?logo=apple)](#install)
 [![Rust 1.95+](https://img.shields.io/badge/rust-1.95%2B-orange?logo=rust)](https://www.rust-lang.org)
 [![Licence: MIT OR Apache-2.0](https://img.shields.io/badge/licence-MIT%20OR%20Apache--2.0-blue)](#license)
 [![Status: early alpha](https://img.shields.io/badge/status-early%20alpha-8a4af0)](#project-status)
 
-[Features](#features) · [Command line](#command-line) · [Build from source](#build-from-source) · [Mechanics](MECHANICS.md) · [Contributing](#contributing)
+[Features](#features) · [Install](#install) · [Command line](#command-line) · [Build from source](#build-from-source) · [Mechanics](MECHANICS.md) · [Contributing](#contributing)
 
 </div>
 
@@ -113,6 +114,16 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 - **Cloud** has macOS ask your own cloud what is in folders you never opened on this Mac.
 - **The speed test** in the menu bar runs macOS's own test, and only when you start it.
 
+## Install
+
+1. Get the disk image from the [latest release](https://github.com/ByEzel93/CleanCraft/releases/latest). It runs on Macs with Apple silicon and with Intel, from macOS 14 on.
+2. Open it and drag CleanCraft onto Applications.
+3. Open CleanCraft. Apple hasn't checked the app (that needs a paid developer account), so macOS blocks it the first time. Go to **System Settings › Privacy & Security**, scroll down and choose **Open Anyway**. You do this once for each version.
+
+For the best results also turn CleanCraft on under **Privacy & Security › Full Disk Access**: macOS hides the Trash, Mail and some other folders without it.
+
+The release also has the command-line tool as a zip, and `SHA256SUMS.txt` to check what you downloaded.
+
 ## Command line
 
 ```sh
@@ -139,7 +150,7 @@ everything.
 
 ## Build from source
 
-There is no ready-made download yet. You need a Mac and [Rust](https://www.rust-lang.org/tools/install); the version the project uses is installed for you.
+You need a Mac and [Rust](https://www.rust-lang.org/tools/install); the version the project uses is installed for you.
 
 ```sh
 git clone https://github.com/ByEzel93/CleanCraft
