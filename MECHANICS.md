@@ -409,7 +409,7 @@ about that only names and texts are known:
 `crates/engine/src/machine.rs` asks before every scan, and again right before a cleanup:
 
 - `lsof`: which files are open and which programs run. An item is in use when anything inside it is open. If the list
-  can't be read, everything counts as in use. What only Spotlight reads isn't: it looks into every new file for a moment. A cache or log that is only read may still go, unless it is a program: who
+  can't be read, everything counts as in use. What only Spotlight or `lsd` reads isn't: they look into every new file or app for a moment. A cache or log that is only read may still go, unless it is a program: who
   reads a file keeps it, even when it is moved. What an app may write to stays.
 - `hdiutil info`: which disk images are mounted.
 - The names, bundle ids and makers of open apps. Chrome's cache is in a folder called `Google`.

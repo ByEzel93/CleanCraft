@@ -67,8 +67,9 @@ pub struct Machine {
     pub(crate) blind: bool,
 }
 
-/// Spotlight's helpers. They look into every new file for a moment, which says nothing about whether somebody needs it.
-const INDEXERS: [&str; 5] = ["mds", "mds_stores", "mdworker", "mdworker_shared", "mdbulkimport"];
+/// Spotlight's helpers, and `lsd`, which notes what each app opens. They look into every new file or app for a moment,
+/// which says nothing about whether somebody needs it.
+const INDEXERS: [&str; 6] = ["mds", "mds_stores", "mdworker", "mdworker_shared", "mdbulkimport", "lsd"];
 
 impl Machine {
     pub fn now(places: &Places) -> Self {
@@ -387,6 +388,11 @@ mod tests {
         // Spotlight looks into a new file, has a part of an app in memory, and writes its own list.
         m.read_files("p7\ncmdworker_shared\nftxt\na \nn/x/part\nf3\nar\nn/x/new\nf4\nau\nn/x/list\np8\nccat\nf3\nar\nn/x/seen\n");
         assert_eq!(["/x/part", "/x/new", "/x/list", "/x/seen"].map(|p| m.uses(Path::new(p))), [true, false, true, true]);
+        // macOS takes note of an app that was just installed. Once the app itself runs, that counts.
+        m.read_files("p9\nclsd\nf5\nar\nn/x/New.app/Contents/Info.plist\n");
+        assert!(!m.uses(Path::new("/x/New.app")));
+        m.read_files("p10\ncNew\nftxt\na \nn/x/New.app/Contents/MacOS/New\n");
+        assert!(m.uses(Path::new("/x/New.app")));
         for (path, open) in [("/a", true), ("/a/b", true), ("/a/b/c d", true), ("/a/b/c", false), ("/a/bb", false), ("/b", false)] {
             assert_eq!(m.uses(Path::new(path)), open, "{path}");
         }
