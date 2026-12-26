@@ -3,7 +3,7 @@
 //! What comes from the network is only used when macOS says that it is signed by the maker of the installed app and
 //! accepts it like any new app. The old version goes to the Trash, so it can be put back.
 use crate::crowd::is_open_at;
-use crate::machine::{Machine, ask, ask_all, ask_long};
+use crate::machine::{ask, ask_all, ask_long};
 use crate::progress::{Mark, Progress};
 use crate::remove::{Bench, FileId, RemoveError};
 use crate::startup::{Tuned, Work, WorkError};
@@ -182,7 +182,7 @@ fn prepare(update: &Update, id: &str, bench: &Path, progress: &Progress) -> Resu
         return Err(WorkError::NotTrusted);
     }
     let new = unpack(&file, bench, id, progress).ok_or(WorkError::Unfinished)?;
-    let newer = info(&new).is_some_and(|new| is_newer(&new, &old, &Machine::system_version()));
+    let newer = info(&new).is_some_and(|new| is_newer(&new, &old, &crate::sys::version()));
     if newer && fits(&new, &rule, progress) && is_accepted(&new) { Ok(new) } else { Err(WorkError::NotTrusted) }
 }
 
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn every_kind_of_archive_gives_its_app() {
         let dir = tempfile::tempdir().unwrap();
-        let base = dir.path().canonicalize().unwrap();
+        let base = crate::sys::real(dir.path()).unwrap();
         let source = base.join("source");
         let labelled = app(&source, "2.0");
         let label = format!("{:0<64}", "4150504C3F3F3F3F");
@@ -349,7 +349,7 @@ mod tests {
             hurdle: None,
         };
         let dir = tempfile::tempdir().unwrap();
-        let new = prepare(&update, &id, &dir.path().canonicalize().unwrap(), &Progress::default());
+        let new = prepare(&update, &id, &crate::sys::real(dir.path()).unwrap(), &Progress::default());
         println!("{new:?}");
         assert!(new.is_ok());
     }

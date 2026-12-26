@@ -10,7 +10,6 @@ use crate::walk::Walker;
 use cleancraft_core::projects::builds;
 use cleancraft_core::{Category, Safety};
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -107,7 +106,7 @@ pub(crate) fn item(top: PathBuf, others: &[PathBuf], machine: &Machine, walker: 
     }
     let notes = notes(&top)?;
     // Every commit and every change of branch is written there.
-    let log = notes.join("logs/HEAD").symlink_metadata().map_or(0, |m| m.mtime());
+    let log = notes.join("logs/HEAD").symlink_metadata().map_or(0, |m| crate::sys::changed(&m));
     let is_old = |last: i64| now - last > WEEK;
     is_old(log).then_some(())?;
     walker.progress.look_at(&top.to_string_lossy());
@@ -147,7 +146,7 @@ mod tests {
     #[test]
     fn only_a_working_copy_that_git_has_everything_of_can_go() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         let shop = home.join("shop");
         fs::create_dir(&shop).unwrap();
         fs::write(shop.join("a.txt"), "a").unwrap();

@@ -48,14 +48,14 @@ pub(crate) fn look(whole: &Item, machine: &Machine, walker: &Walker) -> Vec<Item
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::link as symlink;
     use crate::{Places, Prefs, scan};
     use std::fs;
-    use std::os::unix::fs::symlink;
 
     #[test]
     fn a_folder_is_split_into_what_lies_in_it() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         let cache = home.join("Library/Caches/com.example.a");
         fs::create_dir_all(cache.join("big/deep")).unwrap();
         fs::create_dir_all(cache.join("empty")).unwrap();

@@ -2,7 +2,7 @@
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{MainThreadMarker, MainThreadOnly, class, define_class, msg_send};
-use objc2_app_kit::{NSSound, NSWorkspace};
+use objc2_app_kit::{NSColor, NSColorSpace, NSSound, NSWorkspace};
 use objc2_foundation::{NSInteger, NSString, NSURL};
 use std::cell::RefCell;
 use std::path::Path;
@@ -62,4 +62,10 @@ pub fn chime() {
 /// Whether macOS is set to move less.
 pub fn wants_calm() -> bool {
     NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// The colour that is set for picked things in macOS.
+pub fn accent() -> Option<[f32; 3]> {
+    let color = NSColor::controlAccentColor().colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())?;
+    Some([color.redComponent(), color.greenComponent(), color.blueComponent()].map(|c| c as f32))
 }

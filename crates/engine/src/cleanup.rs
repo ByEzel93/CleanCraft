@@ -10,15 +10,16 @@ use crate::prefs::{Care, Prefs};
 use crate::progress::{Mark, Progress};
 use crate::protection::{Malware, malware};
 use crate::remove::{
-    FileId, Handover, RemoveError, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash,
+    FileId, Handover, RemoveError, delete_from_photos, delete_from_trash, delete_simulator_system, leave_in_cloud, move_loose_to_trash, move_to_trash, trash,
 };
 use crate::startup::{self, Chore, Tuned, Work};
+use crate::sys;
 use crate::thin;
 use crate::threats::{self, Look};
 use crate::twins::{self, Twin};
 use crate::undo::Thrown;
 use crate::updates::Update;
-use crate::walk::{Entry, Kind, Usage, Walker, list_dir, other_disks};
+use crate::walk::{Entry, Kind, Usage, Walker, list_dir};
 use crate::worktrees;
 use cleancraft_core::apps::Holds;
 use cleancraft_core::startup::Task;
@@ -260,8 +261,7 @@ fn judge(root: &Root, path: &Path, home: &Path, machine: &Machine) -> Option<Str
 }
 
 pub(crate) fn usage(path: &Path, meta: &std::fs::Metadata, walker: &Walker) -> Usage {
-    use std::os::unix::fs::MetadataExt;
-    if meta.is_dir() { walker.measure(path) } else { Usage { bytes: meta.blocks() * 512, files: 1, newest: meta.mtime(), ..Usage::default() } }
+    if meta.is_dir() { walker.measure(path) } else { Usage { bytes: sys::room(meta), files: 1, newest: sys::changed(meta), ..Usage::default() } }
 }
 
 /// Measures one candidate. `None` when there is nothing in it to clean.
@@ -405,7 +405,7 @@ fn gather(places: &Places, machine: &Machine, of: impl Fn(Category) -> bool, blo
 /// A person's own Trash on each connected disk, with what lies in it.
 fn other_trashes(rule: &'static Rule) -> Vec<(Root, Vec<PathBuf>)> {
     let look = |disk: PathBuf| {
-        let path = disk.join(".Trashes").join(startup::user().to_string());
+        let path = disk.join(".Trashes").join(sys::user().to_string());
         // Not somebody else's place by way of a link.
         path.canonicalize().ok().filter(|real| *real == path)?;
         let mut paths = Vec::new();
@@ -418,7 +418,7 @@ fn other_trashes(rule: &'static Rule) -> Vec<(Root, Vec<PathBuf>)> {
         let app = disk.file_name().map(|n| n.to_string_lossy().into_owned());
         (!paths.is_empty()).then_some((Root { rule, path, app, busy: false }, paths))
     };
-    other_disks().into_iter().filter_map(look).collect()
+    sys::other_disks().into_iter().filter_map(look).collect()
 }
 
 /// Installers waiting in Downloads and on the Desktop, for the Applications page.
@@ -690,7 +690,7 @@ fn with_password(guarded: Vec<Item>, shared: Vec<(Item, Piece)>, tasks: &[Task],
     let pieces = guarded.iter().flat_map(Item::shared).chain(shared.iter().map(|s| &s.1)).map(|p| (p.path.as_path(), p.root.as_path(), p.id));
     let things: Vec<_> = own.chain(pieces).collect();
     let Some(home) = std::env::home_dir().filter(|_| !things.is_empty() || !tasks.is_empty()) else { return };
-    let plan = Handover::new(&things, &home.join(".Trash"));
+    let plan = Handover::new(&things, &trash(&home));
     let script = startup::script(tasks) + &plan.script;
     // The tasks run first.
     let marks: Vec<Mark> = tasks.iter().map(|t| Mark::Work(Work::Run(*t))).chain(guarded.iter().map(|i| Mark::Item(i.path.clone()))).collect();
@@ -770,8 +770,8 @@ fn take(mut item: Item, mut first_end: Option<Result<PathBuf, RemoveError>>, out
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::link as symlink;
     use std::fs;
-    use std::os::unix::fs::symlink;
 
     struct Home {
         places: Places,
@@ -781,7 +781,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self { places: Places { home: dir.path().canonicalize().unwrap(), user_cache: None }, _dir: dir }
+            Self { places: Places { home: crate::sys::real(dir.path()).unwrap(), user_cache: None, real: false }, _dir: dir }
         }
         fn at(&self, file: &str) -> PathBuf {
             self.places.home.join(file)

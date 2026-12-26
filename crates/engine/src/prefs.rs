@@ -161,7 +161,7 @@ impl Default for Prefs {
 }
 
 fn file(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/CleanCraft/settings.tsv")
+    crate::sys::own_folder(home).join("settings.tsv")
 }
 
 impl Prefs {

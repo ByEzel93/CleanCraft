@@ -1,5 +1,6 @@
 //! L1: scanning, removal and the commands every front end uses.
 mod album;
+#[cfg_attr(not(target_os = "macos"), path = "altered/none.rs")]
 mod altered;
 mod apps;
 mod autostart;
@@ -35,7 +36,9 @@ mod rights;
 mod sentry;
 mod servers;
 mod startup;
+mod sys;
 mod tabs;
+#[cfg_attr(not(target_os = "macos"), path = "thin/none.rs")]
 mod thin;
 mod threats;
 mod tweaks;
@@ -75,6 +78,7 @@ pub use rights::Grant;
 pub use sentry::{Alert, watch};
 pub use servers::Server;
 pub use startup::{Agent, Chore, Login, Service, Startup, Tuned, Work, WorkError, scan as scan_startup, tune};
+pub use sys::{open_file as open, own_folder, real as real_path};
 pub use tabs::{Tab, TabKey, Tabs, scan as scan_tabs};
 pub use threats::Look;
 pub use tweaks::{Tweak, Tweaks};

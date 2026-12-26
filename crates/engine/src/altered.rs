@@ -87,7 +87,7 @@ mod tests {
     #[test]
     fn an_app_signed_by_a_stranger_is_found() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         let apps = home.join("Applications");
         fs::create_dir_all(&apps).unwrap();
         let app = |name: &str| {

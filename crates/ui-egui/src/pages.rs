@@ -99,7 +99,7 @@ impl Page {
 
     /// Whether the work behind the page exists. The others show what is coming and offer nothing to press.
     pub fn ready(self) -> bool {
-        self != Self::Mail
+        self != Self::Mail && (MAC || matches!(self, Self::Tools | Self::Activity))
     }
 
     /// Whose scan the page shows. The others have none.
@@ -414,6 +414,10 @@ fn cleaning(start: Section) -> Section {
         ..start
     }
 }
+
+/// Whether everything is there. On other systems most pages still wait for their rules, and say so.
+/// The tests bring the home folder of a Mac along.
+pub(crate) const MAC: bool = cfg!(any(target_os = "macos", test));
 
 /// Where a tool's button leads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

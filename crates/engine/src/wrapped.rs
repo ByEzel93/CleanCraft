@@ -1,10 +1,10 @@
 //! Looks into archives and disk images. What is in an archive is never written to the disk: it is read as a stream.
 use crate::machine::{ask, ask_all, ask_long};
 use crate::progress::Progress;
+use crate::sys;
 use cleancraft_core::protection::{LARGEST, SMALLEST, can_run, is_script};
 use std::ffi::OsString;
 use std::io::{self, Read};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
@@ -95,18 +95,7 @@ pub(crate) fn in_archive<T>(file: &Path, progress: &Progress, see: impl FnMut(&[
     let mut tool = Command::new("/usr/bin/tar");
     tool.args(["-cf", "-", "--format", "gnutar"]).arg(archive).env("LC_ALL", "en_US.UTF-8");
     tool.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    let alone = || {
-        let limit = libc::rlimit { rlim_cur: SECONDS, rlim_max: SECONDS };
-        // SAFETY: both calls are allowed between fork and exec and touch only the new process. Away from the terminal
-        // it can't ask for a password there, and macOS ends it when it works for too long.
-        unsafe {
-            libc::setsid();
-            libc::setrlimit(libc::RLIMIT_CPU, &raw const limit);
-        }
-        Ok(())
-    };
-    // SAFETY: `alone` neither allocates nor takes a lock.
-    unsafe { tool.pre_exec(alone) };
+    sys::keep_apart(&mut tool, SECONDS);
     let mut tool = tool.spawn().map_err(drop)?;
     let stream = tool.stdout.take().ok_or(())?;
     let found = each_program(io::BufReader::with_capacity(1 << 16, stream), || !progress.is_stopped(), see);

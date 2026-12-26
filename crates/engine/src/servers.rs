@@ -2,6 +2,7 @@
 //! not by a list of ports. Often their terminal was closed long ago.
 use crate::machine::{Places, ask};
 use crate::progress::Progress;
+use crate::sys;
 use cleancraft_core::servers::{Kind, kind, seconds};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -85,15 +86,6 @@ fn read(line: &str) -> Option<Line<'_>> {
     Some(Line { process, parent, age, memory, started: started.join(" "), words: parts.collect() })
 }
 
-/// The file a process runs. What it calls itself may be anything.
-fn program(process: u32) -> Option<String> {
-    let mut path = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
-    // SAFETY: the buffer is as large as said, and macOS writes no more than that.
-    let length = unsafe { libc::proc_pidpath(process.cast_signed(), path.as_mut_ptr().cast(), path.len() as u32) };
-    path.truncate(usize::try_from(length).ok().filter(|n| *n > 0)?);
-    String::from_utf8(path).ok()
-}
-
 fn list(
     home: &Path,
     ports: &BTreeMap<u32, (BTreeSet<u16>, bool)>,
@@ -138,7 +130,7 @@ pub(crate) fn scan(places: &Places, kept: &HashSet<u32>) -> Vec<Server> {
     if !places.is_real() {
         return Vec::new();
     }
-    let user = crate::startup::user().to_string();
+    let user = sys::user().to_string();
     let ask = |program: &str, args: &[&str]| ask(program, args).unwrap_or_default().1;
     let mut ports = listeners(&ask("/usr/sbin/lsof", &["-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-u", &user, "-Fn"]));
     ports.retain(|process, _| !kept.contains(process));
@@ -148,7 +140,7 @@ pub(crate) fn scan(places: &Places, kept: &HashSet<u32>) -> Vec<Server> {
     let numbers = ports.keys().map(u32::to_string).collect::<Vec<_>>().join(",");
     let lines = ask("/bin/ps", &["-ww", "-o", COLUMNS, "-p", &numbers]);
     let places_of = folders(&ask("/usr/sbin/lsof", &["-a", "-d", "cwd", "-p", &numbers, "-Fn"]));
-    list(&places.home, &ports, &lines, &places_of, program)
+    list(&places.home, &ports, &lines, &places_of, |process| Some(sys::program_of(process)?.to_str()?.to_owned()))
 }
 
 /// Whether the server still runs, and not another program with its number.
@@ -165,8 +157,7 @@ pub(crate) fn end(process: u32, found: &[Server], progress: &Progress) -> bool {
     if !is_running(server) {
         return true;
     }
-    // SAFETY: sends a signal to a process of this person that was looked at right before.
-    if unsafe { libc::kill(process.cast_signed(), libc::SIGTERM) } != 0 {
+    if !sys::end(process, false) {
         return !is_running(server);
     }
     let end = Instant::now() + PATIENCE;
@@ -219,7 +210,7 @@ mod tests {
         let line = ask("/bin/ps", &["-ww", "-o", COLUMNS, "-p", &process.to_string()]).unwrap().1;
         let line = read(&line).unwrap();
         assert_eq!((line.process, line.words.as_slice(), line.started.split(' ').count()), (process, &["/bin/sleep", "60"][..], 5));
-        assert_eq!(program(process).as_deref(), Some("/bin/sleep"));
+        assert!(sys::program_of(process).is_some_and(|p| p.ends_with("sleep")));
         let server = |started: &str| Server {
             process,
             kind: Kind::Server("nginx"),

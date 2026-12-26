@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn nothing_strange_takes_its_place() {
         let t = tempfile::tempdir().unwrap();
-        let base = t.path().canonicalize().unwrap();
+        let base = crate::sys::real(t.path()).unwrap();
         let old = app(&base.join("old"), "0.0.3");
         app(&base.join("new"), "0.0.4");
         let image = base.join("a.dmg");

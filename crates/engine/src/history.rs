@@ -21,7 +21,7 @@ pub fn now() -> u64 {
 }
 
 fn file(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/CleanCraft/history.tsv")
+    crate::sys::own_folder(home).join("history.tsv")
 }
 
 fn parse(line: &str) -> Option<Cleaned> {
@@ -44,7 +44,7 @@ pub struct Freed {
 
 /// One line for each cleanup and drive: Unix seconds, the service and bytes.
 fn cloud_file(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/CleanCraft/cloud.tsv")
+    crate::sys::own_folder(home).join("cloud.tsv")
 }
 
 pub fn load_freed(home: &Path) -> Vec<Freed> {
@@ -71,7 +71,7 @@ pub struct Watch {
 
 /// One line for each search and each removed threat: Unix seconds, what happened, and how many files or which threat.
 fn watch_file(home: &Path) -> PathBuf {
-    home.join("Library/Application Support/CleanCraft/protection.tsv")
+    crate::sys::own_folder(home).join("protection.tsv")
 }
 
 pub fn load_watch(home: &Path) -> Watch {

@@ -26,7 +26,7 @@ impl Robot {
             std::fs::write(path, [1; 9000]).unwrap();
         }
         let ctx = egui::Context::default();
-        let shell = Shell::new(&ctx, home.path().canonicalize().unwrap());
+        let shell = Shell::new(&ctx, cleancraft_engine::real_path(home.path()).unwrap());
         let mut robot = Self { ctx, shell, time: 0.0, focused: true, next_frame: Duration::ZERO, _home: home };
         robot.wait(0.5);
         robot
@@ -597,7 +597,7 @@ fn the_disk_map_can_start_anywhere() {
     pick(&mut r, 2);
     assert_eq!(choice(&mut r), (3, "Home Folder".to_owned()));
     assert!(r.shell.asks_for_folder() && !r.shell.asks_for_folder());
-    let folder = other.path().canonicalize().unwrap();
+    let folder = cleancraft_engine::real_path(other.path()).unwrap();
     r.shell.choose_folder(folder.clone());
     r.shell.choose_folder(folder.clone());
     assert_eq!(choice(&mut r), (4, folder.file_name().unwrap().to_string_lossy().into_owned()));
@@ -673,6 +673,7 @@ fn smart_care_asks_before_it_runs_tasks() {
 }
 
 /// Results that miss something say so themselves, with a way to change it.
+#[cfg(unix)]
 #[test]
 fn a_page_says_that_it_may_not_look_everywhere() {
     use std::os::unix::fs::PermissionsExt;
@@ -1161,6 +1162,7 @@ fn tools_open_their_list_and_keep_their_star() {
     assert!(!stars(&r.shell).contains(&true));
 }
 
+#[cfg(unix)]
 #[test]
 fn an_earlier_cleanup_can_be_undone_from_my_activity() {
     use std::os::unix::fs::MetadataExt;
@@ -1176,7 +1178,7 @@ fn an_earlier_cleanup_can_be_undone_from_my_activity() {
         thrown.metadata().unwrap().ino(),
         Category::LargeFiles.key(),
     );
-    let data = home.join("Library/Application Support/CleanCraft");
+    let data = cleancraft_engine::own_folder(&home);
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("undo.plist"), text).unwrap();
     std::fs::write(data.join("history.tsv"), format!("77\t{}\t9000\n", Category::LargeFiles.key())).unwrap();

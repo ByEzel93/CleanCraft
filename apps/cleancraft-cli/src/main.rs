@@ -4,7 +4,8 @@ use cleancraft_core::tabs::Fate;
 use cleancraft_core::{Category, human_size as human};
 use cleancraft_engine::{
     About, Cleaned, Ignored, Item, Look, Machine, Node, Online, Places, Prefs, Progress, Protection, Report, Shape, Startup, Walker, clean, find_drives,
-    growth, load_history, now, remember, scan, scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, undo, undoable, vitals,
+    growth, load_history, now, real_path, remember, scan, scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, undo,
+    undoable, vitals,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -297,16 +298,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let walker = Walker::default();
     let start = Instant::now();
     if let Command::Size { path } = &args.command {
-        let u = walker.measure(&path.canonicalize()?);
+        let u = walker.measure(&real_path(path)?);
         println!("{}  ({} bytes, {} files, {} unreadable)", human(u.bytes), u.bytes, u.files, u.denied);
         println!("took {:.2?}", start.elapsed());
         return Ok(());
     }
 
-    let home = std::env::home_dir().ok_or("no home folder")?.canonicalize()?;
+    let home = real_path(&std::env::home_dir().ok_or("no home folder")?)?;
     let places = Places::of(home.clone());
     if let Command::Map { folder, depth, top } = args.command {
-        let map = scan_map(&places, &folder.map_or_else(|| Ok(home.clone()), |f| f.canonicalize())?, &walker);
+        let map = scan_map(&places, &folder.map_or_else(|| Ok(home.clone()), |f| real_path(&f))?, &walker);
         draw(&map.root, depth, top, 0);
         println!("\n{} in {} files, {} hidden, {} without access", human(map.root.bytes), map.root.files, human(map.hidden), map.blocked.len());
         // Compared with what the app remembered. This look isn't remembered.
@@ -340,7 +341,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{} files, {:.2?}", walker.files_done(), start.elapsed());
         }
         Command::Clutter { folder, top, json } => {
-            let folder = folder.map_or(Ok(home), |f| f.canonicalize())?;
+            let folder = folder.map_or(Ok(home), |f| real_path(&f))?;
             let mut report = scan_clutter(&places, &folder, &machine, &walker);
             ignored.hide(&mut report);
             if json {

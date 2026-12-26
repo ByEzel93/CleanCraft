@@ -3,6 +3,8 @@
 //! own, without a shadow, attached to the main one: macOS then moves, hides and minimises both together.
 use buton3d::pages::{Face, Place, ROUND};
 use buton3d::widgets::RoundButton;
+/// How much clear room a picture of the window has below the page, where the button hangs.
+pub use cleancraft_ui_egui::OVERHANG as BAND;
 use egui::{Color32, Context, FontId, Rect, Stroke, UiBuilder, ViewportBuilder, ViewportId, vec2};
 use egui_winit::winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use objc2::{MainThreadMarker, rc::Retained};

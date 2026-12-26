@@ -214,7 +214,7 @@ mod tests {
     #[test]
     fn adds_up_the_profiles_of_a_browser() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         let chrome = "Library/Application Support/Google/Chrome";
         for profile in ["Default", "Profile 1"] {
             put(&home, &format!("{chrome}/{profile}/Preferences"), 10);
@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn takes_one_kind_out_of_a_database() {
         let t = tempfile::tempdir().unwrap();
-        let places = Places::of(t.path().canonicalize().unwrap());
+        let places = Places::of(crate::sys::real(t.path()).unwrap());
         let brave = places.home.join("Library/Application Support/BraveSoftware/Brave-Browser/Default");
         put(&brave, "Preferences", 10);
         put(&brave, "IndexedDB/https_example.org_0.indexeddb.leveldb/1", 5000);
@@ -301,7 +301,7 @@ mod tests {
     #[test]
     fn an_open_browser_keeps_its_data() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         put(&home, "Library/Safari/History.db", 9000);
         let items = scan(&Places::of(home.clone()), &Machine::default(), &Walker::default());
         assert!(items.len() == 1 && items[0].removable() && !items[0].selected_by_default());

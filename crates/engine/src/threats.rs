@@ -7,8 +7,9 @@ use crate::machine::{Machine, Places, ask, opened};
 use crate::progress::Progress;
 use crate::protection::About;
 use crate::remove::FileId;
-use crate::startup::{Recipe, all_recipes, user};
-use crate::walk::{Kind, Walker, is_local_disk, list_dir};
+use crate::startup::{Recipe, all_recipes};
+use crate::sys::{self, is_local_disk, user};
+use crate::walk::{Kind, Walker, list_dir};
 use crate::wrapped::{in_archive, in_image};
 use boreal::scanner::{ScanParams, ScanResult};
 use boreal::{Compiler, MetadataValue, Scanner};
@@ -19,7 +20,6 @@ use rayon::prelude::*;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::{Hash, Hasher};
 use std::io::{ErrorKind, Read};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
@@ -100,7 +100,7 @@ struct Known {
 impl Known {
     /// Empty when the rules are others than last time.
     fn load(home: &Path, edition: u64) -> Self {
-        let file = home.join("Library/Application Support/CleanCraft/harmless.txt");
+        let file = crate::sys::own_folder(home).join("harmless.txt");
         let text = std::fs::read_to_string(&file).unwrap_or_default();
         let mut lines = text.lines().map(|l| u64::from_str_radix(l, 16).ok());
         let marks = if lines.next().flatten() == Some(edition) { lines.flatten().collect() } else { HashSet::new() };
@@ -108,8 +108,11 @@ impl Known {
     }
 
     fn mark(file: &Path) -> Option<u64> {
-        let m = file.metadata().ok()?;
-        Some(digest(&(m.dev(), m.ino(), m.len(), m.ctime(), m.ctime_nsec())))
+        // What runs may have been started through a link.
+        let file = sys::real(file).ok()?;
+        let (id, m) = (FileId::of(&file).ok()?, file.metadata().ok()?);
+        let (time, part) = sys::touched(&m);
+        Some(digest(&(id.dev, id.ino, m.len(), time, part)))
     }
 
     /// Not being able to write only makes the next search slower.
@@ -277,7 +280,7 @@ pub(crate) fn inside(paths: &[PathBuf], places: &Places, progress: &Progress) ->
         Ok(m) if m.is_dir() => search.files(path, usize::MAX),
         Ok(m) if m.is_file() && m.len() >= SMALLEST && search.opens(path, m.len()) => vec![path.clone()],
         // Whether it is marked as runnable is up to the first bytes.
-        Ok(m) if m.is_file() && (SMALLEST..=LARGEST).contains(&m.len()) && runs(path, m.mode() & 0o111 != 0) => vec![path.clone()],
+        Ok(m) if m.is_file() && (SMALLEST..=LARGEST).contains(&m.len()) && runs(path, sys::is_marked_to_run(&m)) => vec![path.clone()],
         _ => Vec::new(),
     };
     paths.iter().flat_map(files).collect()
@@ -307,8 +310,8 @@ pub(crate) fn gather(places: &Places, look: Look, progress: &Progress) -> (Vec<P
 }
 
 /// Its length and when its content last changed.
-fn length(file: &Path) -> Option<(u64, i64, i64)> {
-    file.metadata().ok().map(|m| (m.len(), m.mtime(), m.mtime_nsec()))
+fn length(file: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
+    file.metadata().ok().map(|m| (m.len(), m.modified().ok()))
 }
 
 /// Compares the files with the rules: the ones that are malware, and what it is called.
@@ -441,14 +444,14 @@ pub(crate) fn stop(item: &Item) {
             let _ = ask("/bin/launchctl", &["bootout", &format!("gui/{}/{label}", user())]);
         }
     }
-    for signal in [libc::SIGTERM, libc::SIGKILL] {
-        let left: Vec<i32> = running().into_iter().filter(|(id, p)| p.starts_with(&item.path) && *id != std::process::id()).map(|r| r.0 as i32).collect();
+    for by_force in [false, true] {
+        let left: Vec<u32> = running().into_iter().filter(|(id, p)| p.starts_with(&item.path) && *id != std::process::id()).map(|r| r.0).collect();
         if left.is_empty() {
             return;
         }
+        // Each was just seen to run a program of the threat.
         for process in left {
-            // SAFETY: plain integers. The process was just seen to run a program of the threat.
-            unsafe { libc::kill(process, signal) };
+            sys::end(process, by_force);
         }
         std::thread::sleep(Duration::from_millis(400));
     }
@@ -469,7 +472,7 @@ pub(crate) mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self(Places::of(dir.path().canonicalize().unwrap()), dir)
+            Self(Places::of(crate::sys::real(dir.path()).unwrap()), dir)
         }
         fn put(&self, file: &str, body: &str) -> PathBuf {
             let path = self.0.home.join(file);
@@ -506,7 +509,7 @@ pub(crate) mod tests {
         assert_eq!(names(Look { images: true, ..Look::default() }), ["bad.dmg"]);
         // A quick search doesn't look at downloads, and what was harmless isn't opened again.
         assert!(names(Look { archives: true, images: true, depth: Depth::Quick, ..Look::default() }).is_empty());
-        let known = fs::read_to_string(home.0.home.join("Library/Application Support/CleanCraft/harmless.txt")).unwrap();
+        let known = fs::read_to_string(crate::sys::own_folder(&home.0.home).join("harmless.txt")).unwrap();
         assert_eq!(known.lines().count(), 2, "the edition of the rules and one harmless archive");
         // The same for an image, although macOS leaves a note at it.
         crate::images::make(&home.0.home.join("Downloads"), &["-size", "1m", "-fs", "HFS+", "-volname", "Fine", "fine.dmg"]);
@@ -613,7 +616,7 @@ pub(crate) mod tests {
     #[test]
     fn an_altered_app_is_shown_but_not_chosen() {
         let home = tempfile::tempdir().unwrap();
-        let places = Places::of(home.path().canonicalize().unwrap());
+        let places = Places::of(crate::sys::real(home.path()).unwrap());
         let [paint, bad] = ["Paint.app", "Bad.app"].map(|name| places.home.join("Applications").join(name));
         for app in [&paint, &bad] {
             std::fs::create_dir_all(app.join("Contents")).unwrap();

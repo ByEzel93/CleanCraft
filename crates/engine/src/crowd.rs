@@ -2,10 +2,13 @@
 //! they can save first or refuse; nothing is ended by force.
 
 use crate::cleanup::Item;
-use crate::install::{info, text};
-use objc2_app_kit::{NSApplicationActivationPolicy, NSPasteboard, NSPasteboardTypeString, NSPerformService, NSRunningApplication, NSWorkspace};
-use objc2_foundation::NSString;
+pub(crate) use own::{front, is_open_at, show_info};
 use std::path::{Path, PathBuf};
+
+#[cfg_attr(target_os = "macos", path = "crowd/mac.rs")]
+#[cfg_attr(target_os = "linux", path = "crowd/linux.rs")]
+#[cfg_attr(windows, path = "crowd/windows.rs")]
+mod own;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenApp {
@@ -26,27 +29,16 @@ impl OpenApp {
     /// Those that are only in the menu bar or in the background too, and whether each is in the Dock. Programs that an
     /// app has inside itself aren't among them, unless they are apps of their own.
     pub(crate) fn running() -> Vec<(bool, Self)> {
-        let own = std::process::id();
-        let apps = NSWorkspace::sharedWorkspace().runningApplications();
-        let app = |app: &NSRunningApplication| {
-            let id = app.bundleIdentifier()?.to_string().to_lowercase();
-            let docked = app.activationPolicy() == NSApplicationActivationPolicy::Regular;
-            let process = app.processIdentifier();
-            if id == "com.apple.finder" || u32::try_from(process).ok()? == own {
-                return None;
-            }
-            Some((docked, Self { process, id, name: app.localizedName()?.to_string(), path: app.bundleURL()?.to_file_path()? }))
-        };
-        apps.iter().filter_map(|a| app(&a)).collect()
+        own::running()
     }
 
-    /// Asks it to quit. False if macOS can't pass that on.
+    /// Asks it to quit. False if the system can't pass that on.
     pub(crate) fn quit(process: i32) -> bool {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(process).is_some_and(|app| app.terminate())
+        own::quit(process)
     }
 
     pub fn is_open(&self) -> bool {
-        NSRunningApplication::runningApplicationWithProcessIdentifier(self.process).is_some_and(|app| !app.isTerminated())
+        own::is_open(self.process)
     }
 
     /// Whether something in the home folder belongs to this app, going by the names of the folders around it.
@@ -65,27 +57,6 @@ impl OpenApp {
     /// itself: nobody knows all that waits in the menu bar.
     pub(crate) fn blocks(&self, docked: bool, items: &[&Item], home: &Path) -> bool {
         items.iter().any(|i| i.path == self.path || (docked && i.in_use && self.owns(&i.path, home)))
-    }
-}
-
-/// Whether the app at this place is open, now. What it keeps running in the background doesn't count: that goes on with
-/// the version it was started from.
-pub(crate) fn is_open_at(app: &Path) -> bool {
-    let Some(id) = info(app).and_then(|i| text(&i, "CFBundleIdentifier")) else { return false };
-    // Unlike the list of all apps, this answer is never an old one.
-    let all = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(&id));
-    all.iter().any(|a| !a.isTerminated() && a.bundleURL().and_then(|u| u.to_file_path()).as_deref() == Some(app))
-}
-
-/// Opens Finder's window with the details of a file. Finder offers this to every app as a service, so macOS doesn't
-/// have to ask whether CleanCraft may control Finder.
-pub(crate) fn show_info(path: &Path) {
-    let board = NSPasteboard::pasteboardWithUniqueName();
-    board.clearContents();
-    // SAFETY: the name of the kind is a constant of AppKit.
-    let kind = unsafe { NSPasteboardTypeString };
-    if board.setString_forType(&NSString::from_str(&path.to_string_lossy()), kind) {
-        NSPerformService(&NSString::from_str("Finder/Show Info"), Some(&board));
     }
 }
 
@@ -117,13 +88,14 @@ mod tests {
     }
 
     /// Makes a small app that stays open in the background, and quits it again.
+    #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "opens an app"]
     fn an_app_without_a_window_is_seen() {
         use std::process::Command;
         use std::time::Duration;
         let t = tempfile::tempdir().unwrap();
-        let app = t.path().canonicalize().unwrap().join("Quiet Try.app");
+        let app = crate::sys::real(t.path()).unwrap().join("Quiet Try.app");
         let run = |program: &str, args: &[&str]| assert!(Command::new(program).args(args).status().unwrap().success(), "{program} {args:?}");
         let path = app.to_str().unwrap();
         run("/usr/bin/osacompile", &["-s", "-o", path, "-e", "on idle", "-e", "return 5", "-e", "end idle"]);

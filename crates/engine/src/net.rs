@@ -3,8 +3,8 @@
 
 use crate::machine::{ask, ask_long};
 use crate::progress::Progress;
+use crate::sys::other_disks;
 use crate::vitals::disk;
-use crate::walk::other_disks;
 use serde_json::Value;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

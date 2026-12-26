@@ -47,7 +47,7 @@ struct Look {
 fn files(home: &Path, start: &Path) -> [PathBuf; 2] {
     // FNV-1a. The standard library's hash may change with the next version of the compiler.
     let number = start.as_os_str().as_encoded_bytes().iter().fold(0xcbf2_9ce4_8422_2325_u64, |n, b| (n ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3));
-    let folder = home.join("Library/Application Support/CleanCraft/sizes");
+    let folder = crate::sys::own_folder(home).join("sizes");
     ["last", "before"].map(|which| folder.join(format!("{number:016x}-{which}.tsv")))
 }
 

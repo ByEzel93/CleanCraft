@@ -79,7 +79,7 @@ mod tests {
     #[test]
     fn plug_ins_of_others_are_listed() {
         let dir = tempfile::tempdir().unwrap();
-        let places = Places::of(dir.path().canonicalize().unwrap());
+        let places = Places::of(crate::sys::real(dir.path()).unwrap());
         let put = |path: &str, id: &str| {
             let file = places.home.join("Library").join(path).join("Contents/Info.plist");
             fs::create_dir_all(file.parent().unwrap()).unwrap();

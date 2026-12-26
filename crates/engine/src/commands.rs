@@ -21,6 +21,7 @@ use crate::protection::{self, About, Protection};
 use crate::remove::RemoveError;
 use crate::renewal::{self, Renewal, Site};
 use crate::startup::{self, Startup, Tuned, Work};
+use crate::sys;
 use crate::tabs::{self, Tabs};
 use crate::threats::Look;
 use crate::tweaks::{self, Tweak, Tweaks};
@@ -31,7 +32,6 @@ use cleancraft_core::startup::Task;
 use cleancraft_core::{Category, Safety};
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
@@ -157,7 +157,7 @@ impl Favour {
     fn worth(self, path: &Path, known: Option<Usage>) -> Option<i64> {
         let (size, time) = match known {
             Some(usage) => (usage.bytes, usage.newest),
-            None => path.symlink_metadata().ok().map(|m| (m.size(), m.mtime()))?,
+            None => path.symlink_metadata().ok().map(|m| (m.len(), sys::changed(&m)))?,
         };
         let size = i64::try_from(size).unwrap_or(i64::MAX);
         Some(match self {
@@ -217,7 +217,7 @@ impl Results {
         let Some(before) = item.kept.clone().filter(|k| k.free) else { return };
         let usage = match (before.usage, before.path.symlink_metadata()) {
             (Some(usage), _) => usage,
-            (None, Ok(meta)) if meta.is_file() => Usage { bytes: meta.blocks() * 512, files: 1, newest: meta.mtime(), ..Usage::default() },
+            (None, Ok(meta)) if meta.is_file() => Usage { bytes: sys::room(&meta), files: 1, newest: sys::changed(&meta), ..Usage::default() },
             // Two equal folders are equally large.
             (None, Ok(_)) => item.usage,
             (None, Err(_)) => return,
@@ -493,7 +493,7 @@ impl Session {
     }
     /// Whether macOS lets this app look into every folder. The Trash is one that needs it.
     pub fn has_disk_access(&self) -> bool {
-        std::fs::read_dir(self.home.join(".Trash")).map_or_else(|e| e.kind() != std::io::ErrorKind::PermissionDenied, |_| true)
+        std::fs::read_dir(crate::remove::trash(&self.home)).map_or_else(|e| e.kind() != std::io::ErrorKind::PermissionDenied, |_| true)
     }
     pub fn prefs(&self) -> &Prefs {
         &self.prefs
@@ -587,10 +587,10 @@ impl Session {
         let busy = matches!(self.phase, Phase::Scanning | Phase::Cleaning);
         match command {
             Command::Stop => self.walker.progress.stop(),
-            Command::Reveal(path) => self.open(&[OsStr::new("-R"), path.as_os_str()]),
+            Command::Reveal(path) => self.note(sys::reveal(&path)),
             Command::Launch(path) => self.open(&[path.as_os_str()]),
             Command::OpenTrash => {
-                let trash = self.home.join(".Trash");
+                let trash = crate::remove::trash(&self.home);
                 self.open(&[trash.as_os_str()]);
             }
             Command::OpenDiskAccess => self.open(&[OsStr::new("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")]),
@@ -814,7 +814,11 @@ impl Session {
     }
 
     fn open(&mut self, args: &[&OsStr]) {
-        if let Err(e) = std::process::Command::new("/usr/bin/open").args(args).status() {
+        self.note(sys::open(args));
+    }
+
+    fn note(&mut self, result: std::io::Result<()>) {
+        if let Err(e) = result {
             self.error = Some(e.to_string());
         }
     }
@@ -1185,7 +1189,7 @@ mod tests {
     #[test]
     fn another_copy_can_stay() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         for file in ["Documents/bill.pdf", "Pictures/bill 2.pdf", "Pictures/bill 3.pdf"] {
             let path = home.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1207,7 +1211,7 @@ mod tests {
     #[test]
     fn one_of_each_stays_whichever_go() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         std::fs::create_dir_all(home.join("Documents")).unwrap();
         for (days, file) in ["bill.pdf", "bill 2.pdf", "bill 3.pdf"].iter().enumerate() {
             let path = home.join("Documents").join(file);
@@ -1234,7 +1238,7 @@ mod tests {
     #[test]
     fn pictures_in_photos_trade_places_with_files() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         let mut s = Session::new(home.clone(), || {});
         let held = |id: &str| crate::album::Asset::place(id, "IMG.HEIC");
         let look = |bytes| Usage { bytes, files: 1, newest: 50, ..Usage::default() };
@@ -1282,7 +1286,7 @@ mod tests {
     #[test]
     fn scan_then_select_through_commands() {
         let t = tempfile::tempdir().unwrap();
-        let home = t.path().canonicalize().unwrap();
+        let home = crate::sys::real(t.path()).unwrap();
         for file in ["Library/Caches/com.example.a/x", ".Trash/old", "Downloads/setup.dmg"] {
             let path = home.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

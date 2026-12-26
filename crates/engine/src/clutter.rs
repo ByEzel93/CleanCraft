@@ -8,6 +8,7 @@ use crate::photos::{self, Alike};
 use crate::projects;
 use crate::protection::About;
 use crate::remove::FileId;
+use crate::sys::note;
 use crate::twins::{self, Loose, Twin};
 use crate::walk::{Kind, Usage, Walker, list_dir};
 use crate::worktrees;
@@ -256,16 +257,6 @@ fn pictured(asset: &Asset, category: Category, usage: Usage) -> Item {
     }
 }
 
-/// What macOS wrote down at a file under this name.
-fn note(path: &Path, name: &CStr) -> Option<Vec<u8>> {
-    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
-    let mut note = vec![0u8; 512];
-    // SAFETY: both names are NUL-terminated and the length given is that of the buffer.
-    let len = unsafe { libc::getxattr(path.as_ptr(), name.as_ptr(), note.as_mut_ptr().cast(), note.len(), 0, libc::XATTR_NOFOLLOW) };
-    note.truncate(usize::try_from(len).ok()?);
-    Some(note)
-}
-
 /// Whether a note is a property list that says yes.
 fn is_yes(note: &[u8]) -> bool {
     plist::Value::from_reader(std::io::Cursor::new(note)).is_ok_and(|v| v.as_boolean() == Some(true))
@@ -367,9 +358,9 @@ pub fn scan(places: &Places, folder: &Path, machine: &Machine, walker: &Walker) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::link as symlink;
     use crate::walk::Kind::File;
     use std::fs;
-    use std::os::unix::fs::symlink;
 
     const DAY: i64 = 24 * 60 * 60;
 
@@ -378,7 +369,7 @@ mod tests {
     impl Home {
         fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
-            Self(Places { home: dir.path().canonicalize().unwrap(), user_cache: None }, dir)
+            Self(Places { home: crate::sys::real(dir.path()).unwrap(), user_cache: None, real: false }, dir)
         }
         fn at(&self, file: &str) -> PathBuf {
             self.0.home.join(file)

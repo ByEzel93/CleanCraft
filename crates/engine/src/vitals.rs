@@ -1,9 +1,9 @@
 //! How this Mac is doing at this moment. Nothing here runs by itself: the numbers are read when somebody looks.
 use crate::machine::ask;
 use crate::net::{self, Device, Drive, Network};
+use crate::sys;
 use crate::walk::Walker;
 use cleancraft_core::alerts::{LOW_DISK, is_hogging, is_nearly_full};
-use objc2_foundation::{NSProcessInfo, NSProcessInfoThermalState};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -145,13 +145,9 @@ fn battery(state: &str, details: &str) -> Option<Battery> {
     Some(Battery { percent, charging: line.contains("; charging"), plugged, health, cycles: detail("\"CycleCount\"") })
 }
 
+/// Free and whole size of the disk that a path is on.
 pub(crate) fn disk(path: &Path) -> Option<(u64, u64)> {
-    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).ok()?;
-    // SAFETY: `statfs` is plain integers and characters, for which zero is valid.
-    let mut disk: libc::statfs = unsafe { std::mem::zeroed() };
-    // SAFETY: `path` is a NUL-terminated string and `disk` a writable `statfs`; both outlive the call.
-    let answered = unsafe { libc::statfs(path.as_ptr(), &raw mut disk) } == 0;
-    answered.then(|| (disk.f_bavail * u64::from(disk.f_bsize), disk.f_blocks * u64::from(disk.f_bsize)))
+    sys::disk_of(path).map(|disk| (disk.free, disk.whole))
 }
 
 /// Reads what `diskutil` says about a disk's watch over itself (S.M.A.R.T.).
@@ -200,7 +196,7 @@ pub fn vitals(home: &Path) -> Vitals {
         let well = s.spawn(disk_is_well);
         let network = s.spawn(Network::now);
         let devices = s.spawn(net::devices);
-        let trash = home.join(".Trash");
+        let trash = crate::remove::trash(home);
         let trash = std::fs::read_dir(&trash).ok().map(|_| Walker::default().measure(&trash).bytes);
 
         let all = eaters(&processes.join().unwrap_or_default());
@@ -210,7 +206,7 @@ pub fn vitals(home: &Path) -> Vitals {
             disk: disk(home),
             well: well.join().ok().flatten(),
             memory: memory.join().ok().flatten(),
-            memory_short: crate::startup::memory_is_short(),
+            memory_short: sys::memory_is_short(),
             load: cores.map(|c| (work / c as f32).clamp(0.0, 100.0) as u8),
             battery: battery(&state.join().unwrap_or_default(), &details.join().unwrap_or_default()),
             awake: started.join().ok().flatten().map(|at| crate::history::now().saturating_sub(at)),
@@ -220,8 +216,8 @@ pub fn vitals(home: &Path) -> Vitals {
             network: network.join().ok().flatten(),
             devices: devices.join().unwrap_or_default(),
             drives: net::drives(),
-            hot: matches!(NSProcessInfo::processInfo().thermalState(), NSProcessInfoThermalState::Serious | NSProcessInfoThermalState::Critical),
-            saver: NSProcessInfo::processInfo().isLowPowerModeEnabled(),
+            hot: sys::is_hot(),
+            saver: sys::is_saving(),
         }
     })
 }

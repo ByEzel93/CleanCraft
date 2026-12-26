@@ -1,5 +1,6 @@
 # The checks AGENTS.md lists, on every push to main and every pull request: formatting, clippy with warnings as errors,
-# and the tests; and cargo-deny on the dependency tree (licences, advisories, sources). Nothing is released here.
+# and the tests, on macOS, Windows and Linux; and cargo-deny on the dependency tree (licences, advisories, sources). Nothing
+# is released here.
 
 name: CI
 
@@ -20,8 +21,12 @@ concurrency:
 
 jobs:
   check:
-    name: Checks (macos-15)
-    runs-on: macos-15
+    name: Checks (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -34,6 +39,27 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
+      # macOS has its own way to draw without a screen; the others show here whether the window opens at all.
+      - name: Picture of the window (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends xvfb mesa-vulkan-drivers libgl1-mesa-dri libxkbcommon-x11-0
+          mkdir -p target/demo
+          xvfb-run -a cargo run --locked -p cleancraft -- --home target/demo --start-page --screenshot target/window.png
+          test -s target/window.png
+      - name: Picture of the window (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force target/demo | Out-Null
+          cargo run --locked -p cleancraft -- --home target/demo --start-page --screenshot target/window.png
+          if (-not (Test-Path target/window.png)) { throw "the window left no picture" }
+      - name: Keep the picture
+        if: runner.os != 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: window-${{ matrix.os }}
+          path: target/window.png
 
   deny:
     name: Dependencies (cargo-deny)

@@ -52,13 +52,13 @@ fn read(homebrew: &Path) -> Vec<Cask> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::link as symlink;
     use std::fs;
-    use std::os::unix::fs::symlink;
 
     #[test]
     fn a_note_without_its_app_is_left_over() {
         let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
+        let root = crate::sys::real(dir.path()).unwrap();
         let app = |name: &str| root.join("Applications").join(name);
         for there in ["Here.app", "One.app"] {
             fs::create_dir_all(app(there)).unwrap();

@@ -1876,7 +1876,7 @@ impl Shell {
             let note = fill("{} is waiting in the Trash.", &[&size_text(trash)]);
             tips.push((Theme::GREEN, Icon::Crate, tr("Empty the Trash").to_owned(), note, Tip::OpenTrash));
         }
-        if ![Part::Care, Part::Cleanup].iter().any(|p| self.paths.contains_key(p)) {
+        if Page::Cleanup.ready() && ![Part::Care, Part::Cleanup].iter().any(|p| self.paths.contains_key(p)) {
             tips.push((Theme::GREEN, Icon::Search, tr("Scan your Mac").to_owned(), tr("See which files you don't need.").to_owned(), Tip::Cleanup));
         }
         if tips.is_empty() {

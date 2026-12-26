@@ -91,7 +91,7 @@ mod tests {
     #[test]
     fn an_image_is_closed_again() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         let (inside, file, name) = (home.join("in"), home.join("small.dmg"), format!("cleancraft-test-{}", std::process::id()));
         std::fs::create_dir(&inside).unwrap();
         std::fs::write(inside.join("x"), "x").unwrap();

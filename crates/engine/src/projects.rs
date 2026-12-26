@@ -100,7 +100,7 @@ fn last_work(project: &Path, notes: Option<&Path>) -> Option<i64> {
         }
     });
     let log = notes.and_then(|n| n.join("logs/HEAD").symlink_metadata().ok());
-    last.max(log.map(|m| std::os::unix::fs::MetadataExt::mtime(&m)))
+    last.max(log.map(|m| crate::sys::changed(&m)))
 }
 
 /// Measures one of the folders that [`find`] found.
@@ -154,7 +154,7 @@ mod tests {
     #[test]
     fn only_what_a_project_can_make_again_is_found() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         let big = 1_500_000;
         // A project, one without its file, the home folder itself, a small one and one inside another.
         for file in ["work/shop/package.json", "work/shop/web/package.json", "package.json", "tiny/package.json", "Library/x/package.json"] {
@@ -182,7 +182,7 @@ mod tests {
     #[test]
     fn what_git_keeps_stays() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
         let project = home.join("work/site");
         put(project.join("package.json"), 10);
         put(project.join("node_modules/a.js"), 1_500_000);

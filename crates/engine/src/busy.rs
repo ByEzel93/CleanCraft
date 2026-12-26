@@ -1,10 +1,9 @@
 //! The open apps that make this Mac slow right now, and asking them to quit. They are asked as with ⌘Q.
-use crate::crowd::OpenApp;
+use crate::crowd::{OpenApp, front};
 use crate::machine::Places;
 use crate::progress::Progress;
 use crate::vitals::{Eater, eaters_now, whole_memory};
 use cleancraft_core::alerts::{is_busy, is_restless};
-use objc2_app_kit::NSWorkspace;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,7 +41,7 @@ pub(crate) fn scan(places: &Places) -> Vec<Busy> {
 
 /// The app behind the others that works the hardest, if it is too hard, and its percent of one core.
 pub(crate) fn restless(eaters: &[Eater]) -> Option<(String, u32)> {
-    let front = NSWorkspace::sharedWorkspace().frontmostApplication().map(|app| app.processIdentifier());
+    let front = front();
     let behind = OpenApp::all().into_iter().filter(|a| Some(a.process) != front).collect();
     let hardest = pair(behind, eaters).filter(|b| is_restless(b.load)).max_by(|a, b| a.load.total_cmp(&b.load))?;
     Some((hardest.app.name, hardest.load as u32))
