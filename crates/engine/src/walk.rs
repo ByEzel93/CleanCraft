@@ -143,7 +143,7 @@ mod tests {
         let outside = tempfile::tempdir().unwrap();
         fs::write(outside.path().join("big"), vec![1u8; 500_000]).unwrap();
         fs::create_dir_all(t.path().join("a/b")).unwrap();
-        fs::write(t.path().join("a/one"), vec![1u8; 10_000]).unwrap();
+        fs::write(t.path().join("a/one"), vec![1u8; 1_100_000]).unwrap();
         fs::write(t.path().join("a/b/çöp"), vec![1u8; 70_000]).unwrap();
         fs::hard_link(t.path().join("a/one"), t.path().join("a/again")).unwrap();
         symlink(outside.path(), t.path().join("escape")).unwrap();
@@ -156,7 +156,7 @@ mod tests {
         let mut lengths = Vec::new();
         list_dir(&t.path().join("a"), |e| lengths.push((e.name.to_owned(), e.len))).unwrap();
         lengths.sort();
-        assert_eq!(lengths, [("again".into(), 10_000), ("b".into(), 0), ("one".into(), 10_000)]);
+        assert_eq!(lengths, [("again".into(), 1_100_000), ("b".into(), 0), ("one".into(), 1_100_000)]);
     }
 
     /// `cp -c` makes clones: files that share their room until one is changed.

@@ -84,7 +84,9 @@ impl Scan<'_> {
         if self.walker.progress.is_stopped() {
             return files;
         }
-        let inside = folder.strip_prefix(self.home).ok().and_then(Path::to_str);
+        let names = folder.strip_prefix(self.home).ok().and_then(|p| p.iter().map(|name| name.to_str()).collect::<Option<Vec<_>>>());
+        let inside = names.map(|names| names.join("/"));
+        let inside = inside.as_deref();
         if inside.is_some_and(|f| CLOSED_FOLDERS.contains(&f)) || self.builds.contains(folder) {
             return files;
         }
@@ -384,7 +386,7 @@ mod tests {
         fn found(&self, folder: &str) -> Vec<(Category, String, bool, String)> {
             let folder = if folder.is_empty() { self.0.home.clone() } else { self.at(folder) };
             let report = scan(&self.0, &folder, &Machine::default(), &Walker::default());
-            let name = |p: &Path| p.strip_prefix(&self.0.home).unwrap().to_str().unwrap().to_owned();
+            let name = |p: &Path| crate::sys::below(&self.0.home, p);
             let kept = |i: &Item| i.kept.as_ref().map(|k| name(&k.path)).unwrap_or_default();
             let mut got: Vec<_> = report.items.iter().map(|i| (i.category, name(&i.path), i.selected_by_default(), kept(i))).collect();
             got.sort();
@@ -480,7 +482,7 @@ mod tests {
 
         // Somebody worked in the folder since.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(20 * DAY as u64);
-        fs::File::open(h.at("Downloads/set/a.txt")).unwrap().set_modified(later).unwrap();
+        crate::sys::date(&h.at("Downloads/set/a.txt"), fs::FileTimes::new().set_modified(later));
         let mut mark = std::process::Command::new("/usr/bin/xattr");
         assert!(
             mark.args(["-w", "com.apple.quarantine", "0083;5f000000;Telegram\\x20Lite;", h.at("Downloads/set").to_str().unwrap()]).status().unwrap().success()

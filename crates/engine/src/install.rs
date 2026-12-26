@@ -320,6 +320,7 @@ mod tests {
         assert!(!is_newer(&new, &old, "11.7"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_wrong_sum_is_noticed() {
         let dir = tempfile::tempdir().unwrap();

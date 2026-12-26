@@ -267,7 +267,7 @@ mod tests {
         }
         /// Name of each extra copy and of the one that stays.
         fn extras(&self, machine: &Machine) -> Vec<(String, String)> {
-            let name = |p: &Path| p.strip_prefix(&self.0).unwrap().to_str().unwrap().to_owned();
+            let name = |p: &Path| crate::sys::below(&self.0, p);
             let mut got: Vec<_> = find(&self.0, machine, &Progress::default()).unwrap().iter().map(|t| (name(&t.path), name(&t.kept))).collect();
             got.sort();
             got
@@ -317,7 +317,7 @@ mod tests {
             let is_fixed = |path: &Path| fixed.iter().any(|n| f.0.join(n) == path);
             let list =
                 paths.iter().map(|path| Loose { path, len: 300_000, modified: 5, spare: path.starts_with(f.0.join("Downloads")), fixed: is_fixed(path) });
-            let name = |p: &Path| p.strip_prefix(&f.0).unwrap().to_str().unwrap().to_owned();
+            let name = |p: &Path| crate::sys::below(&f.0, p);
             let mut got: Vec<_> = files(list, &Machine::default(), &Progress::default()).iter().map(|t| (name(&t.path), name(&t.kept))).collect();
             got.sort();
             got

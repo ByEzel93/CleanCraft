@@ -41,9 +41,9 @@ thread_local! {
     static BUF: RefCell<Vec<u64>> = RefCell::new(vec![0; BUF_LEN / 8]);
 }
 
-/// A text as Windows reads it, with a zero at its end.
+/// A path as Windows reads it, with a zero at its end. Its shell doesn't take `/` between folders.
 pub(crate) fn wide(path: &Path) -> Vec<u16> {
-    path.as_os_str().encode_wide().chain([0]).collect()
+    path.components().collect::<PathBuf>().as_os_str().encode_wide().chain([0]).collect()
 }
 
 /// Opens the thing itself, never what it leads to, and keeps nobody else from using it.

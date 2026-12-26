@@ -170,7 +170,7 @@ pub(crate) fn end(process: u32, found: &[Server], progress: &Progress) -> bool {
     true
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

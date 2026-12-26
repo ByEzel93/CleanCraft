@@ -801,7 +801,7 @@ mod tests {
         fn found(&self, machine: &Machine) -> Vec<(String, String, bool)> {
             let report = self.scan(machine);
             assert!(report.blocked.is_empty());
-            let name = |i: &Item| i.path.strip_prefix(&self.places.home).unwrap().to_str().unwrap().to_owned();
+            let name = |i: &Item| crate::sys::below(&self.places.home, &i.path);
             // What removed apps left has its own tests.
             let items = report.items.iter().filter(|i| i.category != Category::AppLeftovers);
             let mut got: Vec<_> = items.map(|i| (name(i), i.label.clone(), i.selected_by_default())).collect();

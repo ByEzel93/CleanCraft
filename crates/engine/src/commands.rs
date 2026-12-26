@@ -1235,6 +1235,7 @@ mod tests {
     }
 
     /// Pictures in the Photos app have no file, so what the scan saw of them counts.
+    #[cfg(target_os = "macos")]
     #[test]
     fn pictures_in_photos_trade_places_with_files() {
         let t = tempfile::tempdir().unwrap();

@@ -647,7 +647,7 @@ mod tests {
         /// The item with this label: its category, whether it can go, and what goes with it.
         fn found(&self, report: &Report, label: &str) -> (Category, bool, Vec<String>) {
             let item = report.items.iter().find(|i| i.label == label).unwrap();
-            let mut with: Vec<_> = item.with().iter().map(|p| p.path.strip_prefix(&self.0.home).unwrap().to_str().unwrap().to_owned()).collect();
+            let mut with: Vec<_> = item.with().iter().map(|p| crate::sys::below(&self.0.home, &p.path)).collect();
             with.sort();
             (item.category, item.removable(), with)
         }
@@ -800,7 +800,7 @@ mod tests {
         }
         // Folders have dates too.
         for folder in ["HTTPStorages/com.gone.player", "Saved Application State/com.gone.player.savedState"] {
-            fs::File::open(h.at("Library").join(folder)).unwrap().set_modified(SystemTime::now() - Duration::from_secs(90 * DAY as u64)).unwrap();
+            crate::sys::date(&h.at("Library").join(folder), fs::FileTimes::new().set_modified(SystemTime::now() - Duration::from_secs(90 * DAY as u64)));
         }
         let report = h.scan(&Machine::default());
         let mut left: Vec<_> = report

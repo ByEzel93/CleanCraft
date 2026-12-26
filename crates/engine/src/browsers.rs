@@ -202,6 +202,7 @@ mod tests {
         fs::write(path, vec![1; bytes]).unwrap();
     }
 
+    #[cfg(unix)]
     fn found(home: &Path, machine: &Machine) -> Vec<(String, Trace, usize, Option<u64>, bool)> {
         let items = scan(&Places::of(home.to_path_buf()), machine, &Walker::default());
         let tell = |i: Item| match i.parts.unwrap().about {
@@ -211,6 +212,7 @@ mod tests {
         items.into_iter().map(tell).collect()
     }
 
+    #[cfg(unix)]
     #[test]
     fn adds_up_the_profiles_of_a_browser() {
         let t = tempfile::tempdir().unwrap();
@@ -243,6 +245,7 @@ mod tests {
         assert_eq!(found(&home, &machine).iter().map(|f| f.4).collect::<Vec<_>>(), [true, true, true, false]);
     }
 
+    #[cfg(unix)]
     fn sql(file: &Path, text: &str) -> String {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         let (well, answer) = ask("/usr/bin/sqlite3", &[file.to_str().unwrap(), text]).unwrap();
@@ -250,6 +253,7 @@ mod tests {
         answer.trim().to_owned()
     }
 
+    #[cfg(unix)]
     #[test]
     fn takes_one_kind_out_of_a_database() {
         let t = tempfile::tempdir().unwrap();

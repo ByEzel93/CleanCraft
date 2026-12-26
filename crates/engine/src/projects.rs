@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(count(), 1);
         put(home.join("work/.git/index"), 100);
         assert_eq!(count(), 0, "an index nobody can read says nothing");
-        let git = |args: &[&str]| std::process::Command::new("/usr/bin/git").current_dir(home.join("work")).args(args).output().unwrap().status.success();
+        let git = |args: &[&str]| std::process::Command::new("git").current_dir(home.join("work")).args(args).output().unwrap().status.success();
         fs::remove_dir_all(home.join("work/.git")).unwrap();
         assert!(git(&["init", "-q"]) && git(&["add", "site/package.json"]));
         assert_eq!(count(), 1);

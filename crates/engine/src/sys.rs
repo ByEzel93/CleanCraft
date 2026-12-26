@@ -84,6 +84,27 @@ pub(crate) fn read(meta: &Metadata) -> i64 {
 #[cfg(unix)]
 mod unix;
 
+/// A path below `folder` with `/` between its names on every system, for tests.
+#[cfg(test)]
+pub(crate) fn below(folder: &Path, path: &Path) -> String {
+    let names = path.strip_prefix(folder).ok().and_then(|p| p.iter().map(|name| name.to_str()).collect::<Option<Vec<_>>>());
+    names.unwrap_or_else(|| panic!("{} isn't in {}", path.display(), folder.display())).join("/")
+}
+
+/// Gives a file or a folder other dates, for tests. Windows wants to know that they are to be written.
+#[cfg(test)]
+pub(crate) fn date(path: &Path, times: std::fs::FileTimes) {
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES};
+        std::fs::File::options().access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path)
+    };
+    #[cfg(not(windows))]
+    let file = std::fs::File::open(path);
+    file.and_then(|file| file.set_times(times)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+}
+
 /// Makes a link at `at` that leads to `to`, for tests.
 #[cfg(all(test, unix))]
 pub(crate) fn link(to: impl AsRef<Path>, at: impl AsRef<Path>) -> std::io::Result<()> {

@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(target_os = "macos")]
 use cleancraft_core::protection::Depth;
 use cleancraft_engine::Look;
 use egui::{Event as Input, Key, PointerButton, Pos2};
@@ -169,6 +170,7 @@ fn smart_care_shows_extra_copies() {
 }
 
 /// The extra pictures lie under the one that stays, and that one can't be chosen.
+#[cfg(target_os = "macos")]
 #[test]
 fn my_clutter_shows_what_stays_next_to_what_goes() {
     let mut r = Robot::new();
@@ -312,6 +314,7 @@ fn parts_scan_one_after_the_other() {
 }
 
 /// Only the Trash of this test's own home folder is emptied.
+#[cfg(target_os = "macos")]
 #[test]
 fn the_trash_goes_for_good_after_a_clear_question() {
     let mut r = Robot::new();
@@ -673,7 +676,7 @@ fn smart_care_asks_before_it_runs_tasks() {
 }
 
 /// Results that miss something say so themselves, with a way to change it.
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 #[test]
 fn a_page_says_that_it_may_not_look_everywhere() {
     use std::os::unix::fs::PermissionsExt;
@@ -740,6 +743,7 @@ fn steps_add_up() {
 }
 
 /// A folder that merely looks like a home: its own files and lists are shown, nothing of this Mac is.
+#[cfg(target_os = "macos")]
 #[test]
 fn protection_leaves_every_choice_to_the_person() {
     let mut r = Robot::new();
@@ -1162,7 +1166,7 @@ fn tools_open_their_list_and_keep_their_star() {
     assert!(!stars(&r.shell).contains(&true));
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 #[test]
 fn an_earlier_cleanup_can_be_undone_from_my_activity() {
     use std::os::unix::fs::MetadataExt;

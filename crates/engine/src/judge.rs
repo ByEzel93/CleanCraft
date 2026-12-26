@@ -196,6 +196,7 @@ pub fn is_chromium(folder: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use crate::sys::link as symlink;
     use std::time::Duration;
 
@@ -255,7 +256,7 @@ mod tests {
         assert_eq!([0, 6, 8].map(|n| is_given_up(&file, day(n))), [false, false, true]);
         assert!(is_given_up(&folder, day(8)));
         fs::write(folder.join("film"), "still coming").unwrap();
-        fs::File::open(folder.join("film")).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(5 * 24 * 60 * 60)).unwrap();
+        crate::sys::date(&folder.join("film"), fs::FileTimes::new().set_modified(std::time::SystemTime::now() + Duration::from_secs(5 * 24 * 60 * 60)));
         assert!(!is_given_up(&folder, day(8)));
     }
 
@@ -297,6 +298,7 @@ mod tests {
         assert_eq!(npx_tool(dir.path()).as_deref(), Some("cowsay"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_package_keeps_the_version_in_use_and_newer_ones() {
         let dir = tempfile::tempdir().unwrap();

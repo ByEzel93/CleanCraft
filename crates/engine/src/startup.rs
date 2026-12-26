@@ -611,6 +611,7 @@ mod tests {
         assert!(out.done.is_empty() && out.failed.len() == 2 && out.failed.iter().all(|f| f.1 == WorkError::OtherHome));
     }
 
+    #[cfg(unix)]
     #[test]
     fn agents_go_by_their_app() {
         let h = Home::new();
@@ -670,6 +671,7 @@ mod tests {
         assert_eq!(reasons, [WorkError::OtherHome, WorkError::OtherHome, WorkError::OtherHome, WorkError::File(RemoveError::Changed)]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_large_mail_index_is_packed_while_mail_is_closed() {
         let h = Home::new();
@@ -699,6 +701,7 @@ mod tests {
         assert_eq!(last_runs(&h.0.home).get("speed-up-mail"), Some(&999_999_999));
     }
 
+    #[cfg(unix)]
     #[test]
     fn one_script_tells_how_each_task_ended() {
         let tasks = [Task::FlushDns, Task::RepairHome, Task::ReindexSpotlight];

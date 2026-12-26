@@ -49,7 +49,7 @@ fn read(homebrew: &Path) -> Vec<Cask> {
     opened(&room).filter(|f| f.is_dir() && !f.is_symlink()).filter_map(cask).collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::sys::link as symlink;
