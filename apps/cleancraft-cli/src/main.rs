@@ -4,7 +4,7 @@ use cleancraft_core::tabs::Fate;
 use cleancraft_core::{Category, human_size as human};
 use cleancraft_engine::{
     About, Cleaned, Ignored, Item, Look, Machine, Node, Online, Places, Prefs, Progress, Protection, Report, Shape, Startup, Walker, clean, find_drives,
-    load_history, now, remember, scan, scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, undo, undoable, vitals,
+    growth, load_history, now, remember, scan, scan_apps, scan_clutter, scan_drive, scan_map, scan_protection, scan_startup, scan_tabs, undo, undoable, vitals,
 };
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -306,9 +306,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let home = std::env::home_dir().ok_or("no home folder")?.canonicalize()?;
     let places = Places::of(home.clone());
     if let Command::Map { folder, depth, top } = args.command {
-        let map = scan_map(&places, &folder.map_or(Ok(home), |f| f.canonicalize())?, &walker);
+        let map = scan_map(&places, &folder.map_or_else(|| Ok(home.clone()), |f| f.canonicalize())?, &walker);
         draw(&map.root, depth, top, 0);
         println!("\n{} in {} files, {} hidden, {} without access", human(map.root.bytes), map.root.files, human(map.hidden), map.blocked.len());
+        // Compared with what the app remembered. This look isn't remembered.
+        if let Some(found) = growth(&home, &map, now()).filter(|g| !g.all.is_empty()) {
+            println!("\ngrown within {} days", now().saturating_sub(found.since).div_ceil(86_400));
+            found.all.iter().for_each(|g| println!("{:>10}  {}{}", format!("+{}", human(g.by)), g.path.display(), if g.is_new { "  (new)" } else { "" }));
+        }
         println!("took {:.2?}", start.elapsed());
         return Ok(());
     }
