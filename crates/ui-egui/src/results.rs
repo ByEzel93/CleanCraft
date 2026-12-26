@@ -8,12 +8,13 @@ use cleancraft_core::clutter::FileKind;
 use cleancraft_core::clutter::OLD;
 use cleancraft_core::origin::{Chip, Store};
 use cleancraft_core::protection::{BROWSERS, Browser, Family, Recent, Trace, Weak};
+use cleancraft_core::servers::Kind as ServerKind;
 use cleancraft_core::startup::{Starts, Task};
 use cleancraft_core::tabs::{Fate, host};
 use cleancraft_core::{Category, Safety};
 use cleancraft_engine::{
-    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Growth, Image, Map, Parts, Picture, Protection, Report, Scrap, Service, Shape,
-    Startup, Tab, Tabs, Take, Update, Work, is_in_photos,
+    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Growth, Image, Map, Parts, Picture, Protection, Report, Scrap, Server, Service,
+    Shape, Startup, Tab, Tabs, Take, Update, Work, is_in_photos,
 };
 use egui::load::SizedTexture;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -752,7 +753,31 @@ fn hunger(busy: &Busy) -> String {
     if busy.load < 10.0 { memory } else { format!("{} · {memory}", fill("{}% of a core", &[&format!("{:.0}", busy.load)])) }
 }
 
-/// The Performance page's cards. A row's tag is its place among the tasks, login items, agents, disk images, busy apps and services.
+/// "Port 3000 · 4 days ago · its terminal is closed"
+fn waiting(server: &Server) -> String {
+    let ports = server.ports.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+    let port = if server.ports.len() == 1 { fill("Port {}", &[&ports]) } else { fill("Ports {}", &[&ports]) };
+    let since = match server.age {
+        0..3_600 => fill("for {} min", &[&(server.age / 60).to_string()]),
+        3_600..86_400 => fill("for {} h", &[&(server.age / 3_600).to_string()]),
+        age => fill("for {} d", &[&(age / 86_400).to_string()]),
+    };
+    let why = if server.is_lost { tr("its folder is gone") } else { tr("its terminal is closed") };
+    if server.is_forgotten() { format!("{port} · {since} · {why}") } else { format!("{port} · {since}") }
+}
+
+/// "shop · vite": the project and what runs in it.
+fn server_name(server: &Server) -> String {
+    match &server.kind {
+        ServerKind::Server(name) => (*name).to_owned(),
+        ServerKind::Project(tool) => match server.folder.file_name() {
+            Some(project) if project.to_string_lossy() != tool.as_str() => format!("{} · {tool}", project.to_string_lossy()),
+            _ => tool.clone(),
+        },
+    }
+}
+
+/// The Performance page's cards. A row's tag is its place among the tasks, login items, agents, disk images, busy apps, servers and services.
 pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
     let mut tags = 0..;
     let mut tag = || tags.next().unwrap_or_default();
@@ -788,6 +813,14 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         row
     };
     let busy = found.busy.iter().map(app).collect();
+    let server = |s: &Server| {
+        let open = if s.is_open { tr("Other devices in your network can reach it.") } else { tr("Only this Mac can reach it.") };
+        let memory = fill("{} of memory", &[&buton3d::pages::size_text(s.memory)]);
+        let mut row = row(&server_name(s), waiting(s), format!("{}\n{open}\n{memory}", short(&s.folder, home)));
+        (row.ignorable, row.no_file) = (false, true);
+        row
+    };
+    let servers = found.servers.iter().map(server).collect();
     let mut service = |s: &Service| {
         let files: String = s.paths.iter().skip(1).map(|p| format!("{}\n", short(p, home))).collect();
         let first = s.paths.first().map(PathBuf::as_path).unwrap_or(home);
@@ -828,6 +861,15 @@ pub fn startup(found: &Startup, home: &Path, now: i64) -> Vec<Group> {
         )
         .unit(tr("apps"))
         .counted(tr("{} Busy App"), tr("{} Busy Apps")),
+        Group::new(
+            Icon::Globe,
+            tr("Local Servers"),
+            tr("Development servers and databases that hold a port of your Mac, often long after their terminal was closed."),
+            tr("End"),
+            servers,
+        )
+        .unit(tr("servers"))
+        .counted(tr("{} Local Server"), tr("{} Local Servers")),
         Group::new(Icon::Lock, tr("In System Settings"), settings, tr("Open"), services)
             .unit(tr("programs"))
             .counted(tr("{} Item in System Settings"), tr("{} Items in System Settings"))
@@ -853,10 +895,12 @@ pub fn works(found: &Startup) -> (Vec<Work>, Vec<PathBuf>) {
     let everyones = everyones.into_iter().filter_map(|s| s.paths.first().cloned()).map(Work::StopService);
     let images = found.images.iter().map(|i| Work::Eject(i.volume.clone()));
     let busy = found.busy.iter().map(|b| Work::Quit(b.app.process));
-    let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(busy).chain(everyones).collect();
+    let servers = found.servers.iter().map(|s| Work::EndServer(s.process));
+    let works: Vec<Work> = tasks.chain(logins).chain(agents).chain(images).chain(busy).chain(servers).chain(everyones).collect();
     let file = |w: &Work| match w {
         Work::Run(_) | Work::Revoke(..) | Work::Forget(..) | Work::Update(_) | Work::CloseTab(_) | Work::Erase(..) | Work::ForgetNetwork(_) => PathBuf::new(),
         Work::StopLogin(path) | Work::StopAgent(path) | Work::StopService(path) => path.clone(),
+        Work::EndServer(process) => found.servers.iter().find(|s| s.process == *process).map(|s| s.folder.clone()).unwrap_or_default(),
         Work::Quit(process) => found.busy.iter().find(|b| b.app.process == *process).map(|b| b.app.path.clone()).unwrap_or_default(),
         Work::Eject(volume) => found.images.iter().find(|i| i.volume == *volume).map(|i| i.file.clone()).unwrap_or_default(),
     };
@@ -1255,6 +1299,44 @@ mod tests {
                 ("9 GB of memory", false, Work::Quit(9), "/Applications/Large.app"),
             ]
         );
+    }
+
+    #[test]
+    fn a_forgotten_server_says_why_it_is_one() {
+        let server = |process, kind, folder: &str, is_alone| Server {
+            process,
+            kind,
+            folder: folder.into(),
+            ports: vec![3000, 3001],
+            is_open: process == 5,
+            age: 4 * 86_400,
+            memory: 90_000_000,
+            is_alone,
+            is_lost: process == 6,
+            started: String::new(),
+        };
+        let tool = |name: &str| ServerKind::Project(name.into());
+        let found = Startup {
+            servers: vec![
+                server(5, tool("vite"), "/Users/me/shop", true),
+                server(6, tool("api"), "/Users/me/api", false),
+                server(7, ServerKind::Server("Redis"), "/", true),
+            ],
+            ..Startup::default()
+        };
+        let (cards, (works, paths)) = (startup(&found, Path::new("/Users/me"), 0), works(&found));
+        let card = cards.iter().find(|c| c.icon == Icon::Globe).unwrap();
+        let rows: Vec<_> = card.items.iter().map(|i| (i.name.as_str(), i.detail.as_str(), i.picked, works[i.tag].clone())).collect();
+        assert_eq!(
+            rows,
+            [
+                ("shop · vite", "Ports 3000, 3001 · for 4 d · its terminal is closed", false, Work::EndServer(5)),
+                ("api", "Ports 3000, 3001 · for 4 d · its folder is gone", false, Work::EndServer(6)),
+                ("Redis", "Ports 3000, 3001 · for 4 d", false, Work::EndServer(7)),
+            ]
+        );
+        assert_eq!(paths[card.items[0].tag], Path::new("/Users/me/shop"));
+        assert!(card.items[0].tip.contains("Other devices") && card.items[1].tip.contains("Only this Mac"));
     }
 
     #[test]
