@@ -1000,6 +1000,19 @@ mod tests {
     }
 
     #[test]
+    fn groups_need_not_be_done_in_their_order() {
+        let mut f = flow();
+        let used = [0, 1, 4];
+        // Kimse bir şey söylemediyse sırayla.
+        f.progress = 0.5;
+        assert_eq!((f.at_work(&used), [0, 1, 2].map(|n| f.share(&used, n))), (Some(1), [1.0, 0.5, 0.0]));
+        f.show_work(vec![(0, 1.0), (1, 0.0), (4, 0.5)], 4);
+        assert_eq!((f.at_work(&used), [0, 1, 2].map(|n| f.share(&used, n)), f.progress), (Some(4), [1.0, 0.0, 0.5], 0.5));
+        f.begin_clean();
+        assert_eq!((f.at_work(&used), f.share(&used, 0)), (Some(0), 0.0));
+    }
+
+    #[test]
     fn rows_that_open_are_not_cleaned() {
         let mut f = flow();
         f.section.confirm = Some(["Sil?".into(), String::new()]);
