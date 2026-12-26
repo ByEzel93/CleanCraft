@@ -5,6 +5,7 @@
 mod own;
 
 pub use own::list_dir;
+pub use own::main_disk;
 pub use own::real;
 #[cfg(target_os = "macos")]
 pub(crate) use own::with_cloud;

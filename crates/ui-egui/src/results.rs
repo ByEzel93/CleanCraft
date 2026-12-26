@@ -479,8 +479,9 @@ pub fn map(map: &Map, home: &Path) -> Node {
         }
     }
     let name = match map.folder.file_name() {
+        _ if map.folder == home => tr("Home Folder").into(),
+        _ if map.folder == cleancraft_engine::main_disk(home) => tr("Main Disk").into(),
         None => tr("Main Disk").into(),
-        Some(_) if map.folder == home => tr("Home Folder").into(),
         Some(name) => name.to_string_lossy(),
     };
     let mut root = draw(&map.root, &name, Some(&map.folder), home);

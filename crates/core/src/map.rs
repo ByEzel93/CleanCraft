@@ -125,14 +125,15 @@ fn may_go_on_windows(path: &[&str]) -> bool {
             _ => false,
         },
         // OneDrive keeps these when it backs them up. A company's has its name behind it.
-        [drive, "Desktop" | "Documents" | "Pictures"] if is_onedrive(drive) => false,
+        [drive, folder] if is_onedrive(drive) && has(&["Desktop", "Documents", "Pictures"], folder) => false,
         [name] => !has(WINDOWS_HOME, name) && !is_onedrive(name),
         _ => true,
     }
 }
 
 fn is_onedrive(folder: &str) -> bool {
-    folder == "OneDrive" || folder.starts_with("OneDrive - ")
+    let (name, rest) = folder.split_at_checked("OneDrive".len()).unwrap_or((folder, ""));
+    name.eq_ignore_ascii_case("OneDrive") && (rest.is_empty() || rest.starts_with(" - "))
 }
 
 /// Folders that a desktop makes in the home folder, and what Snap and Flatpak manage there. The engine adds the names
@@ -225,7 +226,7 @@ const ICLOUD: &str = "com~apple~CloudDocs";
 pub fn is_in_cloud(host: Host, path: &[&str]) -> bool {
     match host {
         Host::Mac => matches!(path, ["Library", "CloudStorage" | "Mobile Documents", _, ..]),
-        Host::Windows | Host::Linux => matches!(path, [name, _, ..] if is_onedrive(name) || has(&["Dropbox", "Google Drive", "iCloudDrive"], name)),
+        Host::Windows | Host::Linux => matches!(path, [name, ..] if is_onedrive(name) || has(&["Dropbox", "Google Drive", "iCloudDrive"], name)),
     }
 }
 
@@ -328,6 +329,9 @@ mod tests {
             "OneDrive",
             "OneDrive - Example",
             "OneDrive/Documents",
+            "onedrive",
+            "OneDrive/documents",
+            "ONEDRIVE - Example/Pictures",
             "NTUSER.DAT",
             "ntuser.dat.LOG1",
             ".ssh/id_ed25519",
@@ -345,7 +349,7 @@ mod tests {
         ] {
             assert!(!go(path), "{path}");
         }
-        assert!(is_in_cloud(Host::Windows, &["OneDrive", "a"]) && !is_in_cloud(Host::Windows, &["OneDrive"]));
+        assert!(is_in_cloud(Host::Windows, &["OneDrive", "a"]) && is_in_cloud(Host::Linux, &["Dropbox"]));
         assert!(!may_go_for_all(Host::Windows, &["Program Files", "App"]));
         assert!(may_go_from_disk(&["Films", "a.mkv"]) && !may_go_from_disk(&[]));
         for name in [".Trash-1000", "$Recycle.Bin", "program files", "pagefile.sys", "lost+found"] {
