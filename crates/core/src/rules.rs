@@ -197,6 +197,8 @@ pub enum Safety {
 pub enum Pick {
     /// Every direct child of the folder is one item.
     Children,
+    /// Every direct child but those with these names.
+    Except(&'static [&'static str]),
     /// Direct child files with one of these extensions.
     Files(&'static [&'static str]),
     /// Direct children with exactly these names.
@@ -262,10 +264,12 @@ pub struct Rule {
     pub owner: Option<&'static str>,
     /// Whose files these are, for folders whose items have names like `blobs`.
     pub app: Option<&'static str>,
+    /// Its items belong together: while one is open, all are in use.
+    pub is_one: bool,
 }
 
 const fn rule(category: Category, folder: &'static str, pick: Pick, safety: Safety) -> Rule {
-    Rule { category, base: Base::Home, folder, pick, safety, owner: None, app: None }
+    Rule { category, base: Base::Home, folder, pick, safety, owner: None, app: None, is_one: false }
 }
 
 impl Rule {
@@ -274,6 +278,9 @@ impl Rule {
     }
     const fn named(self, app: &'static str) -> Self {
         Self { app: Some(app), ..self }
+    }
+    const fn as_one(self) -> Self {
+        Self { is_one: true, ..self }
     }
     const fn for_everyone(self) -> Self {
         Self { base: Base::Shared, ..self }
@@ -357,12 +364,19 @@ pub fn is_apple(name: &str) -> bool {
 
 use Category::{AiModels, AiTools, AppCaches, BrokenAgents, DevTools, DiskImages, Logs, MailDownloads, SystemCaches, SystemLogs, Trash, Xcode};
 use Pick::{
-    Attachments, Children, Chromium, ClosedLogs, DeadAgents, DeadSimulators, Files, Named, NpxTools, OldEngines, OldKegs, OldVersions, Superseded, WrittenOff,
+    Attachments, Children, Chromium, ClosedLogs, DeadAgents, DeadSimulators, Except, Files, Named, NpxTools, OldEngines, OldKegs, OldVersions, Superseded,
+    WrittenOff,
 };
 use Safety::{Review, Safe};
 
 const XCODE: &str = "com.apple.dt.Xcode";
 const INSTALLERS: Pick = Files(&["dmg", "iso", "xip", "pkg", "mpkg"]);
+
+/// What the editors of JetBrains, and Android Studio, make again by themselves.
+const EDITOR_CACHES: Pick = Named(&["index", "log", "tmp", "compile-server", "jcef_cache"]);
+/// Earlier versions of a person's code, also of what was never committed. `caches` holds the texts, `LocalHistory` the
+/// list of them.
+const EDITOR_REST: Pick = Except(&["LocalHistory", "caches"]);
 
 /// Order matters: the first rule to reach a path owns it, so specific rules come first.
 pub const RULES: &[Rule] = &[
@@ -384,6 +398,16 @@ pub const RULES: &[Rule] = &[
     rule(DevTools, "Library/Caches/pip", Children, Safe).of("pip").named("pip"),
     rule(DevTools, "Library/Caches/Yarn", Children, Safe).of("yarn").named("Yarn"),
     rule(DevTools, "Library/Caches/CocoaPods", Children, Safe).of("pod").named("CocoaPods"),
+    rule(DevTools, "Library/Caches/JetBrains/*", EDITOR_CACHES, Safe).as_one(),
+    rule(DevTools, "Library/Caches/JetBrains/*", EDITOR_REST, Review).as_one(),
+    rule(DevTools, "Library/Caches/Google/AndroidStudio*", EDITOR_CACHES, Safe).as_one(),
+    rule(DevTools, "Library/Caches/Google/AndroidStudio*", EDITOR_REST, Review).as_one(),
+    // Poetry also keeps the Python of each project here, and projects that use pdm may only link to what it fetched.
+    rule(DevTools, "Library/Caches/pypoetry", Named(&["cache", "artifacts"]), Safe).named("Poetry"),
+    rule(DevTools, "Library/Caches/pypoetry", Children, Review).named("Poetry"),
+    rule(DevTools, "Library/Caches/pdm", Children, Review).named("PDM"),
+    // With the Java that it installed for somebody.
+    rule(DevTools, "Library/Caches/Coursier", Children, Review).named("Coursier"),
     // Browsers that test tools downloaded. They don't come back until someone installs them again.
     rule(DevTools, "Library/Caches/ms-playwright", Children, Review).named("Playwright"),
     rule(DevTools, "Library/Caches/Cypress", Children, Review).named("Cypress"),
@@ -475,6 +499,8 @@ pub const RULES: &[Rule] = &[
     rule(AppCaches, "Library/Application Support/Spotify/PersistentCache", Children, Review).of("com.spotify.client").named("Spotify"),
     rule(AppCaches, "Library/Application Support/Adobe/Common", Named(&["Media Cache", "Media Cache Files"]), Review).named("Adobe"),
     rule(AppCaches, "Library/Application Support/com.apple.wallpaper/aerials/videos", Pick::SpareFilms, Review).named("Aerials"),
+    // `vfs` holds what is still to be sent to a cloud.
+    rule(AppCaches, "Library/Caches/rclone", Except(&["vfs", "vfsMeta"]), Review).of("rclone").named("rclone"),
     rule(AppCaches, "Library/Application Support/*", Chromium, Safe),
     rule(AppCaches, "Library/Containers/*/Data/Library/Caches", Children, Safe),
     rule(AppCaches, "Library/Caches", Children, Safe),
