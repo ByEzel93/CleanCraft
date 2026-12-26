@@ -1475,11 +1475,12 @@ impl Shell {
                     Step::Clean(paths, tasks) => {
                         let rows = paths.len();
                         if let Some(part) = page.part() {
+                            let erases = self.session.report(part).items.iter().any(|i| i.goes_for_good() && paths.contains(&i.path));
                             self.dispatch(Command::Select(part, paths));
-                            let question = if tasks.is_empty() {
-                                tr("CleanCraft wants to move what you chose to the Trash.")
-                            } else {
-                                tr("CleanCraft wants to clean up and run the maintenance you chose.")
+                            let question = match (tasks.is_empty(), erases) {
+                                (true, false) => tr("CleanCraft wants to move what you chose to the Trash."),
+                                (true, true) => tr("CleanCraft wants to clean up what you chose."),
+                                (false, _) => tr("CleanCraft wants to clean up and run the maintenance you chose."),
                             };
                             self.dispatch(Command::Clean(part, question.to_owned(), tasks));
                         }
@@ -1759,6 +1760,9 @@ impl Shell {
         }
         let why = tally.why.iter().map(|(tag, why)| (*tag, why.as_str())).collect();
         let finished = flow.stage == Stage::Cleaning && ready;
+        for group in &mut flow.section.groups {
+            group.after = waiting(group, &tally.gone);
+        }
         let whole = settle(flow, &tally.gone, &why, finished);
         flow.undo = whole && undo;
         self.chime |= whole;
@@ -2015,6 +2019,12 @@ fn shares(turn: usize, part: f32) -> f32 {
     let past: f32 = TIMES.iter().take(turn).sum();
     let now = TIMES.get(turn).copied().unwrap_or_default();
     (past + now * part.min(1.0)) / TIMES.iter().sum::<f32>()
+}
+
+/// How much of what went still takes up room, because it lies in the Trash.
+fn waiting(group: &buton3d::pages::Group, gone: &HashSet<usize>) -> String {
+    let moved: u64 = group.items.iter().filter(|i| gone.contains(&i.tag) && !i.forever && !i.no_file).map(|i| i.bytes).sum();
+    if moved > 0 { fill("{} in the Trash", &[&size_text(moved)]) } else { String::new() }
 }
 
 /// Brings a page up to date after a cleanup. True when it now shows that the cleanup is finished.
