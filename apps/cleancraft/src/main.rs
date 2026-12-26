@@ -311,6 +311,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let viewport = egui::ViewportBuilder::default()
         .with_title("CleanCraft")
         .with_icon(icon())
+        // Linux finds the icon and the name for the task bar by it.
+        .with_app_id("io.github.byezel93.cleancraft")
         // The backdrop runs under the window buttons; there is no separate title bar.
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)

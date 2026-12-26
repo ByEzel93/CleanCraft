@@ -1,0 +1,8 @@
+CleanCraft for Windows: a test version
+
+Unpack the zip first, then open CleanCraft.exe. Nothing is installed; to remove it, delete the folder.
+Windows says that it protected your PC, because nobody paid for a certificate: choose "More info" and "Run anyway".
+cleancraft-cli.exe scan lists what can be cleaned in a terminal and changes nothing.
+
+What you clean goes to the Recycle Bin. Look there before you empty it.
+Please tell us what doesn't work: https://github.com/ByEzel93/CleanCraft/issues

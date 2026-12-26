@@ -1,0 +1,8 @@
+CleanCraft for Linux: a test version
+
+Run ./cleancraft. It needs nothing installed besides the graphics driver of your desktop.
+Run ./install.sh to have it in the menu of your desktop, only for you. ./install.sh --remove takes it out again.
+./cleancraft-cli scan lists what can be cleaned in the terminal and changes nothing.
+
+What you clean goes to the trash of your desktop. Look there before you empty it.
+Please tell us what doesn't work: https://github.com/ByEzel93/CleanCraft/issues
