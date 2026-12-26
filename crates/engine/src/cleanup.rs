@@ -860,7 +860,6 @@ mod tests {
         format!("<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>{entries}</dict></plist>")
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn what_could_never_leave_the_trash_stays_where_it_is() {
         use Barrier::{Closed, None as Nothing, Password};
@@ -870,6 +869,7 @@ mod tests {
         assert!(!would_get_stuck(Category::Trash, false, Closed) && !would_get_stuck(Category::SystemCaches, true, Closed));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn simulator_systems_go_only_when_somebody_picks_them() {
         let runtime = |path: &str| crate::machine::Runtime { id: "A".into(), name: "iOS 27.2".into(), path: path.into(), bytes: 5 };
