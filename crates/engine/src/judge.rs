@@ -108,6 +108,11 @@ pub fn is_outrun(path: &Path) -> bool {
 
 /// Whether nothing in it was changed or came there for a week, as far as every part of it says. `now` in Unix seconds.
 pub fn is_left_alone(path: &Path, now: u64) -> bool {
+    // It would have to stay anyway, and what is shown there may be large and far away.
+    #[cfg(target_os = "linux")]
+    if sys::leads_elsewhere(path) {
+        return false;
+    }
     let mut next = vec![path.to_path_buf()];
     while let Some(path) = next.pop() {
         let Ok(meta) = path.symlink_metadata() else { return false };

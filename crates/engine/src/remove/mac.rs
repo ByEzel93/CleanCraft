@@ -75,6 +75,11 @@ pub(super) fn may_ask_for(root: &Path) -> bool {
         || home.is_some_and(|h| root.starts_with(h))
 }
 
+/// Nothing else has to be looked at here.
+pub(super) fn may_empty(_: &Path, _: &Path) -> Result<(), RemoveError> {
+    Ok(())
+}
+
 /// Some tools take the right to change their folders from everybody, which also keeps what is in them from going.
 pub(super) fn open_folders(top: &Path, disk: u64) -> Result<(), RemoveError> {
     let mut next = vec![top.to_path_buf()];
