@@ -555,6 +555,23 @@ impl Rule {
             Some("com.microsoft.VSCode") => &["code"],
             Some("com.microsoft.VSCodeInsiders") => &["code - insiders", "code-insiders"],
             Some("com.vscodium") => &["codium", "vscodium"],
+            // Their folders have the names of the editors, their programs don't.
+            Some("jetbrains") => &[
+                "idea64",
+                "webstorm64",
+                "pycharm64",
+                "phpstorm64",
+                "clion64",
+                "goland64",
+                "rider64",
+                "rubymine64",
+                "datagrip64",
+                "dataspell64",
+                "rustrover64",
+                "aqua64",
+                "writerside64",
+                "mps64",
+            ],
             _ => &[],
         };
         self.owner.into_iter().chain(elsewhere.iter().copied())

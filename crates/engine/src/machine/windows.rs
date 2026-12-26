@@ -61,7 +61,8 @@ mod tests {
     fn windows_says_where_the_folders_are() {
         let home = crate::sys::real(&std::env::home_dir().unwrap()).unwrap();
         let places = Places::of(home);
-        assert!(places.is_real() && places.folders.downloads.is_absolute() && places.folders.desktop.ends_with("Desktop"), "{:?}", places.folders);
+        // Somebody may have moved them.
+        assert!(places.is_real() && places.folders.downloads.is_absolute() && places.folders.desktop.is_absolute(), "{:?}", places.folders);
     }
 
     #[test]

@@ -1144,6 +1144,9 @@ mod tests {
             ".cache/thumbnails/large/x",
             ".cache/JetBrains/WebStorm2026.2/index/x",
             ".cache/JetBrains/WebStorm2026.2/LocalHistory/x",
+            ".var/app/com.jetbrains.WebStorm/cache/JetBrains/WebStorm2026.2/index/x",
+            ".var/app/com.jetbrains.WebStorm/cache/JetBrains/WebStorm2026.2/LocalHistory/x",
+            "snap/webstorm/common/.cache/JetBrains/WebStorm2026.2/caches/x",
             ".cache/huggingface/token",
             ".cache/huggingface/hub/model/x",
             ".cache/spotify/Storage/song",
@@ -1182,6 +1185,7 @@ mod tests {
             (".local/share/Steam/steamapps/shadercache/440", "Steam · 440", false),
             (".local/share/Trash/files/old.iso", "old.iso", true),
             (".var/app/com.discordapp.Discord/config/discord/Code Cache", "discord · Code Cache", true),
+            (".var/app/com.jetbrains.WebStorm/cache/JetBrains/WebStorm2026.2/index", "WebStorm2026.2 · index", true),
             (".var/app/org.gimp.GIMP/cache/swap", "GIMP · swap", false),
             ("Downloads/tool.deb", "tool.deb", false),
         ];
