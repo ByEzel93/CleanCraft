@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-const CHOICES: [Choice; 7] = [Choice::Open, Choice::SmartCare, Choice::Trash, Choice::Memory, Choice::Speed, Choice::Settings, Choice::Quit];
+const CHOICES: [Choice; 8] = [Choice::Renew, Choice::Open, Choice::SmartCare, Choice::Trash, Choice::Memory, Choice::Speed, Choice::Settings, Choice::Quit];
 /// How long numbers stand before they are read again.
 const PAUSE: Duration = Duration::from_secs(2);
 
@@ -29,6 +29,7 @@ struct Inside {
     test: Cell<Test>,
     testing: RefCell<Option<Receiver<Option<Speed>>>>,
     shown: RefCell<Vec<Row>>,
+    newer: RefCell<Option<String>>,
     menu: Retained<NSMenu>,
 }
 
@@ -95,7 +96,7 @@ impl Keeper {
             inside.reading.take();
             inside.read_at.set(Some(Instant::now()));
             let before = inside.last.replace(Some(now.clone()));
-            self.fill(rows(&now, before.as_ref(), inside.test.get(), &Prefs::load(&inside.home)));
+            self.fill(rows(&now, before.as_ref(), inside.test.get(), &Prefs::load(&inside.home), inside.newer.borrow().as_deref()));
         }
         if inside.reading.borrow().is_none() && inside.read_at.get().is_none_or(|at| at.elapsed() >= PAUSE) {
             let (send, receive) = channel();
@@ -117,7 +118,7 @@ impl Keeper {
         });
         inside.testing.replace(Some(receive));
         inside.test.set(Test::Running);
-        self.fill(rows(&inside.last.borrow().clone().unwrap_or_default(), None, Test::Running, &Prefs::load(&inside.home)));
+        self.fill(rows(&inside.last.borrow().clone().unwrap_or_default(), None, Test::Running, &Prefs::load(&inside.home), inside.newer.borrow().as_deref()));
     }
 
     /// Lines of the same kind only get their new text, so the one under the mouse stays lit.
@@ -189,13 +190,14 @@ impl MenuBar {
             test: Cell::default(),
             testing: RefCell::default(),
             shown: RefCell::default(),
+            newer: RefCell::default(),
             menu: menu.clone(),
         };
         let keeper = Keeper::alloc(main).set_ivars(inside);
         // SAFETY: a plain init of NSObject.
         let keeper: Retained<Keeper> = unsafe { msg_send![super(keeper), init] };
         // Until the first numbers are there.
-        keeper.fill(rows(&Vitals::default(), None, Test::Never, &Prefs::default()));
+        keeper.fill(rows(&Vitals::default(), None, Test::Never, &Prefs::default(), None));
         // -2 is NSSquareStatusItemLength.
         let item = NSStatusBar::systemStatusBar().statusItemWithLength(-2.0);
         let name = NSString::from_str("CleanCraft");
@@ -209,6 +211,13 @@ impl MenuBar {
     /// What was chosen since the last time somebody asked.
     pub fn take(&self) -> Option<Choice> {
         self.keeper.ivars().chosen.take()
+    }
+
+    /// Which newer CleanCraft the menu offers.
+    pub fn offer(&self, newer: Option<&str>) {
+        if self.keeper.ivars().newer.borrow().as_deref() != newer {
+            self.keeper.ivars().newer.replace(newer.map(str::to_owned));
+        }
     }
 
     /// How fast the connection is, once, when a test has ended.

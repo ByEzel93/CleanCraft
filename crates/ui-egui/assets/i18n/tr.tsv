@@ -987,3 +987,29 @@ Memory is running short: {} takes {}	Bellek azalıyor: {} {} kullanıyor
 Your disk is nearly full: {} left	Diskin dolmak üzere: {} kaldı
 Low Power Mode makes your Mac slower	Düşük Güç Modu Mac'ini yavaşlatıyor
 Nothing slows your Mac down	Mac'ini yavaşlatan bir şey yok
+CleanCraft {} is here	CleanCraft {} çıktı
+CleanCraft {} is here. See the bell.	CleanCraft {} çıktı. Zile bak.
+Open CleanCraft to install it.	Kurmak için CleanCraft'ı aç.
+Click to install and reopen.	Kurup yeniden açmak için tıkla.
+Installing CleanCraft {}…	CleanCraft {} kuruluyor…
+CleanCraft opens again when it is done.	Bitince CleanCraft yeniden açılır.
+Install CleanCraft {}…	CleanCraft {} sürümünü kur…
+Look Now	Şimdi Bak
+Look Again	Yeniden Bak
+Looking for a new version…	Yeni sürüm aranıyor…
+GitHub couldn't be reached	GitHub'a ulaşılamadı
+CleanCraft {} is the newest version	CleanCraft {} en yeni sürüm
+Install and Reopen	Kur ve Yeniden Aç
+The new version is in place and opens in a moment	Yeni sürüm kuruldu, birazdan açılıyor
+The new version couldn't be loaded	Yeni sürüm indirilemedi
+The new version isn't signed by us	Yeni sürümde bizim imzamız yok
+CleanCraft can't be replaced where it is	CleanCraft bulunduğu yerde yenilenemiyor
+This copy isn't from a release, so no new version takes its place.	Bu kopya yayımlanan bir sürümden değil, o yüzden yerine yenisi kurulmaz.
+It wasn't installed. You can tell us about it on GitHub.	Kurulmadı. Bunu bize GitHub'dan bildirebilirsin.
+Move CleanCraft to the Applications folder and open it there, or get the new version from GitHub.	CleanCraft'ı Uygulamalar klasörüne taşıyıp oradan aç ya da yeni sürümü GitHub'dan indir.
+The version you have now goes to the Trash.	Şimdiki sürüm Çöp Sepeti'ne gider.
+What has changed	Neler değişti
+Open GitHub	GitHub'ı Aç
+Look for new versions once a day	Günde bir kez yeni sürüme bak
+CleanCraft asks GitHub which version is the newest. Nothing about you or your files is sent.	CleanCraft, GitHub'a en yeni sürümü sorar. Sana ya da dosyalarına dair hiçbir şey gönderilmez.
+Try Again	Yeniden Dene

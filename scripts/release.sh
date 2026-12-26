@@ -6,13 +6,30 @@
 #   gh release create v<version> target/dist/<version>/* --title "CleanCraft <version>" --notes-file notes.md
 #
 # Needs: rustup target add aarch64-apple-darwin x86_64-apple-darwin, and dmgbuild 2.0.0 (pip install dmgbuild==2.0.0),
-# whose path DMGBUILD can give.
+# whose path DMGBUILD can give. And the key of scripts/signing-key.sh: installed copies of CleanCraft take no other version.
 set -eu
 cd "$(dirname "$0")/.."
 root=$PWD
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 plist=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" apps/cleancraft/macos/Info.plist)
 [ "$version" = "$plist" ] || { echo "release.sh: Cargo.toml says $version, Info.plist $plist" >&2; exit 1; }
+
+# The key, in a keychain that is only there while this runs.
+key="${CLEANCRAFT_KEY:-$HOME/.cleancraft-release}"
+[ -f "$key/signing.p12" ] || { echo "release.sh: there is no key in $key (see scripts/signing-key.sh)" >&2; exit 1; }
+signer=$(cat crates/engine/assets/signer.txt)
+vault=$(mktemp -d)
+CLEANCRAFT_KEYCHAIN="$vault/release.keychain-db"
+trap 'security delete-keychain "$CLEANCRAFT_KEYCHAIN" 2>/dev/null; rm -rf "$vault"' EXIT
+secret=$(cat "$key/password")
+security create-keychain -p "$secret" "$CLEANCRAFT_KEYCHAIN"
+# It stays open, however long the build takes.
+security set-keychain-settings "$CLEANCRAFT_KEYCHAIN"
+security import "$key/signing.p12" -k "$CLEANCRAFT_KEYCHAIN" -P "$secret" -T /usr/bin/codesign >/dev/null
+security set-key-partition-list -S apple-tool:,apple: -s -k "$secret" "$CLEANCRAFT_KEYCHAIN" >/dev/null
+security find-certificate -Z -c CleanCraft "$CLEANCRAFT_KEYCHAIN" | grep -qi "SHA-1 hash: $signer" || {
+  echo "release.sh: the key in $key isn't the one in crates/engine/assets/signer.txt" >&2; exit 1; }
+export CLEANCRAFT_KEYCHAIN
 
 # As old as LSMinimumSystemVersion.
 MACOSX_DEPLOYMENT_TARGET=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" apps/cleancraft/macos/Info.plist)
@@ -33,13 +50,14 @@ for binary in cleancraft cleancraft-cli; do
     "$CARGO_TARGET_DIR/x86_64-apple-darwin/release/$binary"
 done
 
-# Always the ad-hoc signature here: a free certificate has the address of its owner's Apple ID in its name.
-app=$(CLEANCRAFT_SIGN=- scripts/macos-bundle.sh release "$work/cleancraft" "$version")
-codesign --verify --deep --strict "$app"
+# Never with a free certificate of Apple: it has the address of its owner's Apple ID in its name.
+app=$(CLEANCRAFT_SIGN=$signer scripts/macos-bundle.sh release "$work/cleancraft" "$version")
+# What an installed CleanCraft asks for too.
+codesign --verify --deep --strict -R "=identifier \"io.github.byezel93.cleancraft\" and certificate leaf = H\"$signer\"" "$app"
 "${DMGBUILD:-dmgbuild}" -s packaging/macos/dmg/settings.py -D app="$app" "CleanCraft $version" \
   "$out/CleanCraft-$version-macos-universal.dmg" >/dev/null
 
-codesign --force --sign - "$work/cleancraft-cli"
+codesign --force --sign "$signer" --keychain "$CLEANCRAFT_KEYCHAIN" "$work/cleancraft-cli"
 tool="$work/cleancraft-cli-$version-macos-universal"
 mkdir "$tool"
 cp "$work/cleancraft-cli" README.md ATTRIBUTION.md LICENSE-MIT LICENSE-APACHE "$tool/"

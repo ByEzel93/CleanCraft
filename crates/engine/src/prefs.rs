@@ -130,6 +130,8 @@ pub struct Prefs {
     /// The menu in the menu bar offers what would do the Mac good, and lists connected disks and devices.
     pub hints: bool,
     pub drives: bool,
+    /// Asks once a day whether there is a newer CleanCraft.
+    pub renew: bool,
 }
 
 impl Default for Prefs {
@@ -153,6 +155,7 @@ impl Default for Prefs {
             dock: true,
             hints: true,
             drives: true,
+            renew: true,
         }
     }
 }
@@ -192,6 +195,7 @@ impl Prefs {
                 "dock" => prefs.dock = on,
                 "hints" => prefs.hints = on,
                 "drives" => prefs.drives = on,
+                "renew" => prefs.renew = on,
                 "low-disk" => prefs.low_disk = size(LOW_DISK_CHOICES, LOW_DISK),
                 "full-trash" => prefs.full_trash = size(FULL_TRASH_CHOICES, FULL_TRASH),
                 "quiet" => prefs.quiet.extend(topic()),
@@ -224,6 +228,7 @@ impl Prefs {
             ("dock", self.dock, start.dock),
             ("hints", self.hints, start.hints),
             ("drives", self.drives, start.drives),
+            ("renew", self.renew, start.renew),
         ];
         lines.extend(flags.into_iter().filter(|(_, now, first)| now != first).map(|(name, now, _)| (name, if now { "on" } else { "off" })));
         match self.look.depth {
@@ -259,6 +264,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(Prefs::load(home.path()), Prefs::default());
         let prefs = Prefs {
+            renew: false,
             skip: [Category::Logs, Category::Xcode].into(),
             leave: [Care::Clutter].into(),
             look: Look { depth: Depth::Quick, mail: false, disks: false, archives: false, images: true, clouds: false },

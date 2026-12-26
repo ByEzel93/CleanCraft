@@ -13,6 +13,8 @@ pub enum Choice {
     /// Handled in the menu itself: no window has to open for it.
     Speed,
     Settings,
+    /// Installs the newer CleanCraft.
+    Renew,
     Quit,
 }
 
@@ -114,8 +116,9 @@ fn verdict(now: &Vitals) -> Option<Row> {
     Some(Row::Fact("exclamationmark.triangle", text))
 }
 
-/// `before` are the numbers read before these; how much runs through the network is known only between two looks.
-pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test, prefs: &Prefs) -> Vec<Row> {
+/// `before` are the numbers read before these; how much runs through the network is known only between two looks. `newer`
+/// is the version of a newer CleanCraft.
+pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test, prefs: &Prefs, newer: Option<&str>) -> Vec<Row> {
     let mut rows: Vec<Row> = verdict(now).into_iter().flat_map(|v| [v, Row::Line]).collect();
     if let Some((free, whole)) = now.disk {
         rows.push(Row::Fact("internaldrive", fill("Disk: {} free of {}", &[&size_text(free), &size_text(whole)])));
@@ -182,8 +185,9 @@ pub fn rows(now: &Vitals, before: Option<&Vitals>, test: Test, prefs: &Prefs) ->
     if let Some(trash) = now.trash.filter(|t| *t > 0 && prefs.hints) {
         rows.push(Row::Do(Choice::Trash, fill("Open the Trash ({})", &[&size_text(trash)])));
     }
+    rows.push(Row::Line);
+    rows.extend(newer.map(|version| Row::Do(Choice::Renew, fill("Install CleanCraft {}…", &[version]))));
     rows.extend([
-        Row::Line,
         Row::Do(Choice::Open, tr("Open CleanCraft").to_owned()),
         Row::Do(Choice::Settings, format!("{}…", tr("Settings"))),
         Row::Do(Choice::Quit, tr("Quit CleanCraft").to_owned()),
@@ -202,7 +206,7 @@ mod tests {
             Row::Head(text) => Some(text.to_owned()),
             Row::Line => None,
         };
-        rows(now, None, test, &Prefs::default()).into_iter().filter_map(text).collect()
+        rows(now, None, test, &Prefs::default(), Some("9.9")).into_iter().filter_map(text).collect()
     }
 
     #[test]
@@ -223,13 +227,15 @@ mod tests {
             "Connected",
             "Mouse · 12%, charge it soon",
             "Keys",
+            "Install CleanCraft 9.9…",
         ] {
             assert!(all.iter().any(|t| t == line), "{line} isn't in {all:?}");
         }
         assert!(all.iter().any(|t| t.starts_with("Backup: ") && t.contains("free of")));
         assert_eq!(all[0], "Your disk is failing: back up your files now");
         let bare = Prefs { hints: false, drives: false, ..Prefs::default() };
-        let fewer = rows(&now, None, Test::Never, &bare);
+        let fewer = rows(&now, None, Test::Never, &bare, None);
+        assert!(!fewer.iter().any(|r| matches!(r, Row::Do(Choice::Renew, _))));
         assert!(!fewer.iter().any(|r| *r == Row::Head("Connected") || matches!(r, Row::Fact(_, t) if t.contains("restart"))));
         // Without a connection there is nothing to test.
         assert!(!all.iter().any(|t| t.contains("speed")));
