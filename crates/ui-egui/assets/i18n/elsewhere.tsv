@@ -1,3 +1,8 @@
 # Texts that say something else on Windows and Linux: the key, English, Turkish. The words for the system, its trash and its files change by themselves (src/local.rs).
 Pictures that look alike, also in the Photos app. The sharpest one with the most detail stays.	Pictures that look alike. The sharpest one with the most detail stays.	Birbirine benzeyen resimler. En net ve en ayrıntılı olan kalır.
 Pictures and recordings of the screen, also in the Photos app. Smart picks those older than 30 days.	Pictures and recordings of the screen. Smart picks those older than 30 days.	Ekranın resimleri ve kayıtları. Akıllı seçim 30 günden eskileri işaretler.
+Caches, logs, damaged settings and old backups. Apps rebuild the caches they need.	Caches, logs, old versions and other leftovers. Apps rebuild the caches they need.	Önbellekler, günlükler, eski sürümler ve başka artıklar. Önbellek kendini yeniler.
+Downloads of Homebrew, npm, pip, Cargo and others. They are fetched again when a project needs them.	Downloads of npm, pip, Cargo and others. They are fetched again when a project needs them.	npm, pip, Cargo ve benzerlerinin indirdikleri. Bir projeye gerekince yeniden iner.
+Attachments you opened in Mail, saved to the disk.	Attachments you opened in Outlook, saved to the disk.	Outlook'ta açtığın ve diske kaydedilen ekler.
+Installer Images	Installers	Kurulum Dosyaları
+Disk images and installers waiting in Downloads and on the Desktop.	Installers and packages waiting in Downloads and on the Desktop.	İndirilenler'de ve masaüstünde bekleyen kurulum dosyaları ve paketler.

@@ -121,6 +121,10 @@ fn throw_into(path: &Path, bin: &Bin) -> io::Result<PathBuf> {
 }
 
 pub(super) fn throw_away(path: &Path) -> Result<Option<PathBuf>, RemoveError> {
+    // It would go to the trash as well, and whoever empties that also empties the place it leads to.
+    if crate::sys::leads_elsewhere(path) {
+        return Err(RemoveError::NotAllowed);
+    }
     let home = std::env::home_dir().ok_or(RemoveError::NotAllowed)?;
     let bin = bin_for(path, &home).ok_or(RemoveError::Gone)?;
     throw_into(path, &bin).map(Some).map_err(told)

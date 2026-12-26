@@ -116,6 +116,11 @@ fn mounted() -> Vec<Mount> {
     mounts(&std::fs::read_to_string("/proc/self/mounts").unwrap_or_default())
 }
 
+/// Whether another folder is shown here or further down.
+pub(crate) fn leads_elsewhere(path: &Path) -> bool {
+    mounted().iter().any(|m| m.place.starts_with(path))
+}
+
 fn is_remote(path: &Path) -> bool {
     const REMOTE: [&str; 9] = ["nfs", "nfs4", "cifs", "smb3", "smbfs", "9p", "ceph", "fuse.sshfs", "fuse.rclone"];
     let all = mounted();
@@ -242,6 +247,30 @@ pub(crate) fn reveal(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only an administrator can show a folder at another place, so this only runs on GitHub's machines.
+    #[test]
+    fn a_folder_shown_at_another_place_stays() {
+        if std::env::var_os("GITHUB_ACTIONS").is_none() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let home = crate::sys::real(dir.path()).unwrap();
+        let [own, there] = ["own", "cache/there"].map(|name| home.join(name));
+        [&own, &there].iter().for_each(|folder| std::fs::create_dir_all(folder).unwrap());
+        std::fs::write(own.join("thesis.txt"), "text").unwrap();
+        let root = |args: &[&std::ffi::OsStr]| assert!(Command::new("sudo").arg("-n").args(args).status().unwrap().success());
+        root(&["mount".as_ref(), "--bind".as_ref(), own.as_os_str(), there.as_os_str()]);
+        let mut tops = Vec::new();
+        list_dir(&home.join("cache"), |e| tops.push(e.is_mount)).unwrap();
+        let held = crate::walk::Walker::default().measure(&home).held;
+        let throw = |path: &Path| crate::remove::move_to_trash(path, &home, crate::remove::FileId::of(path).unwrap());
+        let answers = [throw(&home.join("cache")), throw(&there)];
+        root(&["umount".as_ref(), there.as_os_str()]);
+        assert_eq!((tops, held), (vec![true], 1));
+        assert_eq!(answers, [Err(crate::remove::RemoveError::NotAllowed), Err(crate::remove::RemoveError::NotAllowed)]);
+        assert!(own.join("thesis.txt").exists() && !leads_elsewhere(&home));
+    }
 
     #[test]
     fn only_disks_that_people_connect_are_listed() {

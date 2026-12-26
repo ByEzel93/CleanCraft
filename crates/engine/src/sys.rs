@@ -13,7 +13,7 @@ pub(crate) use own::{
     open, other_disk, other_disks, program_of, purgeable, reveal, room, taste, touched, user, version, without_window,
 };
 #[cfg(target_os = "linux")]
-pub(crate) use own::{ask_file_manager, is_ours, processes};
+pub(crate) use own::{ask_file_manager, is_ours, leads_elsewhere, processes};
 #[cfg(windows)]
 pub(crate) use own::{processes, wide};
 use std::fs::Metadata;
