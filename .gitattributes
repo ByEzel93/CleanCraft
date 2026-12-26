@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# Written by Cargo: closed in pull requests, and not counted among the languages
+Cargo.lock linguist-generated=true
+# The source of the app icon, a file of VectorCraft
+*.vectorcraft binary
