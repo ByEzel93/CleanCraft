@@ -5,6 +5,7 @@ use crate::busy::{self, Busy};
 use crate::images::{self, Image};
 use crate::lists;
 use crate::machine::{Machine, Places, ask, ask_as_administrator, ask_long, opened};
+use crate::programs;
 use crate::progress::{Mark, Progress};
 use crate::protection::{forget_script, networks};
 use crate::remove::{FileId, Handover, RemoveError, free_purgeable, move_to_trash, purgeable, trash};
@@ -110,6 +111,8 @@ pub enum Work {
     ForgetNetwork(String),
     /// Puts the newer version of this app in its place.
     Update(PathBuf),
+    /// Has the program with this key removed by the tool that brought it.
+    Uninstall(String),
     CloseTab(TabKey),
     /// Closes the disk image that is open at this place. Its file stays.
     Eject(PathBuf),
@@ -574,6 +577,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
                 Some(browser) => browsers::erase(browser, *trace, places, machine, progress),
                 None => Err(WorkError::Unfinished),
             },
+            Work::Uninstall(key) => programs::uninstall(key, places, progress),
             Work::StopLogin(login) if lists::remove_login(login) => Ok(()),
             Work::StopLogin(_) => Err(WorkError::File(RemoveError::NotAllowed)),
             Work::Revoke(client, rights) => rights::revoke(client, rights, places).then_some(()).ok_or(WorkError::StillAllowed),

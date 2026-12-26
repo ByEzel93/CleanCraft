@@ -239,6 +239,8 @@ pub struct Shell {
     works: Vec<Work>,
     /// The rows of the Applications page that are updates to install.
     installs: HashMap<Part, HashSet<usize>>,
+    /// The rows of the Applications page that stand for programs, with their keys.
+    removals: HashMap<usize, String>,
     /// How many items each part's last scan found, and how many paths it gave out. The tags of its updates come after
     /// two rounds of the items, those of what lies in opened folders after all others.
     counts: HashMap<Part, (usize, usize)>,
@@ -338,6 +340,7 @@ impl Shell {
             paths: HashMap::new(),
             works: Vec::new(),
             installs: HashMap::new(),
+            removals: HashMap::new(),
             counts: HashMap::new(),
             folded: HashMap::new(),
             guards: Vec::new(),
@@ -966,7 +969,7 @@ impl Shell {
             Page::SmartCare => results::task(tag).or_else(|| self.install(page, tag)),
             Page::Performance => self.works.get(tag).cloned(),
             Page::Browser => self.session.tabs().tabs.get(tag).map(|t| Work::CloseTab(t.key.clone())),
-            Page::Applications => self.install(page, tag),
+            Page::Applications => self.install(page, tag).or_else(|| self.removals.get(&tag).cloned().map(Work::Uninstall)),
             Page::Protection => self.guards.get(tag.checked_sub(results::TASKS)?).map(|g| g.0.clone()),
             _ => None,
         }
@@ -1581,6 +1584,9 @@ impl Shell {
         let (report, home, now) = (self.session.report(part), self.session.home(), cleancraft_engine::now() as i64);
         self.paths.insert(part, results::paths(report));
         self.installs.insert(part, results::installs(report));
+        if part == Part::Apps {
+            self.removals = results::removals(report);
+        }
         self.counts.insert(part, (report.items.len(), results::paths(report).len()));
         self.folded.retain(|(p, _), _| *p != part);
         if part == Part::Clutter {

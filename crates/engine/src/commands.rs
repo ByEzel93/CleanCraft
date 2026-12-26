@@ -16,6 +16,7 @@ use crate::install;
 use crate::machine::{Machine, Places};
 use crate::map::{self, Map};
 use crate::prefs::{Care, Prefs};
+use crate::programs;
 use crate::progress::Mark;
 use crate::protection::{self, About, Protection};
 use crate::remove::RemoveError;
@@ -27,6 +28,7 @@ use crate::threats::Look;
 use crate::tweaks::{self, Tweak, Tweaks};
 use crate::undo::{Restored, Thrown, Undo, restore};
 use crate::walk::{Usage, Walker};
+use cleancraft_core::host::Host;
 use cleancraft_core::protection::Weak;
 use cleancraft_core::startup::Task;
 use cleancraft_core::{Category, Safety};
@@ -936,6 +938,7 @@ impl Session {
                 for report in [&mut self.apps.report, &mut self.care.report] {
                     report.updates.retain(|u| !tuned.done.contains(&Work::Update(u.path.clone())));
                 }
+                self.apps.report.programs.retain(|p| !tuned.done.contains(&Work::Uninstall(p.key.clone())));
                 self.tabs.tabs.retain(|t| !tuned.done.contains(&Work::CloseTab(t.key.clone())));
                 self.startup.logins.retain(|l| !tuned.done.contains(&Work::StopLogin(l.clone())));
                 self.startup.agents.retain(|a| !stopped(&a.path));
@@ -1093,7 +1096,8 @@ impl Session {
                     })
                 }
                 Part::Cleanup => scan(&places, &machine, &walker, &prefs.only(Care::Cleanup)),
-                Part::Apps => apps::scan(&places, &machine, &walker, now, Online::Updates),
+                Part::Apps if places.host == Host::Mac => apps::scan(&places, &machine, &walker, now, Online::Updates),
+                Part::Apps => programs::scan(&places, &machine, &walker),
                 Part::Clutter | Part::Map | Part::Startup | Part::Protection | Part::Cloud | Part::Tabs => clutter::scan(&places, &folder, &machine, &walker),
             };
             Event::Scanned(part, report)

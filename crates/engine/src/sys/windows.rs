@@ -26,9 +26,9 @@ use windows_sys::Win32::Storage::FileSystem::{
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
-    CREATE_NO_WINDOW, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
+    CREATE_NO_WINDOW, GetProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
 };
-use windows_sys::Win32::UI::Shell::ShellExecuteW;
+use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const BUF_LEN: usize = 128 * 1024;
@@ -277,26 +277,63 @@ pub(crate) fn program_of(process: u32) -> Option<PathBuf> {
     answered.then(|| PathBuf::from(OsString::from_wide(name.get(..len as usize).unwrap_or_default())))
 }
 
-/// Every process with its name, like `chrome.exe`.
-pub(crate) fn processes() -> Vec<(u32, String)> {
-    let mut found = Vec::new();
+/// Shows every process to `see`.
+fn each_process(mut see: impl FnMut(&PROCESSENTRY32W)) {
     // SAFETY: the list is ours to close, which `OwnedHandle` does. `one` says how large it is, as Windows asks, and
     // outlives the calls that write to it.
     unsafe {
         let list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if list == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
-            return found;
+            return;
         }
         let list = OwnedHandle::from_raw_handle(list);
         let mut one = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
         let mut more = Process32FirstW(list.as_raw_handle(), &raw mut one);
         while more != 0 {
-            let name: Vec<u16> = one.szExeFile.iter().copied().take_while(|c| *c != 0).collect();
-            found.push((one.th32ProcessID, String::from_utf16_lossy(&name)));
+            see(&one);
             more = Process32NextW(list.as_raw_handle(), &raw mut one);
         }
     }
+}
+
+/// Every process with its name, like `chrome.exe`.
+pub(crate) fn processes() -> Vec<(u32, String)> {
+    let mut found = Vec::new();
+    each_process(|one| {
+        let name: Vec<u16> = one.szExeFile.iter().copied().take_while(|c| *c != 0).collect();
+        found.push((one.th32ProcessID, String::from_utf16_lossy(&name)));
+    });
     found
+}
+
+/// Every process with the one that started it.
+pub(crate) fn parents() -> Vec<(u32, u32)> {
+    let mut found = Vec::new();
+    each_process(|one| found.push((one.th32ProcessID, one.th32ParentProcessID)));
+    found
+}
+
+/// Starts a program as a double click does, and gives its process. Windows asks for an administrator if it needs one.
+pub(crate) fn launch(program: &str, words: &str) -> io::Result<u32> {
+    let (program, words) = (wide(Path::new(program)), wide(Path::new(words)));
+    let mut how = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI,
+        lpFile: program.as_ptr(),
+        lpParameters: words.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // SAFETY: both texts end in zero and outlive the call, and `how` says how large it is. The process is ours to close.
+    unsafe {
+        if ShellExecuteExW(&raw mut how) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if how.hProcess.is_null() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(GetProcessId(OwnedHandle::from_raw_handle(how.hProcess).as_raw_handle()))
+    }
 }
 
 /// Windows can only end a process by force; programs with a window are asked to close it, see `crowd`.

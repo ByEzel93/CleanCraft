@@ -7,6 +7,7 @@ pub mod host;
 pub mod logins;
 pub mod map;
 pub mod origin;
+pub mod programs;
 pub mod projects;
 pub mod protection;
 pub mod recycled;

@@ -16,7 +16,7 @@ pub(crate) use own::{
 #[cfg(target_os = "linux")]
 pub(crate) use own::{ask_file_manager, is_ours, leads_elsewhere, processes};
 #[cfg(windows)]
-pub(crate) use own::{known_folder, processes, wide};
+pub(crate) use own::{known_folder, launch, parents, processes, wide};
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

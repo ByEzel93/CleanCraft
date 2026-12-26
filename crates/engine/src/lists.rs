@@ -1,6 +1,8 @@
 //! Lists that a system keeps for a person: the apps to open at login, the recent items, and the history of downloads.
 #[cfg(windows)]
 pub(crate) use own::everyones;
+#[cfg(target_os = "linux")]
+pub(crate) use own::language;
 #[cfg(target_os = "macos")]
 pub(crate) use own::{entries, forget};
 pub(crate) use own::{logins, remove_login};
