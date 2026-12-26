@@ -8,7 +8,7 @@ use buton3d::{Icon, Outline, Theme};
 use cleancraft_core::Category;
 use cleancraft_core::alerts::{FULL_TRASH_CHOICES, LOW_DISK_CHOICES, Topic};
 use cleancraft_core::protection::Depth;
-use cleancraft_engine::{Care, Command, Hitch, Language, Motion, Prefs, Remind, Renewal, Session, Shelf, Tweak, VERSION};
+use cleancraft_engine::{Care, Command, Hitch, Language, Motion, Prefs, Remind, Renewal, Session, Shelf, Site, Tweak, VERSION};
 use std::path::PathBuf;
 
 /// What a control does. A page knows its controls by their place among these.
@@ -111,11 +111,20 @@ fn choose<T: Copy>(value: &mut T, all: &[T], nth: usize) {
 }
 
 /// What is known about a newer CleanCraft, and what can be done about it.
-pub(crate) fn renewal(book: &mut Book, prefs: &Prefs, renewal: &Renewal) -> Vec<Line> {
-    let own = format!("CleanCraft {VERSION}");
+pub(crate) struct News {
+    pub good: bool,
+    /// Empty when there is nothing to say yet.
+    pub text: String,
+    /// Empty when there is nothing to press.
+    pub button: &'static str,
+    pub deed: Command,
+    pub note: &'static str,
+}
+
+pub(crate) fn news(renewal: &Renewal) -> News {
     let (good, text, button, deed) = match renewal {
-        Renewal::Unknown => (true, own, tr("Look Now"), Command::LookForRenewal),
-        Renewal::Homemade => (true, own, "", Command::LookForRenewal),
+        Renewal::Unknown => (true, String::new(), tr("Look Now"), Command::LookForRenewal),
+        Renewal::Homemade => (true, String::new(), "", Command::LookForRenewal),
         Renewal::Looking => (true, tr("Looking for a new version…").to_owned(), "", Command::LookForRenewal),
         Renewal::Silent => (false, tr("GitHub couldn't be reached").to_owned(), tr("Look Again"), Command::LookForRenewal),
         Renewal::Newest => (true, fill("CleanCraft {} is the newest version", &[VERSION]), tr("Look Now"), Command::LookForRenewal),
@@ -133,10 +142,16 @@ pub(crate) fn renewal(book: &mut Book, prefs: &Prefs, renewal: &Renewal) -> Vec<
         Renewal::Ready(_) => tr("The version you have now goes to the Trash."),
         _ => "",
     };
+    News { good, text, button, deed, note }
+}
+
+pub(crate) fn renewal(book: &mut Book, prefs: &Prefs, renewal: &Renewal) -> Vec<Line> {
+    let News { good, text, button, deed, note } = news(renewal);
+    let text = if text.is_empty() { format!("CleanCraft {VERSION}") } else { text };
     let mut lines = vec![Line::State { key: book.note(Deed::Do(vec![deed])), good, text, button: button.to_owned() }];
     lines.extend((!note.is_empty()).then(|| Line::Note(note.to_owned())));
     if matches!(renewal, Renewal::Ready(_) | Renewal::Failed(..)) {
-        let key = book.note(Deed::Do(vec![Command::OpenRelease]));
+        let key = book.note(Deed::Do(vec![Command::Visit(Site::Release)]));
         lines.push(Line::State { key, good: true, text: tr("What has changed").to_owned(), button: tr("Open GitHub").to_owned() });
     }
     let daily = book.set(tr("Look for new versions once a day"), prefs.renew, |p, on| p.renew = on);

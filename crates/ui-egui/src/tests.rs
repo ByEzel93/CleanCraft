@@ -32,10 +32,14 @@ impl Robot {
         robot
     }
 
-    /// While the settings are open they are drawn in place of the page: here is only one window.
+    /// While a small window is open it is drawn in place of the page: here is only one window.
     fn frame(&mut self, events: Vec<Input>) {
         self.time += 0.05;
-        let size = if self.shell.settings_open() && self.time > 0.1 { self.shell.settings_window().1 } else { vec2(1200.0, 760.0) };
+        let size = match (self.shell.about_open(), self.shell.settings_open()) {
+            (true, _) => self.shell.about_window().1,
+            (_, true) if self.time > 0.1 => self.shell.settings_window().1,
+            _ => vec2(1200.0, 760.0),
+        };
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
             time: Some(self.time),
@@ -44,7 +48,11 @@ impl Robot {
             ..Default::default()
         };
         let shell = &mut self.shell;
-        let mut out = self.ctx.run_ui(input, |ui| if shell.settings_open() { shell.settings_ui(ui) } else { shell.ui(ui) });
+        let mut out = self.ctx.run_ui(input, |ui| match (shell.about_open(), shell.settings_open()) {
+            (true, _) => shell.about_ui(ui),
+            (_, true) => shell.settings_ui(ui),
+            _ => shell.ui(ui),
+        });
         out.textures_delta.clear();
         self.next_frame = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
     }
@@ -1023,7 +1031,7 @@ fn a_setting_of_macos_goes_to_macos() {
 fn a_new_version_waits_for_a_click() {
     use crate::settings::{Book, Deed, renewal};
     use buton3d::pages::settings::Line;
-    use cleancraft_engine::{Command, Hitch, Prefs, Renewal};
+    use cleancraft_engine::{Command, Hitch, Prefs, Renewal, Site};
     let buttons = |state: &Renewal| -> Vec<(String, Command)> {
         let mut book = Book::default();
         let lines = renewal(&mut book, &Prefs::default(), state);
@@ -1037,7 +1045,7 @@ fn a_new_version_waits_for_a_click() {
         lines.iter().filter_map(button).collect()
     };
     let new = || "9.9".to_owned();
-    let page = ("Open GitHub".to_owned(), Command::OpenRelease);
+    let page = ("Open GitHub".to_owned(), Command::Visit(Site::Release));
     assert_eq!(buttons(&Renewal::Ready(new())), [("Install and Reopen".to_owned(), Command::Renew), page.clone()]);
     for hitch in [Hitch::Load, Hitch::Signature, Hitch::Place] {
         assert_eq!(buttons(&Renewal::Failed(new(), hitch)), [("Try Again".to_owned(), Command::Renew), page.clone()]);
@@ -1207,4 +1215,35 @@ fn what_grew_leads_to_its_folder_on_the_map() {
     // The only row of the list above the button.
     r.click(1000.0, 584.0);
     assert_eq!(r.shell.flow(Page::DiskMap).unwrap().map_place(), [2]);
+}
+
+/// The window says which version this is and what is known about a newer one, and its buttons lead there.
+#[test]
+fn about_says_what_cleancraft_is() {
+    use crate::about::command;
+    use crate::menu::Choice;
+    use buton3d::pages::about::Press;
+    use cleancraft_engine::{Command, Renewal, Site, VERSION};
+    let mut r = Robot::new();
+    let words = |r: &mut Robot, state: &Renewal| r.shell.about.words(&r.ctx, state);
+    let first = words(&mut r, &Renewal::Unknown);
+    assert!(first.version.contains(VERSION) && first.icon.is_some() && first.links.len() == 4);
+    let ready = Renewal::Ready("9.9".into());
+    let found = words(&mut r, &ready);
+    assert!(found.calls && found.state.contains("9.9") && !first.calls);
+    assert_eq!([command(Press::Button, &ready), command(Press::Button, &Renewal::Newest)], [Command::Renew, Command::LookForRenewal]);
+    let sites = [Site::Release, Site::Home, Site::Report, Site::Licence];
+    assert_eq!([0, 1, 2, 3].map(|n| command(Press::Link(n), &ready)), sites.map(Command::Visit));
+
+    // The menu opens it, "Check for Updates…" too, and Escape closes it. The settings aren't touched.
+    r.shell.choose(Choice::About);
+    r.wait(0.3);
+    assert!(r.shell.about_open() && !r.shell.settings_open() && !r.shell.take_about_call());
+    r.shell.choose(Choice::Look);
+    assert!(r.shell.take_about_call(), "it was open already");
+    r.wait(0.3);
+    r.key(Key::Escape);
+    assert!(!r.shell.about_open());
+    r.shell.choose(Choice::Part(7));
+    assert_eq!(r.shell.page, Page::DiskMap);
 }

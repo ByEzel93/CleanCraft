@@ -14,10 +14,31 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const REPOSITORY: &str = "ByEzel93/CleanCraft";
-pub(crate) const PAGE: &str = "https://github.com/ByEzel93/CleanCraft/releases/latest";
 const ID: &str = "io.github.byezel93.cleancraft";
 /// The SHA-1 of the certificate, as codesign writes it.
 const SIGNER: &str = include_str!("../assets/signer.txt");
+/// A page about CleanCraft on GitHub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Site {
+    Home,
+    /// The newest version and what has changed in it.
+    Release,
+    /// Where somebody can tell about a problem.
+    Report,
+    Licence,
+}
+
+impl Site {
+    pub(crate) fn address(self) -> &'static str {
+        match self {
+            Self::Home => "https://github.com/ByEzel93/CleanCraft",
+            Self::Release => "https://github.com/ByEzel93/CleanCraft/releases/latest",
+            Self::Report => "https://github.com/ByEzel93/CleanCraft/issues/new",
+            Self::Licence => "https://github.com/ByEzel93/CleanCraft/blob/main/LICENSE",
+        }
+    }
+}
+
 /// The version of this program.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

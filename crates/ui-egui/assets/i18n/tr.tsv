@@ -756,7 +756,7 @@ Asks macOS to give up files it can do without, like copies of what is in iCloud.
 Without Full Disk Access, {} folders stayed unseen.	Tam Disk Erişimi olmadığı için {} klasöre bakılamadı.
 Give Access	Erişim Ver
 Get Info	Bilgi Al
-These apps are open. If you quit them, their files can go completely too:	Bu uygulamalar açık. Kapatırsan onlarınki de tam temizlenir:
+These apps are open. Quit them to clean and update them too. Updated ones open again:	Bu uygulamalar açık. Kapatırsan onlar da temizlenir, güncellenir. Güncellenenler yeniden açılır:
 Quit	Kapat
 Quit All	Hepsini Kapat
 quitting…	kapanıyor…
@@ -1013,3 +1013,25 @@ Open GitHub	GitHub'ı Aç
 Look for new versions once a day	Günde bir kez yeni sürüme bak
 CleanCraft asks GitHub which version is the newest. Nothing about you or your files is sent.	CleanCraft, GitHub'a en yeni sürümü sorar. Sana ya da dosyalarına dair hiçbir şey gönderilmez.
 Try Again	Yeniden Dene
+About CleanCraft	CleanCraft Hakkında
+Check for Updates…	Güncellemeleri Denetle…
+Services	Servisler
+Hide CleanCraft	CleanCraft'ı Gizle
+Hide Others	Diğerlerini Gizle
+Show All	Tümünü Göster
+Go	Git
+Window	Pencere
+Help	Yardım
+Minimize	Simge Durumuna Küçült
+Zoom	Büyüt/Küçült
+Close Window	Pencereyi Kapat
+Bring All to Front	Tümünü Öne Getir
+CleanCraft on GitHub	GitHub'da CleanCraft
+What's New	Yenilikler
+Report a Problem	Sorun Bildir
+Source Code	Kaynak Kodu
+Licence	Lisans
+Version {}	Sürüm {}
+Is there a newer version?	Daha yeni bir sürüm var mı?
+See what takes up space, and clear it safely.	Mac'inde neyin yer kapladığını gör, güvenle temizle.
+Free and open source, MIT or Apache-2.0	Ücretsiz ve açık kaynak, MIT ya da Apache-2.0

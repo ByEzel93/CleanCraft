@@ -1,16 +1,11 @@
-//! The window with the settings: an ordinary window of macOS that is as high as its open tab. Its title bar is clear,
-//! so that the tabs reach to the top.
+//! The small windows: the settings, as high as their open tab, and the one that says what CleanCraft is. Both are
+//! ordinary windows of macOS. Their title bar is clear, so that what they show reaches to the top.
 use cleancraft_ui_egui::Shell;
-use egui::{Context, ViewportBuilder, ViewportCommand, ViewportId};
+use egui::{Context, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 use objc2_app_kit::{NSColor, NSColorSpace};
 
-/// Shows the window while the settings are open. Call it after the page.
-pub fn show(ctx: &Context, shell: &mut Shell) {
-    if !shell.settings_open() {
-        return;
-    }
-    let id = ViewportId::from_hash_of("settings");
-    let (title, size) = shell.settings_window();
+/// Shows a window for as long as this is called with every frame. Returns whether somebody closes it.
+fn window(ctx: &Context, name: &str, title: &str, size: Vec2, mut draw: impl FnMut(&mut Ui)) -> bool {
     let look = ViewportBuilder::default()
         .with_title(title)
         .with_inner_size(size)
@@ -20,14 +15,35 @@ pub fn show(ctx: &Context, shell: &mut Shell) {
         .with_fullsize_content_view(true)
         .with_titlebar_shown(false)
         .with_title_shown(false);
-    ctx.show_viewport_immediate(id, look, |ui, _| {
-        shell.settings_ui(ui);
-        if ui.input(|i| i.viewport().close_requested()) {
+    ctx.show_viewport_immediate(ViewportId::from_hash_of(name), look, |ui, _| {
+        draw(ui);
+        ui.input(|i| i.viewport().close_requested())
+    })
+}
+
+fn to_front(ctx: &Context, name: &str) {
+    ctx.send_viewport_cmd_to(ViewportId::from_hash_of(name), ViewportCommand::Focus);
+}
+
+/// Shows the windows that are open. Call it after the page.
+pub fn show(ctx: &Context, shell: &mut Shell) {
+    if shell.settings_open() {
+        let (title, size) = shell.settings_window();
+        if window(ctx, "settings", &title, size, |ui| shell.settings_ui(ui)) {
             shell.close_settings();
         }
-    });
-    if shell.take_settings_call() {
-        ctx.send_viewport_cmd_to(id, ViewportCommand::Focus);
+        if shell.take_settings_call() {
+            to_front(ctx, "settings");
+        }
+    }
+    if shell.about_open() {
+        let (title, size) = shell.about_window();
+        if window(ctx, "about", title, size, |ui| shell.about_ui(ui)) {
+            shell.close_about();
+        }
+        if shell.take_about_call() {
+            to_front(ctx, "about");
+        }
     }
 }
 

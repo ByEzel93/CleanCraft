@@ -35,6 +35,7 @@ mod tests {
     #[test]
     fn every_text_has_a_translation() {
         let sources = [
+            include_str!("about.rs"),
             include_str!("alerts.rs"),
             include_str!("care.rs"),
             include_str!("lib.rs"),

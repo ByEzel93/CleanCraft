@@ -1,5 +1,6 @@
 //! L2: the egui shell. Pages come from the design crate, `buton3d`; this layer feeds them what the
 //! session found and turns what the person does into commands. It never changes the session directly.
+mod about;
 mod alerts;
 mod care;
 mod crowd;
@@ -264,6 +265,7 @@ pub struct Shell {
     hidden: Option<Hidden>,
     /// The time of the cleanup about which the question is open whether to undo it.
     returning: Option<u64>,
+    about: about::Window,
     /// The settings have a window of their own.
     settings: Settings,
     settings_open: bool,
@@ -288,6 +290,11 @@ pub struct Shell {
     looked: Option<u64>,
     /// The newer version somebody has heard about, and whether that still has to be passed on.
     newer: Option<(String, bool)>,
+}
+
+/// Whether somebody closes a small window with the keyboard.
+fn wants_to_close(i: &mut egui::InputState) -> bool {
+    i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) || i.consume_key(egui::Modifiers::COMMAND, egui::Key::W)
 }
 
 impl Shell {
@@ -341,6 +348,7 @@ impl Shell {
             note: None,
             hidden: None,
             returning: None,
+            about: about::Window::default(),
             settings: settings::window(),
             settings_open: false,
             settings_called: false,
@@ -444,6 +452,18 @@ impl Shell {
             menu::Choice::Memory => self.open(Page::Performance),
             menu::Choice::Settings => self.open_settings(),
             menu::Choice::Renew => self.renew(),
+            menu::Choice::About => self.about.call(),
+            menu::Choice::Look => {
+                // One that was found already waits there to be installed.
+                if self.newer().is_none() {
+                    self.dispatch(Command::LookForRenewal);
+                }
+                self.about.call();
+            }
+            menu::Choice::Part(nth) => {
+                self.show_part(nth);
+            }
+            menu::Choice::Visit(site) => self.dispatch(Command::Visit(site)),
         }
     }
 
@@ -502,6 +522,47 @@ impl Shell {
         self.speed = Some(text);
     }
 
+    /// The window that says what CleanCraft is. The app shows it while it is open.
+    pub fn about_open(&self) -> bool {
+        self.about.open
+    }
+
+    /// Whether that window has to come to the front now.
+    pub fn take_about_call(&mut self) -> bool {
+        std::mem::take(&mut self.about.called)
+    }
+
+    pub fn close_about(&mut self) {
+        self.about.open = false;
+    }
+
+    /// The title of that window and the size it needs.
+    pub fn about_window(&mut self) -> (&'static str, egui::Vec2) {
+        let words = self.about.words(&self.ctx, self.session.renewal());
+        (tr("About CleanCraft"), words.size(&self.ctx, &self.style))
+    }
+
+    /// Draws that window.
+    pub fn about_ui(&mut self, ui: &mut Ui) {
+        self.drag_by_the_top(ui);
+        let style = Style { corner: 0.0, ..self.style.clone() };
+        let words = self.about.words(&self.ctx, self.session.renewal());
+        if let Some(press) = words.show(ui, &style, Page::SmartCare.theme()) {
+            self.dispatch(about::command(press, self.session.renewal()));
+        }
+        if ui.input_mut(wants_to_close) {
+            self.close_about();
+        }
+    }
+
+    /// Lets the upper edge of a window without a title bar move it.
+    fn drag_by_the_top(&self, ui: &Ui) {
+        let strip = Rect::from_min_size(ui.max_rect().min, vec2(ui.max_rect().width(), 32.0));
+        if ui.interact(strip, ui.scope_id().with("strip"), Sense::click_and_drag()).drag_started() {
+            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
+        }
+    }
+
     /// Opens the window with the settings. The app shows it while [`Shell::settings_open`] says so.
     pub fn open_settings(&mut self) {
         self.read_settings();
@@ -550,17 +611,13 @@ impl Shell {
         if ui.input(|i| i.time) - self.settings_read > 1.0 {
             self.read_settings();
         }
-        let strip = Rect::from_min_size(ui.max_rect().min, vec2(ui.max_rect().width(), 32.0));
-        if ui.interact(strip, egui::Id::unique("settings_strip"), Sense::click_and_drag()).drag_started() {
-            ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
-        }
+        self.drag_by_the_top(ui);
         let style = Style { corner: 0.0, ..self.style.clone() };
         let change = self.settings.show(ui, &style);
         if let Some(change) = change {
             self.change_setting(change);
         }
-        let shut = |i: &mut egui::InputState| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape) || i.consume_key(egui::Modifiers::COMMAND, egui::Key::W);
-        if ui.input_mut(shut) {
+        if ui.input_mut(wants_to_close) {
             self.close_settings();
         }
     }
@@ -610,9 +667,9 @@ impl Shell {
         }
         i18n::set_language(self.session.prefs().language.code());
         let (place, page, calm, top) = (self.place, self.page, self.calm, self.top);
-        let (tab, accent) = (self.settings.at, self.settings.accent);
+        let (tab, accent, about) = (self.settings.at, self.settings.accent, std::mem::take(&mut self.about));
         *self = Self::new(&self.ctx.clone(), self.session.home().to_path_buf());
-        (self.place, self.page) = (place, page);
+        (self.place, self.page, self.about) = (place, page, about);
         self.set_calm(calm);
         if top == 0 {
             self.map_the_disk();

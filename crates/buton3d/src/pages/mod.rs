@@ -22,6 +22,7 @@
 // Eski egui sürümleriyle de derlensin diye eski adlar kullanılıyor.
 #![allow(deprecated)]
 
+pub mod about;
 mod activity;
 mod ask;
 mod cards;
@@ -35,6 +36,7 @@ mod sheet;
 mod slot;
 mod tools;
 
+pub use about::About;
 pub use activity::{thousands, Activity, Slice};
 pub use ask::{dialog, Answer, Opener, Quitting};
 pub use data::{decimal_comma, size_text, Control, Family, Group, Grown, GrownRow, Headline, Item, Node, Section, Shelf};

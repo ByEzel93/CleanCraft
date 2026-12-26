@@ -27,4 +27,5 @@ The lines follow the fur in the photo [Raton laveur zoo la garenne](https://comm
 - `make-icon.sh`: makes the files below from the master.
 - `cleancraft-1024.png`: the tile.
 - `macos/cleancraft-mac-1024.png`, `macos/cleancraft-mac-512.png`: the tile on Apple's icon grid (824 of 1024, centred), so the Dock shows it as large as other apps.
+- `../../crates/ui-egui/assets/icon.png`: the tile in the About window.
 - `cleancraft.icns`: the macOS icon (16 to 1024), from the picture on Apple's grid.
