@@ -41,6 +41,19 @@ pub fn entry_name<'a>(text: &'a str, language: &str) -> Option<&'a str> {
     field(&format!("Name[{language}]")).or_else(|| field("Name"))
 }
 
+/// The program in the `Exec` line of such a file: the first word, which may stand in quotes.
+pub fn first_word(command: &str) -> String {
+    let command = command.trim();
+    let Some(quoted) = command.strip_prefix('"') else { return command.split_whitespace().next().unwrap_or_default().to_owned() };
+    let mut word = String::new();
+    let mut letters = quoted.chars();
+    while let Some(letter) = letters.next().filter(|l| *l != '"') {
+        // In the file itself each backslash is written twice.
+        word.extend(if letter == '\\' { letters.find(|l| *l != '\\') } else { Some(letter) });
+    }
+    word
+}
+
 /// The same file, saying that it doesn't start any more.
 pub fn switched_off(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 16);
@@ -78,6 +91,7 @@ pub fn is_desktops_own(file: &str) -> bool {
         "ibus",
         "im-launch",
         "kaccess",
+        "light-locker",
         "lxqt",
         "mate-",
         "nm-applet",
@@ -102,6 +116,8 @@ pub fn is_desktops_own(file: &str) -> bool {
         "xdg-",
         "xfce",
         "xfsettingsd",
+        "xscreensaver",
+        "xss-lock",
     ];
     let file = file.to_lowercase();
     OWN.iter().any(|own| file.starts_with(own)) || file.contains("polkit") || file.contains("keyring")
@@ -209,6 +225,24 @@ mod tests {
             assert!(is_desktops_own(own), "{own}");
         }
         assert!(!is_desktops_own("slack.desktop") && !is_desktops_own("com.nextcloud.desktopclient.nextcloud.desktop"));
+    }
+
+    #[test]
+    fn screen_locks_belong_to_the_desktop() {
+        assert!(["xscreensaver.desktop", "light-locker.desktop", "xss-lock.desktop"].into_iter().all(is_desktops_own));
+    }
+
+    #[test]
+    fn the_program_of_a_line_is_found() {
+        for (command, program) in [
+            ("/opt/chat/chat --quiet %U", "/opt/chat/chat"),
+            ("env LANG=C notes", "env"),
+            (r#""/opt/My App/app" --start"#, "/opt/My App/app"),
+            (r#""/opt/a\\$b/app""#, "/opt/a$b/app"),
+            ("", ""),
+        ] {
+            assert_eq!(first_word(command), program);
+        }
     }
 
     #[test]

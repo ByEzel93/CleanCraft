@@ -39,8 +39,15 @@ fn in_folder(top: &Key, folder: &GUID) -> Vec<Login> {
     let Some(folder) = known_folder(folder) else { return Vec::new() };
     let read = |path: PathBuf| {
         let file = path.file_name()?.to_str()?.to_owned();
-        let fits = !file.eq_ignore_ascii_case("desktop.ini") && path.is_file() && goes(top, LIST, &file);
-        fits.then(|| Some(Login { name: path.file_stem()?.to_str()?.to_owned(), entry: format!(r"{LIST}\{file}"), path: path.clone() }))?
+        if file.eq_ignore_ascii_case("desktop.ini") || !path.is_file() || !goes(top, LIST, &file) {
+            return None;
+        }
+        let is_shortcut = path.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"));
+        let target = if is_shortcut { sys::target_of(&path) } else { None };
+        // What is gone starts nothing.
+        let is_there = target.as_ref().is_none_or(|t| t.exists());
+        let name = path.file_stem()?.to_str()?.to_owned();
+        is_there.then(|| Login { name, entry: format!(r"{LIST}\{file}"), path: target.unwrap_or(path) })
     };
     crate::machine::opened(&folder).filter_map(read).collect()
 }
@@ -86,11 +93,19 @@ mod tests {
         run.set_string("CleanCraft gone", r"C:\no\such\program.exe").unwrap();
         let file = known_folder(&FOLDERID_Startup).unwrap().join("CleanCraft test.cmd");
         std::fs::write(&file, "rem nothing").unwrap();
+        // One shortcut to a program that is there, and one to a program that is gone.
+        let links = ["CleanCraft test link.lnk", "CleanCraft test old.lnk"].map(|name| file.with_file_name(name));
+        for (link, target) in [(&links[0], program.to_str().unwrap()), (&links[1], r"C:\no\such\program.exe")] {
+            let make = format!("$l = (New-Object -ComObject WScript.Shell).CreateShortcut('{}'); $l.TargetPath = '{target}'; $l.Save()", link.display());
+            assert!(std::process::Command::new("powershell").args(["-NoProfile", "-Command", &make]).status().unwrap().success());
+        }
+        assert_eq!(sys::target_of(&links[1]), Some(PathBuf::from(r"C:\no\such\program.exe")));
+        assert_eq!(sys::target_of(&file), None);
 
         let ours = || logins().into_iter().filter(|l| l.name.starts_with("CleanCraft")).collect::<Vec<_>>();
         let found = ours();
         let paths: Vec<_> = found.iter().map(|l| (l.name.as_str(), l.path.as_path())).collect();
-        assert_eq!(paths, [(NAME, program.as_path()), (NAME, file.as_path())]);
+        assert_eq!(paths, [(NAME, program.as_path()), ("CleanCraft test link", program.as_path()), (NAME, file.as_path())]);
         assert!(found.iter().all(remove_login) && ours().is_empty());
         assert!(run.get_string(NAME).is_ok() && file.exists(), "only a mark is made");
         // A program that wants to start again has to be allowed by the person.
@@ -100,8 +115,8 @@ mod tests {
 
         run.remove_value(NAME).unwrap();
         run.remove_value("CleanCraft gone").unwrap();
-        std::fs::remove_file(&file).unwrap();
-        for (marks, name) in [("Run", NAME), ("StartupFolder", "CleanCraft test.cmd")] {
+        links.iter().chain([&file]).for_each(|file| std::fs::remove_file(file).unwrap());
+        for (marks, name) in [("Run", NAME), ("StartupFolder", "CleanCraft test.cmd"), ("StartupFolder", "CleanCraft test link.lnk")] {
             CURRENT_USER.create(format!(r"{MARKS}\{marks}")).unwrap().remove_value(name).unwrap();
         }
     }

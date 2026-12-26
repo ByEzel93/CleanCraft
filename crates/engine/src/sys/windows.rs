@@ -14,9 +14,12 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::null;
-use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-use windows::core::GUID;
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
+    STGM_READ,
+};
+use windows::Win32::UI::Shell::{IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink};
+use windows::core::{GUID, Interface, PCWSTR};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
@@ -311,6 +314,44 @@ pub(crate) fn parents() -> Vec<(u32, u32)> {
     let mut found = Vec::new();
     each_process(|one| found.push((one.th32ProcessID, one.th32ParentProcessID)));
     found
+}
+
+/// This thread's stay in the world of the shell.
+pub(crate) struct Stay(bool);
+
+impl Stay {
+    pub(crate) fn begin() -> Self {
+        // SAFETY: takes plain marks. A thread that is already there another way can still use the shell.
+        Self(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok())
+    }
+}
+
+impl Drop for Stay {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: ends what `begin` began on this thread, after everything made since is gone.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// The file that a shortcut opens, also when it is gone. `None` when it opens something else, like an app from the Store.
+pub(crate) fn target_of(shortcut: &Path) -> Option<PathBuf> {
+    let _stay = Stay::begin();
+    let name = wide(shortcut);
+    let mut target = vec![0; 32 * 1024];
+    // SAFETY: the calls are the ones Microsoft documents. `name` ends in zero, `target` is writable, and null is allowed for
+    // what nobody asks for. Nothing looks for a file that has moved.
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        link.cast::<IPersistFile>().ok()?.Load(PCWSTR(name.as_ptr()), STGM_READ).ok()?;
+        link.GetPath(&mut target, std::ptr::null_mut(), 0).ok()?;
+    }
+    let length = target.iter().position(|unit| *unit == 0)?;
+    let target = PathBuf::from(OsString::from_wide(target.get(..length)?));
+    // Shortcuts of an installer only name its picture there.
+    let pictures = std::env::var_os("SystemRoot").map(|top| Path::new(&top).join("Installer"));
+    (target.is_absolute() && !pictures.is_some_and(|p| target.starts_with(p))).then_some(target)
 }
 
 /// Starts a program as a double click does, and gives its process. Windows asks for an administrator if it needs one.
