@@ -79,6 +79,6 @@ pub use tabs::{Tab, TabKey, Tabs, scan as scan_tabs};
 pub use threats::Look;
 pub use tweaks::{Tweak, Tweaks};
 pub use undo::{Restored, Thrown, undo, undoable};
-pub use updates::Update;
+pub use updates::{Hurdle, Update};
 pub use vitals::{Battery, Eater, Verdict, Vitals, vitals};
 pub use walk::{Usage, Walker};

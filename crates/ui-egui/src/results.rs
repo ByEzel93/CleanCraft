@@ -13,8 +13,8 @@ use cleancraft_core::startup::{Starts, Task};
 use cleancraft_core::tabs::{Fate, host};
 use cleancraft_core::{Category, Safety};
 use cleancraft_engine::{
-    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Growth, Image, Map, Parts, Picture, Protection, Report, Scrap, Server, Service,
-    Shape, Startup, Tab, Tabs, Take, Update, Work, is_in_photos,
+    About, Agent, Busy, Chore, Cleaned, Drive, Entry, Flaw, Freed, Grant, Growth, Hurdle, Image, Map, Parts, Picture, Protection, Report, Scrap, Server,
+    Service, Shape, Startup, Tab, Tabs, Take, Update, Work, is_in_photos,
 };
 use egui::load::SizedTexture;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -642,8 +642,24 @@ pub(crate) fn update(report: &Report, home: &Path, n: usize, u: &Update) -> Item
     row.tag = 2 * report.items.len() + n;
     row.ignorable = true;
     row.no_file = u.system;
-    row.tip = tip(&u.path, home, "");
+    let mut more = String::new();
+    if let Some([word, why]) = u.hurdle.map(hurdle_text) {
+        row.detail = format!("{} · {word}", row.detail);
+        more = format!("{why}\n");
+    }
+    row.tip = tip(&u.path, home, &more);
     row
+}
+
+/// Why CleanCraft doesn't install an update itself: beside the versions, and in full.
+fn hurdle_text(hurdle: Hurdle) -> [&'static str; 2] {
+    match hurdle {
+        Hurdle::Nameless => [
+            tr("maker can't be verified"),
+            tr("CleanCraft can't check that the new version is from the same maker. If you changed this app yourself, an update undoes that."),
+        ],
+        Hurdle::Locked => [tr("needs an administrator"), tr("Your account may not replace this app.")],
+    }
 }
 
 /// The Applications page's cards.

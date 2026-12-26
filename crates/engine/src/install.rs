@@ -338,8 +338,16 @@ mod tests {
     fn a_real_update_passes_the_checks() {
         let (app, url) = (PathBuf::from(std::env::var("APP").unwrap()), std::env::var("URL").unwrap());
         let id = text(&info(&app).unwrap(), "CFBundleIdentifier").unwrap();
-        let update =
-            Update { path: app, name: String::new(), from: String::new(), to: String::new(), store: false, system: false, download: Download::new(&url, None) };
+        let update = Update {
+            path: app,
+            name: String::new(),
+            from: String::new(),
+            to: String::new(),
+            store: false,
+            system: false,
+            download: Download::new(&url, None),
+            hurdle: None,
+        };
         let dir = tempfile::tempdir().unwrap();
         let new = prepare(&update, &id, &dir.path().canonicalize().unwrap(), &Progress::default());
         println!("{new:?}");

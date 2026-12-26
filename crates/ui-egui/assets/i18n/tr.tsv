@@ -485,6 +485,10 @@ CleanCraft wants to move what you chose to the Trash.	CleanCraft seçtiklerini �
 CleanCraft fetches the new version and checks who signed it. The old one goes to the Trash.	CleanCraft yeni sürümü indirir, kimin imzaladığına bakar. Eskisi Çöp Sepeti'ne gider.
 These update themselves once they are open, or in the App Store.	Bunlar açılınca kendini günceller ya da App Store'dan güncellenir.
 Open to Update	Açıp Güncelle
+maker can't be verified	yapımcısı doğrulanamıyor
+CleanCraft can't check that the new version is from the same maker. If you changed this app yourself, an update undoes that.	Yeni sürümün aynı yapımcıdan geldiğini CleanCraft doğrulayamıyor. Bu uygulamayı sen değiştirdiysen güncelleme değişikliğini siler.
+needs an administrator	yönetici izni gerekiyor
+Your account may not replace this app.	Hesabının bu uygulamayı değiştirme izni yok.
 quit the app first	önce uygulamadan çık
 couldn't be downloaded	indirilemedi
 the new version couldn't be verified	yeni sürüm doğrulanamadı
