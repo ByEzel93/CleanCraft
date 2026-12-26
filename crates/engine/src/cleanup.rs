@@ -262,7 +262,11 @@ fn judge(root: &Root, path: &Path, home: &Path, machine: &Machine) -> Option<Str
         Pick::Children | Pick::Except(_) | Pick::ClosedLogs | Pick::Files(_) | Pick::Named(_) | Pick::Chromium | Pick::Setups => true,
     };
     // Caches and logs are often named after the id of their app.
-    let known = |id: &str| if matches!(root.rule.category, Category::AppCaches | Category::Logs) { icons::known_name(id) } else { None };
+    let is_boxed = path.strip_prefix(home).is_ok_and(|p| p.starts_with(".var/app"));
+    let known = |id: &str| match root.rule.category {
+        Category::AppCaches | Category::Logs => icons::known_name(id).or_else(|| judge::boxed_name(id).filter(|_| is_boxed)),
+        _ => None,
+    };
     junk.then(|| match &root.app {
         Some(app) if *app != name => format!("{} · {name}", known(app).as_deref().unwrap_or(app)),
         _ => known(&name).unwrap_or_else(|| name.into_owned()),

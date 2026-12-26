@@ -230,8 +230,27 @@ pub fn is_chromium(folder: &Path) -> bool {
     ["Cache/Cache_Data", "Code Cache/js"].iter().any(|d| folder.join(d).symlink_metadata().is_ok_and(|m| m.is_dir()))
 }
 
+/// What people call a Flatpak app: `org.gimp.GIMP` is GIMP, and `org.telegram.desktop` is telegram.
+pub(crate) fn boxed_name(id: &str) -> Option<String> {
+    let mut parts = id.split('.').skip(1).collect::<Vec<_>>();
+    let is_general = |part: &str| ["desktop", "app", "client"].iter().any(|word| part.eq_ignore_ascii_case(word));
+    if parts.len() > 1 && parts.last().is_some_and(|last| is_general(last)) {
+        parts.pop();
+    }
+    parts.last().filter(|last| !last.is_empty()).map(|last| (*last).to_owned())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn flatpak_apps_go_by_their_own_name() {
+        for (id, name) in [("org.gimp.GIMP", "GIMP"), ("org.telegram.desktop", "telegram"), ("com.example.App", "example"), ("org.mozilla.firefox", "firefox")]
+        {
+            assert_eq!(boxed_name(id).as_deref(), Some(name));
+        }
+        assert_eq!([boxed_name("painter"), boxed_name("org.")], [None, None]);
+    }
+
     use super::*;
     #[cfg(unix)]
     use crate::sys::link as symlink;
