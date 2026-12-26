@@ -624,7 +624,8 @@ pub(crate) fn clean_and_run(mut items: Vec<Item>, tasks: &[Task], machine: &Mach
             }
         }
         if guarded.len() == waits {
-            progress.end(mark);
+            let well = matches!((&mark, out.moved.last()), (Mark::Item(path), Some(last)) if last.path == *path);
+            progress.end(mark, well);
         }
         progress.step();
     }
@@ -661,7 +662,19 @@ fn from_photos(pictures: Vec<Item>, progress: &Progress, out: &mut Outcome) {
         }
         progress.step();
     }
-    marks.into_iter().for_each(|mark| progress.end(mark));
+    say_ended(marks, progress, out);
+}
+
+/// Says of each whether it went.
+fn say_ended(marks: Vec<Mark>, progress: &Progress, out: &Outcome) {
+    let moved: HashSet<&Path> = out.moved.iter().map(|i| i.path.as_path()).collect();
+    for mark in marks {
+        let well = match &mark {
+            Mark::Item(path) => moved.contains(path.as_path()),
+            Mark::Work(work) => out.ran.done.contains(work),
+        };
+        progress.end(mark, well);
+    }
 }
 
 fn delete(item: &Item, machine: &Machine, progress: &Progress) -> Result<(), RemoveError> {
@@ -683,7 +696,6 @@ fn with_password(guarded: Vec<Item>, shared: Vec<(Item, Piece)>, tasks: &[Task],
     let marks: Vec<Mark> = tasks.iter().map(|t| Mark::Work(Work::Run(*t))).chain(guarded.iter().map(|i| Mark::Item(i.path.clone()))).collect();
     marks.first().cloned().into_iter().for_each(|first| progress.work_on(first));
     let answer = if script.is_empty() { None } else { ask_as_administrator(&script, question, progress) };
-    marks.into_iter().for_each(|mark| progress.end(mark));
     out.ran = startup::endings(tasks, answer.as_ref());
     let mut ends = plan.end(answer.as_ref()).into_iter();
     let firsts: Vec<_> = ends.by_ref().take(guarded.len()).collect();
@@ -693,6 +705,7 @@ fn with_password(guarded: Vec<Item>, shared: Vec<(Item, Piece)>, tasks: &[Task],
         later.extend(item.shared().iter().map(|p| (rest.clone(), p.clone())));
         take(item, Some(end), out);
     }
+    say_ended(marks, progress, out);
     for ((item, piece), end) in later.into_iter().chain(shared).zip(ends) {
         match end {
             Ok(to) => {

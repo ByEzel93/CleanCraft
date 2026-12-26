@@ -80,6 +80,8 @@ fn words() -> Words {
         running: tr("working…"),
         skipped: tr("skipped"),
         finished: tr("finished"),
+        partly: tr("finished, {} failed"),
+        failed: tr("failed"),
         other_items: tr("Other items"),
         system_item: tr("This has to stay: macOS or an app needs it, or it is locked."),
         open_it: tr("This folder stays. Open it to pick what is inside."),

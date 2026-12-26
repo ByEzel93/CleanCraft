@@ -1,7 +1,7 @@
 //! Which installed apps have a newer version. Asks the address each app names for its own updates, and
 //! Apple for apps from the App Store. Nothing is downloaded or installed: the app or the App Store does that.
 use crate::apps::can_move;
-use crate::install::Download;
+use crate::install::{Download, names_its_maker};
 use crate::machine::{Machine, ask};
 use crate::progress::Progress;
 use cleancraft_core::versions::compare;
@@ -25,6 +25,29 @@ pub struct Update {
     pub system: bool,
     /// Where the new version is, when CleanCraft can put it in place itself.
     pub(crate) download: Option<Download>,
+    /// Why CleanCraft leaves it to the app, although it knows where the new version is.
+    pub hurdle: Option<Hurdle>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hurdle {
+    /// Its signature doesn't say who made it, so nobody can tell that a new version is from the same maker. An app that
+    /// somebody changed on this Mac is like that too.
+    Nameless,
+    /// This account may not replace it.
+    Locked,
+}
+
+impl Hurdle {
+    fn of(app: &Path) -> Option<Self> {
+        if !can_move(app) {
+            Some(Self::Locked)
+        } else if !names_its_maker(app) {
+            Some(Self::Nameless)
+        } else {
+            None
+        }
+    }
 }
 
 impl Update {
@@ -57,7 +80,7 @@ fn newer_macos(known: &plist::Value, now: &str) -> Option<Update> {
     };
     let newer = list.iter().filter_map(read).filter(|(_, version)| compare(version, now) == Ordering::Greater);
     let (_, to) = newer.max_by(|a, b| compare(&a.1, &b.1))?;
-    Some(Update { path: SOFTWARE_UPDATE.into(), name: "macOS".into(), from: now.to_owned(), to, store: false, system: true, download: None })
+    Some(Update { path: SOFTWARE_UPDATE.into(), name: "macOS".into(), from: now.to_owned(), to, store: false, system: true, download: None, hurdle: None })
 }
 
 /// Where an app's newest version is written down.
@@ -287,9 +310,10 @@ pub(crate) fn check(apps: &[Candidate], progress: &Progress, fetch: impl Fn(&str
 
     let found = Mutex::new(Vec::new());
     let add = |app: &Candidate, to: String, download: Option<Download>| {
-        let download = download.filter(|_| can_move(&app.path));
+        let hurdle = download.as_ref().and_then(|_| Hurdle::of(&app.path));
+        let download = download.filter(|_| hurdle.is_none());
         let store = matches!(app.source, Source::Store(_));
-        let update = Update { path: app.path.clone(), name: app.name.clone(), from: app.version.clone(), to, store, system: false, download };
+        let update = Update { path: app.path.clone(), name: app.name.clone(), from: app.version.clone(), to, store, system: false, download, hurdle };
         found.lock().unwrap_or_else(PoisonError::into_inner).push(update);
     };
     let next = AtomicUsize::new(0);
@@ -421,6 +445,16 @@ mod tests {
         assert_eq!(found("files:\n  - url: App-universal.zip\n    sha512: dd==\n"), Some(("https://x.dev/mac/App-universal.zip".into(), "dd==".into())));
         assert_eq!(found("files:\n  - url: App-mac.zip\n    size: 5\n"), None);
         assert_eq!(found("files:\n  - url: App.dmg\n    sha512: ee==\n"), None);
+    }
+
+    #[test]
+    fn an_app_that_nobody_signed_is_left_to_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("Some.app");
+        assert_eq!(Hurdle::of(&app), Some(Hurdle::Locked), "nothing there that could be replaced");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        assert_eq!(Hurdle::of(&app), Some(Hurdle::Nameless));
+        assert_eq!(Hurdle::of(Path::new("/System/Applications/Calculator.app")), Some(Hurdle::Locked));
     }
 
     #[test]
