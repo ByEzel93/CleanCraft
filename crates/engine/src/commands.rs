@@ -606,7 +606,7 @@ impl Session {
             Command::OpenDiskAccess => self.open(&[OsStr::new("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")]),
             Command::OpenAppManagement => self.open(&[OsStr::new("x-apple.systempreferences:com.apple.preference.security?Privacy_AppBundles")]),
             Command::OpenPhotosAccess => self.open(&[OsStr::new("x-apple.systempreferences:com.apple.preference.security?Privacy_Photos")]),
-            Command::OpenLoginItems => self.open(&[OsStr::new("x-apple.systempreferences:com.apple.LoginItems-Settings.extension")]),
+            Command::OpenLoginItems => self.open(&[OsStr::new(sys::LOGIN_SETTINGS)]),
             Command::OpenProtection(weak) => self.open(&[OsStr::new(match weak {
                 Weak::Updates => "x-apple.systempreferences:com.apple.Software-Update-Settings.extension",
                 Weak::FileVault => "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?FileVault",
@@ -932,13 +932,12 @@ impl Session {
                 self.phase = Phase::Ready;
             }
             Event::Tuned(tuned) => {
-                let stopped =
-                    |path: &PathBuf| tuned.done.iter().any(|w| matches!(w, Work::StopLogin(p) | Work::StopAgent(p) | Work::StopService(p) if p == path));
+                let stopped = |path: &PathBuf| tuned.done.iter().any(|w| matches!(w, Work::StopAgent(p) | Work::StopService(p) if p == path));
                 for report in [&mut self.apps.report, &mut self.care.report] {
                     report.updates.retain(|u| !tuned.done.contains(&Work::Update(u.path.clone())));
                 }
                 self.tabs.tabs.retain(|t| !tuned.done.contains(&Work::CloseTab(t.key.clone())));
-                self.startup.logins.retain(|l| !stopped(&l.path));
+                self.startup.logins.retain(|l| !tuned.done.contains(&Work::StopLogin(l.clone())));
                 self.startup.agents.retain(|a| !stopped(&a.path));
                 self.startup.services.retain(|s| !s.paths.first().is_some_and(stopped));
                 self.startup.images.retain(|i| !tuned.done.contains(&Work::Eject(i.volume.clone())));

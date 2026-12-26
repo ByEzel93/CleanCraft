@@ -3,6 +3,7 @@ use crate::i18n::{fill, tr};
 use buton3d::pages::{Activity, Carousel, Control, Section, Slide, Tool, Tools, size_text};
 use buton3d::{Icon, Theme};
 use cleancraft_core::host::Host;
+use cleancraft_core::is_looked_for;
 use cleancraft_core::protection::Depth;
 use cleancraft_engine::{Cloud, Look, Part, Session};
 use std::collections::BTreeSet;
@@ -100,7 +101,7 @@ impl Page {
 
     /// Whether the work behind the page exists. The others show what is coming and offer nothing to press.
     pub fn ready(self) -> bool {
-        self != Self::Mail && (MAC || matches!(self, Self::Cleanup | Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity))
+        self != Self::Mail && (MAC || matches!(self, Self::Cleanup | Self::Performance | Self::Clutter | Self::DiskMap | Self::Tools | Self::Activity))
     }
 
     /// Whose scan the page shows. The others have none.
@@ -236,7 +237,10 @@ pub fn section(page: Page, look: Look) -> Section {
             ]),
             ..start(
                 tr("Keep your Mac at its best with the maintenance it needs."),
-                &[(Icon::Wrench, tr("Maintenance Tasks")), (Icon::Power, tr("Login Items")), (Icon::Rocket, tr("Background Items"))],
+                &[(Icon::Wrench, tr("Maintenance Tasks")), (Icon::Power, tr("Login Items")), (Icon::Rocket, tr("Background Items"))]
+                    .into_iter()
+                    .filter(|(icon, _)| MAC || *icon == Icon::Power)
+                    .collect::<Vec<_>>(),
             )
         },
         Page::Applications => Section {
@@ -432,11 +436,23 @@ pub enum Goal {
     Wipe,
 }
 
+/// Whether a page has this list on this system.
+fn has_list(page: Page, list: &str) -> bool {
+    MAC || match page {
+        Page::Performance => list == tr("Login Items"),
+        Page::Cleanup => crate::results::kinds().iter().any(|k| k.name == list && k.holds.iter().any(|c| is_looked_for(*c, HOST))),
+        _ => true,
+    }
+}
+
 /// The tools with their goals and the names they are remembered by.
 pub fn tools(stars: &BTreeSet<String>) -> (Tools, Vec<(&'static str, Goal)>) {
     let mut goals = Vec::new();
     let mut tools = Vec::new();
     let mut add = |key, theme, icon, [name, note]: [&str; 2], goal| {
+        if matches!(goal, Goal::Scan(page, list) if !has_list(page, list)) {
+            return;
+        }
         let button = if matches!(goal, Goal::Scan(..)) { tr("Scan") } else { tr("Open") };
         let soon = matches!(goal, Goal::Scan(page, _) | Goal::Open(page) if !page.ready());
         let button = if soon { tr("Learn More") } else { button };

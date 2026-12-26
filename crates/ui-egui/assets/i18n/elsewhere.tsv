@@ -6,3 +6,11 @@ Downloads of Homebrew, npm, pip, Cargo and others. They are fetched again when a
 Attachments you opened in Mail, saved to the disk.	Attachments you opened in Outlook, saved to the disk.	Outlook'ta açtığın ve diske kaydedilen ekler.
 Installer Images	Installers	Kurulum Dosyaları
 Disk images and installers waiting in Downloads and on the Desktop.	Installers and packages waiting in Downloads and on the Desktop.	İndirilenler'de ve masaüstünde bekleyen kurulum dosyaları ve paketler.
+Keep your Mac at its best with the maintenance it needs.	See what starts by itself, and switch off what you don't need.	Kendiliğinden başlayanları gör, gerekmeyenleri kapat.
+Getting the maintenance ready and listing what starts by itself.	Listing what starts by itself.	Kendiliğinden başlayanlar listeleniyor.
+No maintenance is due. Here is what starts by itself:	Here is what starts by itself:	Kendiliğinden başlayanlar burada:
+macOS asks for your password if a task needs it. What you stop from starting stays on your Mac.	What you stop from starting stays on your computer. The settings of the program or of your system can switch it on again.	Durdurdukların bilgisayarında kalır. Programın ya da sisteminin ayarlarından yeniden açabilirsin.
+In System Settings	For Everyone	Herkes İçin
+These start from inside an app. Only System Settings can switch them off.	These start for everyone on this computer. Only Settings can switch them off.	Bunlar bu bilgisayardaki herkes için başlar. Yalnızca Ayarlar kapatabilir.
+{} Item in System Settings	{} Item for Everyone	Herkes İçin Olan {} Öğe
+{} Items in System Settings	{} Items for Everyone	Herkes İçin Olan {} Öğe

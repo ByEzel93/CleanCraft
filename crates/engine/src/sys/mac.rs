@@ -36,6 +36,9 @@ const EXT_CLONE_REFCNT: u32 = 0x0000_1000;
 const FSOPT_ATTR_CMN_EXTENDED: u64 = 0x20;
 const MNT_IS_MOUNTPOINT: u32 = 0x1;
 
+/// The page of its settings with what starts at login.
+pub(crate) const LOGIN_SETTINGS: &str = "x-apple.systempreferences:com.apple.LoginItems-Settings.extension";
+
 /// Whether the system says which files are open. lsof lists them.
 pub(crate) const TELLS_WHAT_IS_OPEN: bool = true;
 

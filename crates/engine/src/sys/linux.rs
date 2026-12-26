@@ -11,6 +11,9 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// Every desktop has settings of its own, and nothing here needs them.
+pub(crate) const LOGIN_SETTINGS: &str = "";
+
 /// Whether the system says which files are open. They are listed in `/proc`.
 pub(crate) const TELLS_WHAT_IS_OPEN: bool = true;
 

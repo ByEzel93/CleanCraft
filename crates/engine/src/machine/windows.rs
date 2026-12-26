@@ -2,11 +2,9 @@
 //! fails, and the file stays.
 use super::{Machine, Noted, Places};
 use crate::homes::Folders;
-use crate::sys;
+use crate::sys::{self, known_folder};
 use std::path::{Path, PathBuf};
-use windows::Win32::System::Com::CoTaskMemFree;
-use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Downloads, FOLDERID_Pictures, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-use windows::core::GUID;
+use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Downloads, FOLDERID_Pictures};
 
 /// Windows keeps caches in the home folder.
 pub(super) fn user_cache(_: &Path) -> Option<PathBuf> {
@@ -15,20 +13,10 @@ pub(super) fn user_cache(_: &Path) -> Option<PathBuf> {
 
 /// People may move these folders, and OneDrive does it for them.
 pub(super) fn name_folders(folders: &mut Folders) {
-    let named = |folder: &GUID| {
-        // SAFETY: the text is Windows' own and has to be given back once it was copied.
-        let path = unsafe {
-            let text = SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None).ok()?;
-            let path = text.to_string().ok();
-            CoTaskMemFree(Some(text.0.cast_const().cast()));
-            path?
-        };
-        sys::real(Path::new(&path)).ok()
-    };
     for (place, folder) in
         [(&mut folders.downloads, &FOLDERID_Downloads), (&mut folders.desktop, &FOLDERID_Desktop), (&mut folders.pictures, &FOLDERID_Pictures)]
     {
-        if let Some(path) = named(folder) {
+        if let Some(path) = known_folder(folder) {
             *place = path;
         }
     }

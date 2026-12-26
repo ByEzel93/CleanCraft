@@ -14,6 +14,9 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::ptr::null;
+use windows::Win32::System::Com::CoTaskMemFree;
+use windows::Win32::UI::Shell::{KF_FLAG_DEFAULT, SHGetKnownFolderPath};
+use windows::core::GUID;
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
@@ -29,6 +32,9 @@ use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const BUF_LEN: usize = 128 * 1024;
+/// The page of its settings with what starts at login.
+pub(crate) const LOGIN_SETTINGS: &str = "ms-settings:startupapps";
+
 /// Whether the system says which files are open. Here only the app knows that has a file open, so what belongs to an open
 /// app stays. The tests bring lists of their own.
 pub(crate) const TELLS_WHAT_IS_OPEN: bool = cfg!(test);
@@ -192,6 +198,18 @@ pub fn main_disk(home: &Path) -> PathBuf {
 /// The connected disk that a path is on.
 pub(crate) fn other_disk(path: &Path) -> Option<PathBuf> {
     other_disks().into_iter().find(|disk| path.starts_with(disk))
+}
+
+/// Where Windows keeps one of its folders for the person.
+pub(crate) fn known_folder(folder: &GUID) -> Option<PathBuf> {
+    // SAFETY: the text is Windows' own and has to be given back once it was copied.
+    let path = unsafe {
+        let text = SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None).ok()?;
+        let path = text.to_string().ok();
+        CoTaskMemFree(Some(text.0.cast_const().cast()));
+        path?
+    };
+    real(Path::new(&path)).ok()
 }
 
 /// The connected disks that can be written to, without the one Windows runs from.

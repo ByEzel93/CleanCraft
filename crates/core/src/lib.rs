@@ -4,6 +4,7 @@ pub mod apps;
 pub mod clutter;
 pub mod drives;
 pub mod host;
+pub mod logins;
 pub mod map;
 pub mod origin;
 pub mod projects;

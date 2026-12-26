@@ -14,6 +14,7 @@ use crate::sys::{memory_is_short, user};
 use crate::tabs::{self, TabKey};
 use cleancraft_core::apps::Holds;
 use cleancraft_core::apps::maker;
+use cleancraft_core::host::Host;
 use cleancraft_core::is_apple;
 use cleancraft_core::protection::{BROWSERS, Recent, Right, Trace};
 use cleancraft_core::startup::{LARGE_INDEX, Starts, Task};
@@ -36,10 +37,13 @@ pub struct Chore {
 }
 
 /// An app that opens at login.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Login {
     pub name: String,
+    /// The app, or the file that makes the system start it.
     pub path: PathBuf,
+    /// What its list calls it, where the path isn't enough to find it again.
+    pub entry: String,
 }
 
 impl Service {
@@ -91,7 +95,7 @@ pub struct Startup {
 pub enum Work {
     Run(Task),
     /// Takes this app off the list of apps that open at login.
-    StopLogin(PathBuf),
+    StopLogin(Login),
     /// Moves the file that starts an agent to the Trash and stops what it started.
     StopAgent(PathBuf),
     /// The same for something that starts for everyone, by its first file. macOS asks for the password.
@@ -211,7 +215,8 @@ pub(crate) fn chores(places: &Places, machine: &Machine, now: i64) -> Vec<Chore>
         let needed = room != Some(0) && (task != Task::FreeMemory || (places.is_real() && memory_is_short()));
         Some(Chore { task, last, due: needed && task.is_due(last, now), busy, room })
     };
-    Task::ALL.into_iter().filter_map(chore).collect()
+    // They are macOS's own tools.
+    Task::ALL.into_iter().filter(|_| places.host == Host::Mac).filter_map(chore).collect()
 }
 
 /// What macOS says about everything it starts: the number of the process by label, 0 when it doesn't run now.
@@ -351,16 +356,31 @@ fn services(apps: &[Brief], loaded: &Loaded, memory: &HashMap<u32, u64>) -> Vec<
     all.into_values().collect()
 }
 
+/// Programs that Windows starts for everyone.
+#[cfg(windows)]
+fn others() -> Vec<Service> {
+    let service = |login: Login| {
+        let running = crate::crowd::is_open_at(&login.path).then_some(0);
+        Service { name: login.name, paths: vec![login.path], files: Vec::new(), running }
+    };
+    lists::everyones().into_iter().map(service).collect()
+}
+
+#[cfg(not(windows))]
+fn others() -> Vec<Service> {
+    Vec::new()
+}
+
 pub fn scan(places: &Places, machine: &Machine, progress: &Progress, now: i64) -> Startup {
     progress.expect(3);
     // A folder that merely looks like a home has nothing to do with what runs on this Mac.
     let (loaded, memory) = if places.is_real() { (Loaded::now(), memory()) } else { Default::default() };
     let apps = apps::list(places);
     progress.step();
-    let services = if places.is_real() { services(&apps, &loaded, &memory) } else { Vec::new() };
+    let mut services = if places.is_real() { services(&apps, &loaded, &memory) } else { Vec::new() };
+    services.extend(others().into_iter().filter(|_| places.is_real()));
     progress.step();
-    let paths = if places.is_real() { lists::logins() } else { Vec::new() };
-    let mut logins: Vec<Login> = paths.into_iter().filter_map(|path| Some(Login { name: path.file_stem()?.to_string_lossy().into_owned(), path })).collect();
+    let mut logins = if places.is_real() { lists::logins() } else { Vec::new() };
     logins.sort_by_key(|l| l.name.to_lowercase());
     let images = images::scan(places, machine);
     let found = Startup {
@@ -554,7 +574,7 @@ pub fn tune(works: Vec<Work>, found: &Startup, places: &Places, machine: &Machin
                 Some(browser) => browsers::erase(browser, *trace, places, machine, progress),
                 None => Err(WorkError::Unfinished),
             },
-            Work::StopLogin(path) if lists::remove_login(path) => Ok(()),
+            Work::StopLogin(login) if lists::remove_login(login) => Ok(()),
             Work::StopLogin(_) => Err(WorkError::File(RemoveError::NotAllowed)),
             Work::Revoke(client, rights) => rights::revoke(client, rights, places).then_some(()).ok_or(WorkError::StillAllowed),
             Work::Quit(process) => busy::quit(*process, &found.busy, progress).then_some(()).ok_or(WorkError::StaysOpen),
@@ -659,8 +679,12 @@ mod tests {
         fs::rename(h.at("Library/LaunchAgents/com.me.backup.plist"), h.at("away")).unwrap();
         h.agent("com.me.backup", &["/bin/sh"], AT_LOGIN);
         let path = found.agents[0].path.clone();
-        let works =
-            vec![Work::Run(Task::FlushDns), Work::StopLogin("/Applications/Safari.app".into()), Work::StopAgent(path.clone()), Work::Run(Task::RepairHome)];
+        let works = vec![
+            Work::Run(Task::FlushDns),
+            Work::StopLogin(Login { path: "/Applications/Safari.app".into(), ..Login::default() }),
+            Work::StopAgent(path.clone()),
+            Work::Run(Task::RepairHome),
+        ];
         let progress = Progress::default();
         let out = tune(works.clone(), &found, &h.0, &Machine::default(), "", &progress, 5);
         // Those with the password come first, and each says for itself that it is over.
