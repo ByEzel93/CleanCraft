@@ -18,6 +18,7 @@ mkdir -p "$out" "target/$name"
 cp "$built/cleancraft.exe" "target/$name/CleanCraft.exe"
 cp "$built/cleancraft-cli.exe" packaging/windows/READ-ME.txt LICENSE-MIT LICENSE-APACHE ATTRIBUTION.md "target/$name/"
 rm -f "$out/$name.zip"
-powershell -NoProfile -Command "Compress-Archive -Path 'target/$name' -DestinationPath '$out/$name.zip'"
+# The older PowerShell writes paths into the zip that only Windows understands.
+pwsh -NoProfile -Command "Compress-Archive -Path 'target/$name' -DestinationPath '$out/$name.zip'"
 rm -rf "target/$name"
 ls -l "$out"
