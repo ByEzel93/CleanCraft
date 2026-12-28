@@ -33,7 +33,7 @@ Changes made while moving the design into the app:
   few with each frame.
 - Every page has its own scan. Smart Care's fills no other page, as in CleanMyMac. What both show follows the same rules,
   so the amounts agree: the Cleanup page writes all it found in large letters and the selected part below, Smart Care's
-  card the other way round.
+  card only the selected part, as in CleanMyMac.
 - Smart Care scans one card after the other, as CleanMyMac does. The card at work grows, shows its object, what is looked
   at, and its title; the finished ones say what they found, the others wait. Each part has the whole Mac to itself, so
   this takes no longer than all at once. Quick parts stay large for 0.7 seconds. The same happens while it works.
@@ -90,7 +90,7 @@ CleanCraft does:
 | Logs | files with one link only | the same places in the home folder |
 | Settings files | selected when macOS can't read them | shown, "Check first"; our reader and `plutil` must both fail |
 | iPhone backups | selects all but the newest of each device, and folders without a device name | shows only those with a newer, finished one, "Check first" |
-| Xcode | selects DerivedData except the two shared caches, and simulators without a system | the same DerivedData; the simulators are "Check first". The systems they run are listed, never selected, and deleted for good with `simctl runtime delete` as in CleanMyMac; while a simulator is open they are locked |
+| Xcode | selects DerivedData except the two shared caches, and simulators without a system | the same DerivedData; the simulators are "Check first". The systems they run are listed, never selected, and deleted for good with `simctl runtime delete` as in CleanMyMac; while a simulator is open they are locked. The compiler's module cache in the per-person cache is selected |
 | Developer tools | Homebrew, npm, pip, Go and others | the same selected ones; Bun, Cargo's sources, Gradle's old versions, VS Code's downloads, the extensions it wrote off itself (`.obsolete`), old Homebrew versions, what `npx`, Maven, NuGet, Conda, Selenium and others fetched, and the saved memory of Android's emulators are listed too, never selected |
 | Homes of deleted users | disk images in `/Users/Deleted Users`, never selected | the same |
 | AI tools | caches, logs and old versions; left out of Smart Care | the same, listed everywhere and selected nowhere, but `~/.gemini/tmp` and Claude's statistics are not touched: they hold chats and history |
@@ -99,7 +99,7 @@ CleanCraft does:
 | Unfinished downloads | – | what browsers and download tools left half done (`.crdownload`, `.part` and others) and nobody touched for a week; never selected. An idea from Mole |
 | Mail attachments | selected when never changed after they were saved | the same |
 | Installers | `.dmg` and packages in Downloads and on the Desktop | the same, never selected; mounted images count as in use |
-| Copies in Downloads | see [Extra copies](#extra-copies) | only whole things lying directly in Downloads |
+| Copies in Downloads | see [Extra copies](#extra-copies) | only whole things lying directly in Downloads go; the equal one may lie in a folder there |
 | Trash | selects all of it, on this Mac, on connected disks and in cloud folders, and deletes it for good | the same for this Mac and connected disks; the question before says how much is gone for good. What is in use stays |
 | Removal | deletes at once | moves to the Trash |
 
@@ -126,7 +126,8 @@ skips found in its code, on a real Downloads folder with unpacked projects in it
 and none in Downloads itself. Most were help pages, but also the `ca-bundle.crt` of two web sites and the database files
 of installers: each project needs its own. (The list of exceptions it downloads may take out some of these.)
 
-`crates/engine/src/twins.rs` therefore compares only what lies directly in Downloads:
+`crates/engine/src/twins.rs` therefore only ever removes what lies directly in Downloads. A file there is extra too when a
+folder in Downloads holds the same one; that one always stays, and so do equal files that both lie in folders.
 
 - A file is a copy when every byte is equal. No hash stands in for that. Copies come selected.
 - A folder is a copy only as a whole, with the same names and the same content at every depth. Folders are "Check first".
@@ -334,7 +335,7 @@ What it knows is in `crates/core/src/protection.rs`. The work is in `crates/engi
   is listed when it still has what only a maker's signature brings (Apple's stapled note, a receipt of the App Store or
   a provisioning profile) while Apple knows nothing of who signed it now. No list of names is needed. On the test Mac
   this found two, one of which CleanMyMac didn't name. That says who touched the app, not that it is harmful: nothing is
-  selected. A cracked copy without any of these papers, or a program changed without a new signature, isn't noticed.
+  selected, they aren't counted as threats, and Smart Care only says how many there are. A cracked copy without any of these papers, or a program changed without a new signature, isn't noticed.
 - **Removing a threat.** The app it belongs to goes as a whole. First macOS is told not to start it any more and what
   runs of it is ended; the files that start it go to the Trash with it. What only an administrator can remove goes
   with the password macOS asks for. Known malware is the only thing on the page that is selected.

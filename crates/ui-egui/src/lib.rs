@@ -1017,7 +1017,8 @@ impl Shell {
         if let Some(button) = self.round_button() {
             button.place = place;
         }
-        buton3d::pages::backdrop_rounded(ui, body, &self.page.theme(), self.style.corner);
+        let lit = self.flow(self.page).is_none_or(|flow| flow.is_lit());
+        buton3d::pages::backdrop_rounded(ui, body, &self.page.theme(), self.style.corner, lit);
         drag_strip(ui, body);
         self.sidebar(ui, body);
         self.show_page(ui, body);

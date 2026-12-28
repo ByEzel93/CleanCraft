@@ -404,7 +404,20 @@ const XCODE: &str = "com.apple.dt.Xcode";
 const INSTALLERS: Pick = Files(&["dmg", "iso", "xip", "pkg", "mpkg"]);
 
 /// What the editors of JetBrains, and Android Studio, make again by themselves.
-const EDITOR_CACHES: Pick = Named(&["index", "log", "tmp", "compile-server", "jcef_cache"]);
+const EDITOR_CACHES: Pick = Named(&[
+    "index",
+    "log",
+    "tmp",
+    "compile-server",
+    "jcef_cache",
+    "jcef_cache_temp",
+    "splash",
+    "icon-cache-v2.db",
+    "json-schema-cache",
+    "composer_packages",
+    // The model that completes lines. The editor fetches it again.
+    "full-line",
+]);
 /// Pictures and pages Firefox and Thunderbird fetch or draw again.
 const GECKO_CACHES: Pick = Named(&["cache2", "startupCache", "thumbnails"]);
 /// Earlier versions of a person's code, also of what was never committed. `caches` holds the texts, `LocalHistory` the
@@ -488,7 +501,8 @@ const MAC: &[Rule] = &[
     rule(Xcode, "Library/Developer/Xcode/UserData", Named(&["Previews"]), Review).of(XCODE),
     // Simulators that Xcode copied to run tests side by side.
     rule(Xcode, "Library/Developer/XCTestDevices", Children, Review).of(XCODE).named("XCTest"),
-    rule(Xcode, "clang", Children, Review).in_user_cache().named("Clang"),
+    // The compiler builds it again by itself, a module at a time.
+    rule(Xcode, "clang", Children, Safe).in_user_cache().named("Clang"),
     rule(DevTools, "Library/Caches/Homebrew", Children, Safe).of("brew").named("Homebrew"),
     rule(DevTools, "Library/Caches/go-build", Children, Safe).of("go").named("Go"),
     rule(DevTools, "Library/Caches/pip", Children, Safe).of("pip").named("pip"),
