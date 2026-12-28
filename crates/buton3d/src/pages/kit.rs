@@ -79,6 +79,14 @@ pub struct Words {
     pub unpicked: &'static str,
     /// Alttaki toplam; `{}` yerine "3 öğe" yazılır.
     pub picked: &'static str,
+    /// Hiçbir şey seçili değilken alttaki yazı.
+    pub none_picked: &'static str,
+    /// Disk haritasında sayılanlar: "43 öğe".
+    pub items: &'static str,
+    /// Haritanın ileri düğmesi.
+    pub forward: &'static str,
+    /// Boş bir listenin iki satırı.
+    pub in_order: [&'static str; 2],
     pub info: &'static str,
     pub inside: &'static str,
     /// Temizlemeden önce kapanması iyi olan uygulamaların üstündeki yazı.
@@ -151,6 +159,10 @@ impl Default for Words {
             own_choice: "Kendim",
             unpicked: "bulundu, hiçbiri seçili değil",
             picked: "{} seçildi",
+            none_picked: "Seçili öğe yok",
+            items: "öğe",
+            forward: "İleri",
+            in_order: ["Burada temizlenecek ya da düzeltilecek bir şey yok.", "Her şey yolunda."],
             info: "Bilgi Al",
             inside: "İçine Bak",
             apps_open: "Bu uygulamalar açık. Kapatırsan onlarınki de tam temizlenir:",
@@ -200,7 +212,6 @@ impl Style {
 pub(crate) enum Kind {
     White,
     Glass,
-    Accent,
 }
 
 /// Bir sayfanın kalemi; ölçüler sayfanın sol üst köşesine göredir.
@@ -492,11 +503,6 @@ impl<'a> Pen<'a> {
                 panel(self.ui, r2, 8.0, dimmed(faint(40 + lift)), dimmed(faint(26 + lift)), if on { 60 } else { 24 });
                 WHITE
             }
-            Kind::Accent => {
-                let c = |k: f32| dimmed(mixed(&self.theme, k + 0.15 * look.hover, 1.0));
-                panel(self.ui, r2, 8.0, c(1.45), c(1.05), if on { 90 } else { 30 });
-                WHITE
-            }
         };
         let mut tx = r2.left() + (r.width() - self.button_width(label, icon)) / 2.0 + 10.0;
         if let Some(i) = icon {
@@ -540,6 +546,18 @@ impl<'a> Pen<'a> {
         self.ui.painter().text(r2.center(), Align2::CENTER_CENTER, label, self.st.m(14.5), WHITE);
         focus_ring(self.ui, &resp, r, 11.0);
         resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    }
+
+    /// Doluluk çubuğu: dolu olan soluk, onun kendiliğinden boşalmayacak ya da sözü edilen kısmı parlaktır.
+    pub fn room(&self, x: f32, y: f32, w: f32, room: &super::Room) {
+        let bar = self.rect(x, y, w, 6.0);
+        let part = |share: f32| Rect::from_min_size(bar.min, vec2((w * share.clamp(0.0, 1.0)).max(6.0), 6.0));
+        let g = self.ui.painter();
+        g.rect_filled(bar, 3.0, faint(30));
+        g.rect_filled(part(room.used), 3.0, faint(80));
+        if room.used > room.spare {
+            g.rect_filled(part(room.used - room.spare), 3.0, crate::widgets::color(crate::theme::mix(self.theme.accent, crate::theme::WHITE, 0.75)));
+        }
     }
 
     /// Onay kutusu. `state`: 0 boş, 1 dolu, 0.5 karışık.

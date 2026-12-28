@@ -20,11 +20,12 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink};
 use windows::core::{GUID, Interface, PCWSTR};
+use windows_sys::Win32::Foundation::FILETIME;
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdBothDirectoryInfo, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
-    GetFileInformationByHandleEx, GetLogicalDrives, GetVolumeInformationW,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdBothDirectoryInfo, FileTimeToLocalFileTime, GetDiskFreeSpaceExW, GetDriveTypeW,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, GetLogicalDrives, GetVolumeInformationW,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -35,6 +36,21 @@ use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_M
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const BUF_LEN: usize = 128 * 1024;
+
+/// How many seconds the clock on the wall is ahead of the world's, by the rules that count today.
+pub(crate) fn ahead(_: i64) -> i64 {
+    // Any moment will do; Windows counts in steps of 100 nanoseconds.
+    const DAY: u64 = 200_000 * 86_400 * 10_000_000;
+    let world = FILETIME { dwLowDateTime: DAY as u32, dwHighDateTime: (DAY >> 32) as u32 };
+    let mut wall = world;
+    // SAFETY: both live through the call.
+    if unsafe { FileTimeToLocalFileTime(&world, &mut wall) } == 0 {
+        return 0;
+    }
+    let wall = u64::from(wall.dwHighDateTime) << 32 | u64::from(wall.dwLowDateTime);
+    (wall as i64 - DAY as i64) / 10_000_000
+}
+
 /// The page of its settings with what starts at login.
 pub(crate) const LOGIN_SETTINGS: &str = "ms-settings:startupapps";
 

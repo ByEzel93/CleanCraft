@@ -354,6 +354,7 @@ mod tests {
             system: false,
             download: Download::new(&url, None),
             hurdle: None,
+            news: Default::default(),
         };
         let dir = tempfile::tempdir().unwrap();
         let new = prepare(&update, &id, &crate::sys::real(dir.path()).unwrap(), &Progress::default());

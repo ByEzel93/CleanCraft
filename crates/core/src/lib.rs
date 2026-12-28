@@ -6,6 +6,7 @@ pub mod drives;
 pub mod host;
 pub mod logins;
 pub mod map;
+pub mod notes;
 pub mod origin;
 pub mod programs;
 pub mod projects;

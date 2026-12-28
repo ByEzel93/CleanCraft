@@ -233,10 +233,6 @@ Nothing to sort out	Burada yapılacak bir şey yok
 There are no apps, leftovers or installers here.	Uygulama, artık ya da kurulum dosyası yok.
 Apply	Uygula
 Apps go together with their files. You can put them back from the Trash until you empty it.	Uygulamalar kendi dosyalarıyla birlikte gider. Çöp Sepeti'ni boşaltana kadar geri alabilirsin.
-Unused Apps	Kullanılmayanlar
-You haven't opened these for six months, but they take up space.	Bunları altı aydır açmadın ama yer kaplıyorlar.
-Other Apps	Diğer Uygulamalar
-All the others. An app goes together with its own files.	Kalan bütün uygulamalar. Her biri kendi dosyalarıyla birlikte gider.
 Left Behind	Geride Kalanlar
 Files of apps that are no longer on this Mac.	Bu Mac'te artık olmayan uygulamalardan kalan dosyalar.
 Updates	Güncellemeler
@@ -285,18 +281,14 @@ Starts from time to time	Ara sıra başlar
 Starts when needed	Gerekince başlar
 Runs {}	Çalıştırdığı: {}
 Not running now	Şu an çalışmıyor
-Your weekly maintenance is ready. Run it in one go.	Haftalık bakım işlerin hazır, tek seferde çalıştır.
 This week's maintenance is done. You can run it again if you like.	Bu haftanın bakımı tamam. İstersen yine çalıştırabilirsin.
 Weekly Maintenance	Haftalık Bakım
-Apps that open by themselves when you log in.	Bilgisayar açılınca kendiliğinden başlayan uygulamalar.
 Helpers that work without a window. Stop those you don't need.	Sen görmesen de çalışan yardımcı programlar. Gerekmeyeni durdur.
 programs	program
 In System Settings	Sistem Ayarları'nda
 Installed for everyone. An administrator may have to agree.	Herkes için kurulu. Bir yöneticinin onaylaması gerekebilir.
 Nothing starts by itself	Kendiliğinden başlayan bir şey yok
 No maintenance is due. Here is what starts by itself:	Önerilen iş yok. Kendiliğinden başlayanlar burada:
-One suggested task is ready	Önerilen 1 görev hazır
-{} suggested tasks are ready	Önerilen {} görev hazır
 CleanCraft wants to run the maintenance you chose.	CleanCraft seçtiğin bakım işlerini çalıştırmak istiyor.
 {} tasks weren't done	{} görev yapılamadı
 needs the password	şifre verilmedi
@@ -352,8 +344,6 @@ Protections That Are Off	Kapalı Korumalar
 settings	ayar
 Here is what your Mac remembers and allows:	Mac'inin hatırladıkları ve izin verdikleri:
 No threats found. Your privacy, if you like:	Tehdit yok. İstersen gizliliğini düzenle:
-One threat found	1 tehdit bulundu
-{} threats found	{} tehdit bulundu
 to remove	kaldırılacak
 Deep scan	Derin tarama
 Takes longer, looks in every folder.	Daha uzun sürer, her klasöre bakar.
@@ -419,8 +409,6 @@ The cloud has these too. Left there, they free space on this Mac.	Bunlar bulutta
 Large Cloud Files	Büyük Bulut Dosyaları
 Also on This Mac	Bu Mac'te de Duranlar
 Leave in the Cloud	Buluta Bırak
-1 cloud file to look at	Gözden geçirilecek 1 bulut dosyası
-{} cloud files to look at	Gözden geçirilecek {} bulut dosyası
 Signed in on this Mac	Bu Mac'teki hesap
 Large files in the cloud	Buluttaki büyük dosyalar
 Local copies of cloud files	Bulut dosyalarının yerel kopyaları
@@ -447,6 +435,10 @@ Ignore	Yok Say
 Select	Seç
 Deselect	Seçimi Kaldır
 Date	Tarih
+Taken	Çekildi
+Modified	Değiştirildi
+Dimensions	Ölçü
+File Type	Dosya Türü
 Everything	Hepsi
 Images	Resimler
 Videos	Videolar
@@ -687,6 +679,7 @@ Protection Manager	Koruma Yöneticisi
 Performance Manager	Performans Yöneticisi
 Applications Manager	Uygulama Yöneticisi
 My Clutter Manager	Dağınıklık Yöneticisi
+Cloud Manager	Bulut Yöneticisi
 nothing to clean up	temizlenecek bir şey yok
 none found on this Mac	bu Mac'te bulunmadı
 maintenance is up to date	bakım güncel
@@ -712,8 +705,6 @@ A scan only looks. Nothing moves until you choose it.	Tarama yalnızca bakar, se
 {} of Mail Attachments Found	{} Posta Eki Bulundu
 {} of Installers Found	{} Kurulum Dosyası Bulundu
 {} Waiting in the Trash	Çöp Sepeti'nde {} Bekliyor
-{} of Unused Apps Found	{} Kullanılmayan Uygulama
-{} of Other Apps	{} Diğer Uygulama
 {} of App Leftovers Found	{} Uygulama Artığı Bulundu
 {} of Plug-ins Found	{} Eklenti Bulundu
 {} App Update Found	{} Uygulama Güncellemesi Bulundu
@@ -1060,3 +1051,40 @@ Free and open source, MIT or Apache-2.0	Ücretsiz ve açık kaynak, MIT ya da Ap
 {} Altered Apps Found	{} Değiştirilmiş Uygulama Bulundu
 No known threats, but one altered app	Bilinen tehdit yok, 1 uygulama değiştirilmiş
 No known threats, but {} altered apps	Bilinen tehdit yok, {} uygulama değiştirilmiş
+An app goes together with all of its files, so nothing stays behind.	Uygulama bütün dosyalarıyla birlikte gider, geride bir şey kalmaz.
+{} of Apps	{} Uygulama
+Unused	Kullanılmayanlar
+Version	Sürüm
+Came out	Çıkış tarihi
+Why not here	Buradan neden olmuyor
+Its maker didn't say what is new.	Geliştiricisi yenilikleri yazmamış.
+Remove Apps You Don't Need	Gerekmeyen Uygulamaları Kaldır
+1 App You Hardly Use	Pek Kullanmadığın 1 Uygulama
+{} Apps You Hardly Use	Pek Kullanmadığın {} Uygulama
+Here is what your apps left behind:	Uygulamalarından geriye kalanlar burada:
+There is one app on your Mac.	Mac'inde bir uygulama var.
+There are {} apps on your Mac.	Mac'inde {} uygulama var.
+There is one file to sort through.	Gözden geçirilecek bir dosya var.
+There are {} files to sort through.	Gözden geçirilecek {} dosya var.
+Start with a suggestion, or go through them yourself.	Önerilerle başla ya da kendin tek tek bak.
+Your weekly maintenance is ready. Run it in one go to keep your Mac in shape.	Haftalık bakımın hazır. Mac'in formda kalsın diye hepsini bir seferde çalıştır.
+Apps that open by themselves when you log in. You may not need all of them right away.	Oturum açınca kendiliğinden açılan uygulamalar. Belki hepsi hemen gerekmiyordur.
+Switch Off	Kapat
+1 Maintenance Task Suggested	1 Bakım Görevi Öneriliyor
+{} Maintenance Tasks Suggested	{} Bakım Görevi Öneriliyor
+One suggested task is ready.	Önerilen bir görev hazır.
+{} suggested tasks are ready.	Önerilen {} görev hazır.
+Run it now, or pick what you want to do yourself.	Hemen çalıştır ya da yapılacakları kendin seç.
+Run them now, or pick what you want to do yourself.	Hemen çalıştır ya da yapılacakları kendin seç.
+Take Back	Geri Al
+Remove what is dangerous, and look after your privacy.	Tehlikeli olanı kaldır, gizliliğine de bir göz at.
+One threat found.	Bir tehdit bulundu.
+{} threats found.	{} tehdit bulundu.
+Nothing selected	Seçili öğe yok
+There is nothing to clean or fix here.	Burada temizlenecek ya da düzeltilecek bir şey yok.
+Everything is in order.	Her şey yolunda.
+Files Found	Dosya Bulundu
+{} of Cloud	{} Bulut
+{} used	{} kullanılıyor
+{} of {} used	{} / {} dolu
+Forward	İleri

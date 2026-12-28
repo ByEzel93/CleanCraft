@@ -95,6 +95,7 @@ impl Page {
             Self::Performance => tr("Performance Manager"),
             Self::Applications => tr("Applications Manager"),
             Self::Clutter => tr("My Clutter Manager"),
+            Self::Cloud => tr("Cloud Manager"),
             _ => self.label(),
         }
     }
@@ -516,7 +517,7 @@ pub fn tools(stars: &BTreeSet<String>) -> (Tools, Vec<(&'static str, Goal)>) {
         Theme::BLUE,
         Icon::Apps,
         [tr("App Uninstaller"), tr("Remove apps together with everything they saved.")],
-        scan(Page::Applications, tr("Other Apps")),
+        scan(Page::Applications, tr("Uninstaller")),
     );
     add(
         "leftovers",
