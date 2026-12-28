@@ -29,16 +29,17 @@ pub enum Category {
     OldBackups,
     /// The home folders of people whose accounts were removed, which macOS puts into disk images.
     DeletedUsers,
-    /// What apps carry for other kinds of Macs and in languages nobody here reads.
-    AppExtras,
     /// Versions of an app that its last update left behind.
     OldVersions,
     /// Downloads that were never finished.
     HalfDownloads,
-    Xcode,
-    DevTools,
     AiTools,
     AiModels,
+    /// What apps carry for other kinds of Macs and in languages nobody here reads. After the old versions: the app is
+    /// swapped for a copy, and what was found inside of it isn't the same any more.
+    AppExtras,
+    Xcode,
+    DevTools,
     MailDownloads,
     /// Apps nobody opened for half a year.
     UnusedApps,
@@ -82,13 +83,13 @@ impl Category {
         Self::BrokenPreferences,
         Self::OldBackups,
         Self::DeletedUsers,
-        Self::AppExtras,
         Self::OldVersions,
         Self::HalfDownloads,
-        Self::Xcode,
-        Self::DevTools,
         Self::AiTools,
         Self::AiModels,
+        Self::AppExtras,
+        Self::Xcode,
+        Self::DevTools,
         Self::MailDownloads,
         Self::UnusedApps,
         Self::Apps,

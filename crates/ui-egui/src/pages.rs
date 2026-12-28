@@ -500,7 +500,7 @@ pub fn tools(stars: &BTreeSet<String>) -> (Tools, Vec<(&'static str, Goal)>) {
         "code",
         Theme::GREEN,
         Icon::Code,
-        [tr("Developer Leftovers"), tr("Clear what Xcode, package managers and builds left behind.")],
+        [tr("Developer Leftovers"), tr("Clear what package managers downloaded and built.")],
         scan(Page::Cleanup, tr("Developer Leftovers")),
     );
     add(

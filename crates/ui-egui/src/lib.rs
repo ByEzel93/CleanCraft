@@ -1169,7 +1169,7 @@ impl Shell {
             return;
         }
         let Some(flow) = self.flow(page).filter(|f| matches!(f.stage, Stage::Results | Stage::Review(_) | Stage::Empty)) else { return };
-        match flow.section.groups.iter().position(|g| g.name == list && !g.items.is_empty()) {
+        match flow.section.groups.iter().position(|g| results::is_list(g, list) && !g.items.is_empty()) {
             Some(nth) => flow.stage = Stage::Review(nth),
             None => self.say(fill("{}: nothing was found.", &[list])),
         }

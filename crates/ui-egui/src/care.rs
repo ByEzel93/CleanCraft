@@ -1,7 +1,7 @@
 //! The Cleanup page's cards with the kinds of files on them, and Smart Care's cards, which bring the pages together.
 use crate::i18n::{fill, tr};
 use crate::pages::{HOST, Page};
-use crate::results::{TASKS, chore, guarded_rows, kinds, rows, threat_note, update};
+use crate::results::{TASKS, chore, guarded_rows, kinds, rows, update};
 use buton3d::Icon;
 use buton3d::pages::{Family, Group, Headline, Item, Shelf};
 use cleancraft_core::startup::Task;
@@ -51,10 +51,11 @@ pub fn family(category: Category) -> Family {
             family(Icon::Copy, tr("Old App Versions"), tr("What the last update of a browser or another app left behind. The version you use stays."))
         }
         Category::HalfDownloads => {
-            family(Icon::Halves, tr("Unfinished Downloads"), tr("Downloads that stopped halfway and that nobody went on with for a week."))
+            family(Icon::Down, tr("Unfinished Downloads"), tr("Downloads that stopped halfway and that nobody went on with for a week."))
         }
         Category::Xcode => {
-            family(Icon::Code, tr("Xcode Junk"), tr("Build results, device files and simulators. Xcode makes most of them again, which takes a while."))
+            family(Icon::Wrench, tr("Xcode Junk"), tr("Build results, device files and simulators. Xcode makes most of them again, which takes a while."))
+                .emblem(Icon::Code)
         }
         Category::DevTools => family(
             Icon::Crate,
@@ -87,6 +88,8 @@ pub fn groups(report: &Report, home: &Path) -> Vec<Group> {
         }
         let kinds = order.iter().filter_map(|nth| k.holds.get(*nth)).map(|c| family(*c)).collect();
         card.shelves = vec![Shelf::new(k.name, k.note, kinds)];
+        // Everybody knows their AI tools by their icons.
+        card.faces = k.holds.contains(&Category::AiTools);
         card
     };
     kinds().into_iter().filter(|k| k.holds.iter().any(|c| is_shown(report, *c))).map(card).collect()
@@ -119,7 +122,7 @@ fn protection(report: &Report, home: &Path) -> Group {
     let altered = threats.iter().filter(|row| is_altered(row)).count();
     threats.retain(|row| !is_altered(row));
     let mut card = Group::new(Icon::Shield, Page::Protection.label(), tr("to remove"), "", threats).unit(tr("threats"));
-    card.shelves = vec![Shelf::new("", "", vec![Family::new(Icon::Bug, tr("Malware"), threat_note(&report.items))])];
+    card.shelves = vec![Shelf::new("", "", vec![Family::new(Icon::Bug, tr("Malware"), tr("Remove these soon to stay safe."))])];
     let none =
         if report.unchecked { [tr("Not checked"), tr("macOS's malware rules couldn't be read")] } else { [tr("No threats"), tr("none found on this Mac")] };
     card.headline = Headline::count(none, tr("{} threat"), tr("{} threats"));

@@ -21,6 +21,36 @@ pub enum Face {
     Kind(String),
 }
 
+/// Folders of AI tools and editors, whose names say nothing to macOS, and the app that shares them. A tool without a
+/// window, or whose app isn't installed, gets the Terminal's icon.
+const TOOLS: [(&str, &str); 17] = [
+    ("/.gemini/antigravity-ide", "com.google.antigravity-ide"),
+    ("/.gemini/antigravity", "com.google.antigravity"),
+    ("/.codex/", "com.openai.codex"),
+    ("/.cache/codex-runtimes", "com.openai.codex"),
+    ("/.claude/", "com.anthropic.claudefordesktop"),
+    ("/.local/share/claude/", "com.anthropic.claudefordesktop"),
+    ("/Library/Caches/claude-cli-nodejs", "com.anthropic.claudefordesktop"),
+    ("/Library/Application Support/Claude/", "com.anthropic.claudefordesktop"),
+    ("/.local/share/opencode/", "ai.opencode.desktop"),
+    ("/.cache/chrome-devtools-mcp/", "com.google.Chrome"),
+    ("/.ollama/", "com.electron.ollama"),
+    ("/.lmstudio/", "ai.elementlabs.lmstudio"),
+    ("/.cursor/", "com.todesktop.230313mzl4w4u92"),
+    ("/.vscode/", "com.microsoft.VSCode"),
+    ("/.cache/huggingface/", TERMINAL),
+    ("/.cache/torch/", TERMINAL),
+    ("/.cache/whisper/", TERMINAL),
+];
+const TERMINAL: &str = "com.apple.Terminal";
+
+/// The app of a tool that keeps its files in a hidden folder.
+fn tool_of(path: &Path) -> Option<PathBuf> {
+    let path = path.to_str()?;
+    let (_, id) = TOOLS.iter().find(|(folder, _)| path.contains(folder))?;
+    app_of(id).or_else(|| app_of(TERMINAL))
+}
+
 /// `com.google.Chrome.helper` as people know it: `Google Chrome · helper`. `None` when no installed app goes by that name.
 pub(crate) fn known_name(id: &str) -> Option<String> {
     let app = app_of(id)?;
@@ -43,6 +73,9 @@ impl Face {
             if let Some(app) = names.take(5).find_map(app_of) {
                 return Some(Self::App(app));
             }
+        }
+        if let Some(app) = tool_of(path) {
+            return Some(Self::App(app));
         }
         Self::plain(path)
     }
@@ -94,6 +127,10 @@ mod tests {
         // Something of Finder, which every Mac has.
         let cache = Path::new("/Users/me/Library/Caches/com.apple.finder.helper/x");
         assert_eq!(Face::of(cache), Some(Face::App("/System/Library/CoreServices/Finder.app".into())));
+        // Every Mac has a Terminal, which stands in for tools without an app.
+        let app = |path: &str| matches!(Face::of(Path::new(path)), Some(Face::App(_)));
+        assert!(app("/Users/me/.cache/huggingface/hub") && app("/Users/me/.gemini/antigravity-ide/browser_recordings"));
+        assert!(!app("/Users/me/Projects/claude/notes"));
         for face in [Face::Folder, Face::App("/System/Library/CoreServices/Finder.app".into())] {
             let picture = face.draw(&home).unwrap();
             assert!(picture.len() == SIDE * SIDE * 4 && picture.iter().any(|b| *b > 100), "{face:?}");
