@@ -1171,11 +1171,14 @@ fn a_filtered_list_only_selects_what_it_shows() {
     r.shell.show_list(1);
     r.wait(0.3);
     // Only a list that suggests something has the buttons.
-    r.shell.flow(Page::Clutter).unwrap().section.groups[0].items.iter_mut().for_each(|i| i.smart = true);
+    let group = &mut r.shell.flow(Page::Clutter).unwrap().section.groups[0];
+    group.items.iter_mut().for_each(|i| i.smart = true);
+    // How many lines it takes depends on the system's font, and the filters come below it.
+    group.note.clear();
     r.wait(0.1);
     let picked = |r: &mut Robot| -> Vec<String> { r.shell.flow(Page::Clutter).unwrap().section.groups[0].picked().map(|i| i.name.clone()).collect() };
     // "Videos" at the left, then "Select" and "All".
-    r.click(130.0, 335.0);
+    r.click(130.0, 261.0);
     r.click(390.0, 115.0);
     r.click(420.0, 133.0 + 6.0 + 30.0 + 15.0);
     assert_eq!(picked(&mut r), ["film.mov"]);
