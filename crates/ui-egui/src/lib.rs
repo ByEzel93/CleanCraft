@@ -5,6 +5,7 @@ mod alerts;
 mod care;
 mod crowd;
 pub mod i18n;
+mod large;
 mod local;
 pub mod menu;
 mod pages;
@@ -258,6 +259,7 @@ pub struct Shell {
     /// The small pictures in My Clutter's rows.
     pictures: Pictures,
     icons: Icons,
+    larges: large::Larges,
     /// Who keeps things open while the question before a cleanup is shown.
     crowd: Option<Crowd>,
     /// Starts one by one, as soon as the session is free.
@@ -350,6 +352,7 @@ impl Shell {
             leaving: Vec::new(),
             pictures: Pictures::default(),
             icons: Icons::default(),
+            larges: large::Larges::default(),
             crowd: None,
             waiting: VecDeque::new(),
             running: None,
@@ -777,15 +780,14 @@ impl Shell {
         }
     }
 
-    /// Opens a card's list on the open page, by its place from 1; 0 is the one with the biggest files.
+    /// Opens a card's list on the open page, by its place from 1; 0 opens all of them next to each other.
     pub fn show_list(&mut self, nth: usize) {
         let page = self.page;
         if let Some(flow) = self.flow(page) {
-            let biggest = flow.section.groups.iter().enumerate().max_by_key(|(_, g)| g.bytes()).map_or(0, |(i, _)| i);
-            if page == Page::DiskMap {
-                flow.show_grown();
-            } else {
-                flow.stage = Stage::Review(nth.checked_sub(1).unwrap_or(biggest));
+            match nth.checked_sub(1) {
+                _ if page == Page::DiskMap => flow.show_grown(),
+                Some(nth) => flow.stage = Stage::Review(nth),
+                None => flow.review_all(),
             }
         }
     }
@@ -1092,7 +1094,7 @@ impl Shell {
             page => {
                 let Some((_, flow)) = self.flows.iter_mut().find(|(p, _)| *p == page) else { return };
                 let event = flow.show(ui, body, &self.style);
-                let bare = flow.bare().to_vec();
+                let (bare, large) = (flow.bare().to_vec(), flow.large_wanted());
                 let at_start = !matches!(flow.stage, Stage::Review(_));
                 if matches!(page, Page::Mail | Page::Browser) && at_start && back(ui, body) {
                     self.open(Page::Tools);
@@ -1101,6 +1103,12 @@ impl Shell {
                     self.react(page, event);
                 }
                 self.dress(page, &bare);
+                if let Some((tag, path)) = large.and_then(|tag| Some((tag, self.path(page, tag)?))) {
+                    let large = self.larges.of(&self.ctx, &path, tag);
+                    if let Some((large, flow)) = large.zip(self.flow(page)) {
+                        flow.show_large(large);
+                    }
+                }
             }
         }
     }
@@ -1574,10 +1582,10 @@ impl Shell {
         }
         if part == Part::Map {
             let Some(map) = self.session.map() else { return };
-            let (blocked, root) = (map.blocked.len(), results::map(map, self.session.home()));
+            let (blocked, root, room) = (map.blocked.len(), results::map(map, self.session.home()), results::room(map));
             let grown = self.session.growth().and_then(|g| results::grown(g, map, self.session.home(), cleancraft_engine::now()));
             if let Some(flow) = self.flow(Page::DiskMap) {
-                flow.map_done(root, grown);
+                flow.map_done(root, room, grown);
             }
             return self.say_blocked(part, blocked);
         }
@@ -1601,6 +1609,11 @@ impl Shell {
             _ => care::groups(report, home),
         };
         let (blocked, offline) = (report.blocked.len(), report.offline);
+        let title = match part {
+            Part::Apps => Some(results::apps_title(report)),
+            Part::Clutter => Some(results::clutter_title(report)),
+            _ => None,
+        };
         let warns = pages::undoing(report.items.iter().any(cleancraft_engine::Item::is_in_photos));
         if let Some(flow) = self.showing(part) {
             if part == Part::Clutter
@@ -1608,6 +1621,11 @@ impl Shell {
             {
                 *note = warns.to_owned();
             }
+            if let Some(title) = title {
+                flow.section.found = title;
+            }
+            // Updates stand first, but whoever wants to see everything looks for the apps.
+            flow.section.first = usize::from(part == Part::Apps && pages::MAC);
             flow.scan_done(cards);
         }
         self.say_blocked(part, blocked);
@@ -1660,12 +1678,14 @@ impl Shell {
 
     fn show_cloud(&mut self) {
         let (report, seen) = (self.session.report(Part::Cloud), *self.session.cloud());
-        let (cards, title) = (results::cloud(report, self.session.home(), cleancraft_engine::now() as i64), results::cloud_title(report));
+        let (cards, title) = (results::cloud(report, self.session.home()), results::cloud_title(&seen));
+        let drive = self.session.drive().map(|d| (results::owner(d), results::stores(d, &seen)));
         let (blocked, found) = (report.blocked.len(), !report.items.is_empty());
         let [empty_title, empty_note] = pages::nothing_in_cloud(self.session.drives().len(), &seen);
         self.paths.insert(Part::Cloud, results::paths(report));
         if let Some(flow) = self.flow(Page::Cloud) {
             flow.section.found = title;
+            (flow.section.owner, flow.section.stores) = drive.unwrap_or_default();
             flow.section.empty_title = empty_title.to_owned();
             flow.section.empty_note = empty_note.to_owned();
             flow.scan_done(cards);

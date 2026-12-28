@@ -4,6 +4,7 @@ use crate::apps::can_move;
 use crate::install::{Download, names_its_maker};
 use crate::machine::ask;
 use crate::progress::Progress;
+use cleancraft_core::notes::{day_in, entity, plain};
 use cleancraft_core::versions::compare;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -27,6 +28,18 @@ pub struct Update {
     pub(crate) download: Option<Download>,
     /// Why CleanCraft leaves it to the app, although it knows where the new version is.
     pub hurdle: Option<Hurdle>,
+    pub news: News,
+}
+
+/// What the maker says about a new version.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct News {
+    /// When it came out, in seconds since 1970.
+    pub date: Option<i64>,
+    /// How much there is to load, in bytes.
+    pub size: Option<u64>,
+    /// In plain text.
+    pub notes: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,7 +93,17 @@ fn newer_macos(known: &plist::Value, now: &str) -> Option<Update> {
     };
     let newer = list.iter().filter_map(read).filter(|(_, version)| compare(version, now) == Ordering::Greater);
     let (_, to) = newer.max_by(|a, b| compare(&a.1, &b.1))?;
-    Some(Update { path: SOFTWARE_UPDATE.into(), name: "macOS".into(), from: now.to_owned(), to, store: false, system: true, download: None, hurdle: None })
+    Some(Update {
+        path: SOFTWARE_UPDATE.into(),
+        name: "macOS".into(),
+        from: now.to_owned(),
+        to,
+        store: false,
+        system: true,
+        download: None,
+        hurdle: None,
+        news: News::default(),
+    })
 }
 
 /// Where an app's newest version is written down.
@@ -112,6 +135,9 @@ struct Release {
     url: String,
     version: String,
     build: String,
+    news: News,
+    /// Where the notes are, if they aren't in the feed.
+    page: String,
 }
 
 fn https(url: &str) -> Option<String> {
@@ -155,30 +181,42 @@ fn electron_feed(text: &str) -> Option<String> {
     https(&format!("{}/{file}", folder.trim_end_matches('/')))
 }
 
-/// One entry of a Sparkle feed.
-/// The archive for this Mac among the files an electron-builder feed names, which lie next to the feed at `url`.
-fn electron_file(text: &str, url: &str) -> Option<Download> {
-    let mut files: Vec<(&str, Option<&str>)> = Vec::new();
+/// A long value at the top level, which is written on the lines below its key.
+fn yaml_block(text: &str, key: &str) -> Option<String> {
+    let mut lines = text.lines().skip_while(|l| !l.strip_prefix(key).is_some_and(|rest| rest.starts_with(':')));
+    let first = lines.next()?.split_once(':')?.1.trim();
+    if !first.starts_with(['|', '>']) {
+        return Some(first.trim_matches(['"', '\'']).to_owned()).filter(|v| !v.is_empty() && v != "null");
+    }
+    let lines: Vec<&str> = lines.take_while(|l| l.is_empty() || l.starts_with(' ')).collect();
+    Some(lines.join("\n"))
+}
+
+/// The archive for this Mac among the files an electron-builder feed names, which lie next to the feed at `url`, and its size.
+fn electron_file(text: &str, url: &str) -> Option<(Download, Option<u64>)> {
+    let mut files: Vec<(&str, Option<&str>, Option<u64>)> = Vec::new();
     for line in text.lines() {
         let line = line.trim().trim_start_matches("- ");
         let value = |key: &str| line.strip_prefix(key).map(|v| v.trim().trim_matches(['"', '\''])).filter(|v| !v.is_empty());
         if let Some(name) = value("url:") {
-            files.push((name, None));
-        } else if let Some((_, sum)) = files.last_mut().filter(|f| f.1.is_none()) {
-            *sum = value("sha512:");
+            files.push((name, None, None));
+        } else if let Some((_, sum, size)) = files.last_mut() {
+            *sum = sum.or(value("sha512:"));
+            *size = size.or(value("size:").and_then(|v| v.parse().ok()));
         }
     }
     // A zip is what such an app updates itself from.
-    files.retain(|(name, _)| name.to_lowercase().ends_with(".zip"));
-    let named = |part: &str| files.iter().find(|(name, _)| name.to_lowercase().contains(part));
-    let plain = || files.iter().find(|(name, _)| !["arm64", "x64"].iter().any(|p| name.to_lowercase().contains(p)));
+    files.retain(|(name, ..)| name.to_lowercase().ends_with(".zip"));
+    let named = |part: &str| files.iter().find(|(name, ..)| name.to_lowercase().contains(part));
+    let plain = || files.iter().find(|(name, ..)| !["arm64", "x64"].iter().any(|p| name.to_lowercase().contains(p)));
     let own = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
-    let (name, sum) = named(own).or_else(|| named("universal")).or_else(plain)?;
+    let (name, sum, size) = named(own).or_else(|| named("universal")).or_else(plain)?;
     let place = if name.contains("://") { (*name).to_owned() } else { format!("{}/{name}", url.rsplit_once('/')?.0) };
     // Without the sum the maker's own updater would refuse it too.
-    Download::new(&place, Some((*sum)?))
+    Some((Download::new(&place, Some((*sum)?))?, *size))
 }
 
+/// One entry of a Sparkle feed.
 #[derive(Default)]
 struct Entry {
     release: Release,
@@ -186,6 +224,7 @@ struct Entry {
     highest: String,
     /// Not for everybody, or not for Macs.
     other: bool,
+    notes: String,
 }
 
 impl Entry {
@@ -199,6 +238,10 @@ impl Entry {
             "sparkle:maximumSystemVersion" => value.clone_into(&mut self.highest),
             "sparkle:channel" => self.other = true,
             "sparkle:os" => self.other |= !value.eq_ignore_ascii_case("macos"),
+            "length" => self.release.news.size = value.parse().ok().filter(|size| *size > 0),
+            "pubDate" => self.release.news.date = day_in(value),
+            // The first is for everybody, the others for one language each.
+            "sparkle:releaseNotesLink" if self.release.page.is_empty() => value.clone_into(&mut self.release.page),
             _ => {}
         }
     }
@@ -237,6 +280,10 @@ fn newest_in_feed(text: &str, system: &str) -> Option<Release> {
                 entry.iter_mut().filter(|_| !patches).for_each(|e| e.read_enclosure(&tag));
             }
             Ok(Event::Empty(tag)) => entry.iter_mut().filter(|_| !patches).for_each(|e| e.read_enclosure(&tag)),
+            // Notes can come in pieces, with signs like `&lt;` between them.
+            Ok(Event::Text(value)) if key == "description" => entry.iter_mut().for_each(|e| e.notes.push_str(&value)),
+            Ok(Event::CData(value)) if key == "description" => entry.iter_mut().for_each(|e| e.notes.push_str(&value)),
+            Ok(Event::GeneralRef(name)) if key == "description" => entry.iter_mut().for_each(|e| e.notes.extend(entity(&name))),
             Ok(Event::Text(value)) => entry.iter_mut().filter(|_| !patches).for_each(|e| e.note(&key, &value)),
             Ok(Event::CData(value)) => entry.iter_mut().filter(|_| !patches).for_each(|e| e.note(&key, &value)),
             Ok(Event::End(tag)) => {
@@ -244,7 +291,10 @@ fn newest_in_feed(text: &str, system: &str) -> Option<Release> {
                 match tag.name().as_ref() {
                     "sparkle:deltas" => patches = false,
                     "item" => {
-                        let release = entry.take().filter(|e| e.runs_on(system)).map(|e| e.release);
+                        let release = entry.take().filter(|e| e.runs_on(system)).map(|mut e| {
+                            e.release.news.notes = plain(&e.notes);
+                            e.release
+                        });
                         if let Some(release) = release.filter(|r| best.as_ref().is_none_or(|b| compare(&r.build, &b.build) == Ordering::Greater)) {
                             best = Some(release);
                         }
@@ -259,13 +309,18 @@ fn newest_in_feed(text: &str, system: &str) -> Option<Release> {
     }
 }
 
-/// Apple's answer about several apps: bundle id, in lower case, and newest version.
-fn read_store(text: &str, system: &str) -> Vec<(String, String)> {
+/// Apple's answer about several apps: bundle id, in lower case, newest version and what is new in it.
+fn read_store(text: &str, system: &str) -> Vec<(String, String, News)> {
     let Ok(answer) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
     let read = |app: &serde_json::Value| {
         let get = |key: &str| app.get(key).and_then(|v| v.as_str());
         let too_new = get("minimumOsVersion").is_some_and(|lowest| compare(system, lowest) == Ordering::Less);
-        (!too_new).then_some((get("bundleId")?.to_lowercase(), get("version")?.to_owned()))
+        let news = News {
+            date: get("currentVersionReleaseDate").and_then(day_in),
+            size: get("fileSizeBytes").and_then(|size| size.parse().ok()),
+            notes: get("releaseNotes").map(plain).unwrap_or_default(),
+        };
+        (!too_new).then_some((get("bundleId")?.to_lowercase(), get("version")?.to_owned(), news))
     };
     answer.get("results").and_then(|r| r.as_array()).into_iter().flatten().filter_map(read).collect()
 }
@@ -309,11 +364,11 @@ pub(crate) fn check(apps: &[Candidate], progress: &Progress, fetch: impl Fn(&str
     };
 
     let found = Mutex::new(Vec::new());
-    let add = |app: &Candidate, to: String, download: Option<Download>| {
+    let add = |app: &Candidate, to: String, download: Option<Download>, news: News| {
         let hurdle = download.as_ref().and_then(|_| Hurdle::of(&app.path));
         let download = download.filter(|_| hurdle.is_none());
         let store = matches!(app.source, Source::Store(_));
-        let update = Update { path: app.path.clone(), name: app.name.clone(), from: app.version.clone(), to, store, system: false, download, hurdle };
+        let update = Update { path: app.path.clone(), name: app.name.clone(), from: app.version.clone(), to, store, system: false, download, hurdle, news };
         found.lock().unwrap_or_else(PoisonError::into_inner).push(update);
     };
     let next = AtomicUsize::new(0);
@@ -323,9 +378,9 @@ pub(crate) fn check(apps: &[Candidate], progress: &Progress, fetch: impl Fn(&str
                 let newest = get(url).map(|text| read_store(&text, &system)).unwrap_or_default();
                 for app in apps {
                     let Source::Store(id) = &app.source else { continue };
-                    let version = newest.iter().find(|(other, _)| other.eq_ignore_ascii_case(id)).map(|(_, version)| version);
-                    if let Some(version) = version.filter(|v| compare(v, &app.version) == Ordering::Greater) {
-                        add(app, version.clone(), None);
+                    let version = newest.iter().find(|(other, ..)| other.eq_ignore_ascii_case(id));
+                    if let Some((_, version, news)) = version.filter(|v| compare(&v.1, &app.version) == Ordering::Greater) {
+                        add(app, version.clone(), None, news.clone());
                     }
                 }
             });
@@ -333,8 +388,8 @@ pub(crate) fn check(apps: &[Candidate], progress: &Progress, fetch: impl Fn(&str
         for _ in 0..own.len().min(12) {
             s.spawn(|| {
                 while let Some(app) = own.get(next.fetch_add(1, Relaxed)) {
-                    if let Some((to, download)) = newer(app, &system, &get) {
-                        add(app, to, download);
+                    if let Some((to, download, news)) = newer(app, &system, &get) {
+                        add(app, to, download, news);
                     }
                     progress.step();
                 }
@@ -348,10 +403,11 @@ pub(crate) fn check(apps: &[Candidate], progress: &Progress, fetch: impl Fn(&str
 }
 
 /// The newest version of an app that isn't from the App Store, if it is newer than the installed one.
-fn newer(app: &Candidate, system: &str, get: &impl Fn(&str) -> Option<String>) -> Option<(String, Option<Download>)> {
+fn newer(app: &Candidate, system: &str, get: &impl Fn(&str) -> Option<String>) -> Option<(String, Option<Download>, News)> {
     match &app.source {
         Source::Sparkle(url) => {
-            let Release { version, build, url } = newest_in_feed(&get(url)?, system).filter(|r| compare(&r.build, &app.build) == Ordering::Greater)?;
+            let release = newest_in_feed(&get(url)?, system).filter(|r| compare(&r.build, &app.build) == Ordering::Greater)?;
+            let Release { version, build, url, mut news, page } = release;
             // An address that an app has left can still offer an old version with a big number.
             let to = match compare(&version, &app.version) {
                 _ if version.is_empty() => Some(build),
@@ -359,12 +415,18 @@ fn newer(app: &Candidate, system: &str, get: &impl Fn(&str) -> Option<String>) -
                 Ordering::Equal => Some(format!("{version} ({build})")),
                 Ordering::Less => None,
             };
-            to.map(|to| (to, Download::new(&url, None)))
+            let to = to?;
+            if news.notes.is_empty() {
+                news.notes = https(&page).and_then(|page| get(&page)).map(|text| plain(&text)).unwrap_or_default();
+            }
+            Some((to, Download::new(&url, None), news))
         }
         Source::Electron(url) => {
             let text = get(url)?;
             let version = yaml(&text, "version").filter(|v| compare(v, &app.version) == Ordering::Greater)?;
-            Some((version.to_owned(), electron_file(&text, url)))
+            let (download, size) = electron_file(&text, url).unzip();
+            let notes = yaml_block(&text, "releaseNotes").map(|notes| plain(&notes)).unwrap_or_default();
+            Some((version.to_owned(), download, News { date: yaml(&text, "releaseDate").and_then(day_in), size: size.flatten(), notes }))
         }
         Source::Store(_) => None,
     }
@@ -409,11 +471,35 @@ mod tests {
 
     #[test]
     fn the_newest_release_for_this_mac_counts() {
-        let release = |build: &str, version: &str, url: &str| Some(Release { version: version.into(), build: build.into(), url: url.into() });
-        assert_eq!(newest_in_feed(FEED, "27.0"), release("200", "2.0", "https://x/2.zip"));
-        assert_eq!(newest_in_feed(FEED, "13.6"), release("100", "1.0", "https://x/1.zip"));
+        let release =
+            |build: &str, version: &str, url: &str| Some(Release { version: version.into(), build: build.into(), url: url.into(), ..Release::default() });
+        let newest = |system: &str| newest_in_feed(FEED, system).map(|r| Release { news: News::default(), ..r });
+        assert_eq!(newest("27.0"), release("200", "2.0", "https://x/2.zip"));
+        assert_eq!(newest("13.6"), release("100", "1.0", "https://x/1.zip"));
         assert_eq!(newest_in_feed("<html>gone</html>", "27.0"), None);
         assert_eq!(newest_in_feed(FEED.get(..700).unwrap(), "27.0").is_some(), FEED.get(..700).unwrap().contains("</item>"));
+    }
+
+    #[test]
+    fn a_feed_says_when_how_large_and_what_is_new() {
+        let feed = |notes: &str| {
+            let head = "<rss><channel><item><title>2.0</title><pubDate>Mon, 28 Dec 2026 10:00:00 +0000</pubDate>";
+            format!(r#"{head}{notes}<enclosure url="https://x/2.zip" sparkle:version="2" length="5000"/></item></channel></rss>"#)
+        };
+        let date = Some(20_815 * 86_400 + 43_200);
+        let news = |notes: &str| News { date, size: Some(5000), notes: notes.into() };
+        let read = |notes: &str| newest_in_feed(&feed(notes), "27.0").unwrap();
+        assert_eq!(read("<description><![CDATA[<ul><li>Faster</li><li>Smaller</li></ul>]]></description>").news, news("• Faster\n• Smaller"));
+        assert_eq!(read("<description>&lt;p&gt;Q &amp;amp; A&lt;/p&gt;</description>").news, news("Q & A"));
+        let link = "<sparkle:releaseNotesLink>https://x/n.html</sparkle:releaseNotesLink><sparkle:releaseNotesLink xml:lang=\"de\">https://x/de</sparkle:releaseNotesLink>";
+        assert_eq!((read(link).page, read(link).news), ("https://x/n.html".into(), news("")));
+
+        let text = "version: 2.0.0\nreleaseNotes: |\n  # New\n\n  - One\nreleaseDate: '2026-12-28T10:00:00.000Z'\n";
+        assert_eq!(yaml_block(text, "releaseNotes").map(|t| plain(&t)).as_deref(), Some("New\n\n• One"));
+        assert_eq!(yaml(text, "releaseDate").and_then(day_in), date);
+        assert_eq!([yaml_block("releaseNotes: 'Short'\n", "releaseNotes").as_deref(), yaml_block(text, "gone").as_deref()], [Some("Short"), None]);
+        let store = r#"{"results":[{"bundleId":"A.b","version":"3","currentVersionReleaseDate":"2026-12-28T08:00:00Z","fileSizeBytes":"5000","releaseNotes":"One\nTwo"}]}"#;
+        assert_eq!(read_store(store, "27.0"), [("a.b".into(), "3".into(), news("One\nTwo"))]);
     }
 
     #[test]
@@ -436,14 +522,17 @@ mod tests {
     fn electron_feeds_name_the_file_for_this_mac() {
         let feed = "version: 2.0.0\nfiles:\n  - url: App-2.0.0-mac.zip\n    sha512: aa==\n    size: 5\n  - url: App 2.0.0-arm64-mac.zip\n    sha512: bb==\n\
                     \x20 - url: App-2.0.0-arm64.dmg\n    sha512: cc==\npath: App-2.0.0-mac.zip\nsha512: aa==\n";
-        let found = |text: &str| electron_file(text, "https://x.dev/mac/latest-mac.yml").map(|d| (d.url, d.sum.unwrap()));
+        let found = |text: &str| electron_file(text, "https://x.dev/mac/latest-mac.yml").map(|(d, size)| (d.url, d.sum.unwrap(), size));
         let own = if cfg!(target_arch = "aarch64") {
-            ("https://x.dev/mac/App%202.0.0-arm64-mac.zip", "bb==")
+            ("https://x.dev/mac/App%202.0.0-arm64-mac.zip", "bb==", None)
         } else {
-            ("https://x.dev/mac/App-2.0.0-mac.zip", "aa==")
+            ("https://x.dev/mac/App-2.0.0-mac.zip", "aa==", Some(5))
         };
-        assert_eq!(found(feed), Some((own.0.into(), own.1.into())));
-        assert_eq!(found("files:\n  - url: App-universal.zip\n    sha512: dd==\n"), Some(("https://x.dev/mac/App-universal.zip".into(), "dd==".into())));
+        assert_eq!(found(feed), Some((own.0.into(), own.1.into(), own.2)));
+        assert_eq!(
+            found("files:\n  - url: App-universal.zip\n    sha512: dd==\n    size: 7\n"),
+            Some(("https://x.dev/mac/App-universal.zip".into(), "dd==".into(), Some(7)))
+        );
         assert_eq!(found("files:\n  - url: App-mac.zip\n    size: 5\n"), None);
         assert_eq!(found("files:\n  - url: App.dmg\n    sha512: ee==\n"), None);
     }

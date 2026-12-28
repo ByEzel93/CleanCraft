@@ -6,11 +6,11 @@ use std::path::Path;
 
 const SIPS: &str = "/usr/bin/sips";
 
-/// How many points each of these has, 0 where nobody can tell.
-pub(super) fn points(paths: &[&Path]) -> Vec<u64> {
+/// How many points wide and high each of these is, 0 where nobody can tell.
+pub(super) fn sizes(paths: &[&Path]) -> Vec<[u64; 2]> {
     let names: Option<Vec<&str>> = paths.iter().map(|p| p.to_str()).collect();
     let told = names.and_then(|names| ask(SIPS, &[&["-g", "pixelWidth", "-g", "pixelHeight"], names.as_slice()].concat()));
-    told.map(|(_, text)| pixels(&text)).filter(|s| s.len() == paths.len()).unwrap_or_else(|| vec![0; paths.len()])
+    told.map(|(_, text)| pixels(&text)).filter(|s| s.len() == paths.len()).unwrap_or_else(|| vec![[0; 2]; paths.len()])
 }
 
 /// Makes small versions no longer than `side` in `folder`, which nothing else uses, and shows each to `see`.
@@ -38,16 +38,15 @@ pub(super) fn small_name(path: &Path) -> Option<String> {
 }
 
 /// Reads `sips -g pixelWidth -g pixelHeight`: a line with the path, then one for each number.
-fn pixels(text: &str) -> Vec<u64> {
-    let mut found: Vec<u64> = Vec::new();
+fn pixels(text: &str) -> Vec<[u64; 2]> {
+    let mut found: Vec<[u64; 2]> = Vec::new();
     for line in text.lines() {
-        match line.strip_prefix("  pixelWidth: ").or_else(|| line.strip_prefix("  pixelHeight: ")) {
-            Some(number) => {
-                if let Some(last) = found.last_mut() {
-                    *last *= number.trim().parse().unwrap_or(0);
-                }
-            }
-            None => found.push(1),
+        let told = [line.strip_prefix("  pixelWidth: "), line.strip_prefix("  pixelHeight: ")];
+        if told == [None, None] {
+            found.push([0; 2]);
+        } else if let Some(last) = found.last_mut() {
+            let number = |told: Option<&str>, before: u64| told.map_or(before, |n| n.trim().parse().unwrap_or(0));
+            *last = [number(told[0], last[0]), number(told[1], last[1])];
         }
     }
     found
@@ -87,6 +86,6 @@ mod tests {
 
     #[test]
     fn sizes_are_read() {
-        assert_eq!(pixels("/a b.jpg\n  pixelWidth: 30\n  pixelHeight: 20\n/c.jpg\n  pixelWidth: <nil>\n  pixelHeight: <nil>\n"), [600, 0]);
+        assert_eq!(pixels("/a b.jpg\n  pixelWidth: 30\n  pixelHeight: 20\n/c.jpg\n  pixelWidth: <nil>\n  pixelHeight: <nil>\n"), [[30, 20], [0, 0]]);
     }
 }

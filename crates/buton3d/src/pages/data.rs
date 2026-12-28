@@ -87,6 +87,20 @@ pub struct Item {
     pub inside: Option<bool>,
     /// Kaç klasörün içinde durduğu.
     pub depth: u8,
+    /// Boyutun solundaki sütun: "24 Kas 2026", "2 öğe".
+    pub aside: String,
+    /// Satır açılınca yanında okunanlar. Bir satırında bile varsa liste ortaya, ayrıntı sağa geçer.
+    pub details: Option<Box<Details>>,
+}
+
+/// Bir satırın ayrıntısı.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Details {
+    /// Ad ve değer: "Sürüm", "1.2 → 1.3".
+    pub facts: Vec<[String; 2]>,
+    /// Uzun yazının başlığı ve kendisi; yazı boşsa ikisi de görünmez.
+    pub heading: String,
+    pub text: String,
 }
 
 /// İnceleme sayfasının orta sütunundaki tür.
@@ -181,6 +195,8 @@ impl Item {
             mark: None,
             inside: None,
             depth: 0,
+            aside: String::new(),
+            details: None,
         }
     }
     /// İşaretsiz gelen satır.
@@ -236,6 +252,9 @@ pub struct Group {
     pub after: String,
     /// Sonuç kartında türlerin yerine satırların kendi simgeleri görünür (uygulamalar).
     pub faces: bool,
+    /// Takımların satırları fotoğraftır: küçükleri alt alta, seçilenin büyüğü yanda durur. Büyüğünü uygulama verir,
+    /// bkz. [`Flow::large_wanted`](super::Flow::large_wanted).
+    pub gallery: bool,
 }
 
 /// Listenin sırası.
@@ -300,6 +319,7 @@ impl Group {
             busy: Default::default(),
             after: String::new(),
             faces: false,
+            gallery: false,
         }
     }
     /// Sonuç kartının boyutla kurulan yazısı: "{} Sistem Çöpü Bulundu".
@@ -390,12 +410,26 @@ pub struct Node {
     pub tag: usize,
     /// Dosya ya da klasör değil, bir toplam: üstünde bekleyince bu yazı çıkar.
     pub note: String,
-    /// Seçiliyken soruya bölümün uyarısı da eklenir ([`Section::warning`]).
+    /// Bulutta da vardır; seçiliyken soruya bölümün uyarısı eklenir ([`Section::warning`]).
     pub warns: bool,
+    /// Kaç dosya olduğu, içindekilerle birlikte. Bilinmiyorsa 0.
+    pub files: u64,
     /// İçindekilerle birlikte.
     bytes: u64,
     /// İçinde kaldırılabilen bir şey vardır.
     opens: bool,
+}
+
+/// Bir diskin ya da bulutun ne kadarının dolu olduğu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Room {
+    pub name: String,
+    /// "952 GB / 995 GB".
+    pub text: String,
+    /// Dolu olanın payı, 0 ile 1 arası.
+    pub used: f32,
+    /// Bunun, sistemin kendiliğinden boşaltabileceği kısmı.
+    pub spare: f32,
 }
 
 /// Haritada geçen bakıştan bu yana büyüyenler.
@@ -418,7 +452,7 @@ pub struct GrownRow {
 
 impl Node {
     pub fn file(name: impl Into<String>, bytes: u64) -> Self {
-        Self { name: name.into(), children: Vec::new(), picked: false, system: false, tag: 0, note: String::new(), warns: false, bytes, opens: false }
+        Self { name: name.into(), children: Vec::new(), picked: false, system: false, tag: 0, note: String::new(), warns: false, files: 0, bytes, opens: false }
     }
     pub fn folder(name: impl Into<String>, children: Vec<Node>) -> Self {
         let bytes = children.iter().map(|c| c.bytes).sum();
@@ -431,6 +465,10 @@ impl Node {
     }
     pub fn tag(mut self, tag: usize) -> Self {
         self.tag = tag;
+        self
+    }
+    pub fn files(mut self, files: u64) -> Self {
+        self.files = files;
         self
     }
     pub fn warns(mut self, warns: bool) -> Self {
@@ -530,7 +568,13 @@ pub struct Section {
     pub found: String,
     /// Bulunanların yalnızca bir kısmı seçiliyse başlığın altında duran satır; `{}` yerine seçilenlerin toplamı yazılır.
     pub ready: String,
+    /// Sonuçların kimin olduğu: bulutun adı ve hesabı.
+    pub owner: String,
+    /// Bakılan yerlerin doluluğu. Varsa sonuç sayfasında yazılar solda, kartlar sağda alt alta durur.
+    pub stores: Vec<(Icon, Room)>,
     pub review_all: String,
+    /// O düğmenin açtığı liste; boşsa içinde bir şey olan ilk liste açılır.
+    pub first: usize,
     pub clean_title: String,
     pub done_title: String,
     pub done_note: String,
@@ -573,7 +617,10 @@ impl Section {
             scan_note: String::new(),
             found: "{} bulundu".into(),
             ready: String::new(),
+            owner: String::new(),
+            stores: vec![],
             review_all: "Tümünü İncele".into(),
+            first: 0,
             clean_title: "Temizleniyor…".into(),
             done_title: "Temizlik tamam!".into(),
             done_note: "başarıyla temizlendi".into(),

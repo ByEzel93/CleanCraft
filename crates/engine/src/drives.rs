@@ -57,6 +57,8 @@ pub struct Cloud {
     pub here: u64,
     /// Folders this Mac knows only the names of.
     pub unseen: usize,
+    /// What is in use on the disk its folder is on, and how large that disk is.
+    pub disk: Option<[u64; 2]>,
 }
 
 /// What macOS says about a file.
@@ -148,7 +150,7 @@ impl Seen {
         self.unseen.append(&mut other.unseen);
         self.blocked.append(&mut other.blocked);
         let (a, b) = (self.cloud, other.cloud);
-        self.cloud = Cloud { files: a.files + b.files, bytes: a.bytes + b.bytes, here: a.here + b.here, unseen: 0 };
+        self.cloud = Cloud { files: a.files + b.files, bytes: a.bytes + b.bytes, here: a.here + b.here, ..Cloud::default() };
         self
     }
 }
@@ -312,7 +314,8 @@ pub fn scan(places: &Places, drive: &Drive, machine: &Machine, walker: &Walker, 
     items.sort_by(|a, b| b.usage.bytes.cmp(&a.usage.bytes).then_with(|| a.path.cmp(&b.path)));
     seen.blocked.sort();
     progress.step();
-    (Report { items, blocked: seen.blocked, ..Report::default() }, Cloud { unseen: seen.unseen.len(), ..seen.cloud })
+    let disk = crate::sys::disk_of(&drive.folder).map(|disk| [disk.used(), disk.whole]);
+    (Report { items, blocked: seen.blocked, ..Report::default() }, Cloud { unseen: seen.unseen.len(), disk, ..seen.cloud })
 }
 
 #[cfg(test)]

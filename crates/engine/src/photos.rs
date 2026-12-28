@@ -1,6 +1,6 @@
 //! Finds pictures that show the same thing: shots taken one after the other, and smaller or edited
 //! versions of one. Each picture gets a small upright version first, and the comparing is done on those.
-use crate::album::{Album, Asset};
+use crate::album::{self, Album, Asset};
 use crate::machine::Machine;
 use crate::progress::Progress;
 use rayon::prelude::*;
@@ -8,6 +8,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use std::time::UNIX_EPOCH;
 
 /// How small versions are made: by macOS, or here.
 #[cfg_attr(target_os = "macos", path = "photos/mac.rs")]
@@ -275,8 +276,8 @@ fn batches(paths: Vec<(PathBuf, u64)>) -> Vec<Vec<(PathBuf, u64)>> {
 /// Makes the small versions in `folder`, a new one that nothing else uses.
 fn shrink<'a>(batch: &[(PathBuf, u64)], folder: &Path) -> Vec<Shot<'a>> {
     let paths: Vec<&Path> = batch.iter().map(|(p, _)| p.as_path()).collect();
-    let points = own::points(&paths);
-    let known: HashMap<&Path, (u64, u64)> = batch.iter().zip(points).map(|((path, len), points)| (path.as_path(), (*len, points))).collect();
+    let sizes = own::sizes(&paths);
+    let known: HashMap<&Path, (u64, u64)> = batch.iter().zip(sizes).map(|((path, len), [w, h])| (path.as_path(), (*len, w * h))).collect();
     let mut shots = Vec::new();
     own::shrink(&paths, SMALL, folder, |path, picture| {
         let (Some(look), Some((len, pixels))) = (Look::of(&picture), known.get(path).copied()) else { return };
@@ -284,6 +285,34 @@ fn shrink<'a>(batch: &[(PathBuf, u64)], folder: &Path) -> Vec<Shot<'a>> {
         shots.push(Shot { path: path.to_path_buf(), look, picture, pixels, len, held: None, loved: false, screenshot: false });
     });
     shots
+}
+
+/// A picture as somebody looks at it closely.
+#[derive(Clone, Debug)]
+pub struct Glance {
+    /// Large enough for that, and upright. `None` if it can't be read, or if only a small version is on this Mac.
+    pub picture: Option<Picture>,
+    /// Points across and down as they are stored, 0 where nobody can tell.
+    pub size: [u64; 2],
+    pub bytes: u64,
+    /// When the file was changed, or when a picture in Photos was made. In Unix seconds.
+    pub time: Option<i64>,
+}
+
+/// Reads a picture, a file or one in the Photos app, to be looked at closely. Takes a moment.
+pub fn glance(path: &Path) -> Option<Glance> {
+    const SIDE: usize = 1000;
+    if album::is_in_photos(path) {
+        return album::glance(path, SIDE);
+    }
+    let meta = path.metadata().ok()?;
+    let time = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_secs() as i64);
+    let size = own::sizes(&[path]).first().copied().unwrap_or_default();
+    let mut picture = None;
+    if let Ok(temp) = tempfile::Builder::new().prefix("CleanCraft").tempdir() {
+        own::shrink(&[path], SIDE, &temp.path().join("large"), |_, p| picture = Some(p));
+    }
+    Some(Glance { picture, size, bytes: meta.len(), time })
 }
 
 /// A picture that looks like another one, which stays.
@@ -579,7 +608,7 @@ mod tests {
             assert_eq!([theirs.width, theirs.height], [ours.width, ours.height]);
             let apart: u32 = theirs.rgb.iter().zip(&ours.rgb).map(|(a, b)| u32::from(a.abs_diff(*b))).sum();
             assert!(apart / (ours.rgb.len() as u32) < 6, "{}: {apart}", path.display());
-            assert_eq!((own::points(&[&path]), plain::points(&[&path])), (vec![640 * 420], vec![640 * 420]));
+            assert_eq!((own::sizes(&[&path]), plain::sizes(&[&path])), (vec![[640, 420]], vec![[640, 420]]));
         }
     }
 }

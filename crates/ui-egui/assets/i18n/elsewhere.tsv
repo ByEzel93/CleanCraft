@@ -17,6 +17,6 @@ These start from inside an app. Only System Settings can switch them off.	These 
 Manage your apps: uninstall, update, or clear what old ones left.	Remove programs with their own uninstaller, and clear what old ones left.	Programları kendi kaldırıcılarıyla kaldır, eskilerin bıraktıklarını temizle.
 Apps, their updates and what old ones left. Only the question about updates goes online.	Programs, what old ones left, and their installers.	Programlar, eskilerin bıraktıkları ve kurulum dosyaları.
 Apps go together with their files. You can put them back from the Trash until you empty it.	Programs are removed by the tool that installed them and can't be put back. Everything else goes to the Trash.	Programları, onları kuran araç kaldırır; geri alınamaz. Gerisi Çöp Sepeti'ne gider.
-Other Apps	Installed	Kurulu Olanlar
-All the others. An app goes together with its own files.	Each goes with the tool that installed it. Apps in one file go to the Trash.	Her birini, onu kuran araç kaldırır. Tek dosyalık olanlar Çöp Sepeti'ne gider.
-{} of Other Apps	{} of Installed Programs	{} Kurulu Program
+Uninstaller	Installed	Kurulu Olanlar
+An app goes together with all of its files, so nothing stays behind.	Each goes with the tool that installed it. Apps in one file go to the Trash.	Her birini, onu kuran araç kaldırır. Tek dosyalık olanlar Çöp Sepeti'ne gider.
+{} of Apps	{} of Installed Programs	{} Kurulu Program

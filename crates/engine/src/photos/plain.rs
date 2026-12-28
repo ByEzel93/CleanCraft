@@ -4,10 +4,10 @@ use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageReader, Limits, Rgb, RgbImage, RgbaImage};
 use std::path::Path;
 
-/// How many points each of these has, 0 where nobody can tell. Only the head of a file is read for it.
-pub(super) fn points(paths: &[&Path]) -> Vec<u64> {
+/// How many points wide and high each of these is, 0 where nobody can tell. Only the head of a file is read for it.
+pub(super) fn sizes(paths: &[&Path]) -> Vec<[u64; 2]> {
     let size = |path: &Path| ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_dimensions().ok();
-    paths.iter().map(|p| size(p).map_or(0, |(width, height)| u64::from(width) * u64::from(height))).collect()
+    paths.iter().map(|p| size(p).map_or([0; 2], |(width, height)| [u64::from(width), u64::from(height)])).collect()
 }
 
 /// Makes small versions no longer than `side`, and shows each to `see`. Nothing is written, so the folder isn't needed.
@@ -77,6 +77,6 @@ mod tests {
         bytes[18..22].copy_from_slice(&20_000_u32.to_le_bytes());
         bytes[22..26].copy_from_slice(&20_000_u32.to_le_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert!(small(&path, 16).is_none() && points(&[&path]) == [400_000_000]);
+        assert!(small(&path, 16).is_none() && sizes(&[&path]) == [[20_000, 20_000]]);
     }
 }

@@ -1,6 +1,6 @@
 //! The pictures in the Photos app, asked from macOS. Nobody looks into the library's own folder: only Photos knows what
 //! in there belongs together, and only it may change something. Nothing is loaded from iCloud.
-use crate::photos::Picture;
+use crate::photos::{Glance, Picture};
 use crate::remove::FileId;
 pub(crate) use own::Library;
 #[cfg(target_os = "macos")]
@@ -72,6 +72,11 @@ pub enum Access {
 pub(crate) fn identity(path: &Path) -> Option<FileId> {
     let Some(id) = id_of(path) else { return FileId::of(path).ok() };
     own::stamp_of(id)
+}
+
+/// A picture in Photos, with a longer side of this many points.
+pub(crate) fn glance(path: &Path, longest: usize) -> Option<Glance> {
+    own::glance(id_of(path)?, longest)
 }
 
 #[cfg(test)]

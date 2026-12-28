@@ -1,6 +1,6 @@
 //! There is no Photos app here.
 use super::{Access, Album, Asset};
-use crate::photos::Picture;
+use crate::photos::{Glance, Picture};
 use crate::progress::Progress;
 use crate::remove::FileId;
 
@@ -26,6 +26,10 @@ impl Album for Library {
     fn picture(&self, _: usize, _: usize) -> Option<Picture> {
         None
     }
+}
+
+pub(super) fn glance(_: &str, _: usize) -> Option<Glance> {
+    None
 }
 
 pub(super) fn stamp_of(_: &str) -> Option<FileId> {

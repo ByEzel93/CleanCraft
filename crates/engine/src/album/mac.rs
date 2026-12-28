@@ -1,7 +1,7 @@
 //! The pictures in the Photos app, asked from macOS.
 use super::{Access, Album, Asset};
 use crate::icons;
-use crate::photos::Picture;
+use crate::photos::{Glance, Picture};
 use crate::progress::Progress;
 use crate::remove::FileId;
 use block2::RcBlock;
@@ -194,6 +194,18 @@ impl Album for Library {
 }
 
 /// What tells whether a picture is still the one that was seen.
+/// The picture with this name, with a longer side of this many points.
+pub(super) fn glance(id: &str, longest: usize) -> Option<Glance> {
+    autoreleasepool(|_| {
+        let asset = all(&*by_id(&[id])?).into_iter().next()?;
+        // SAFETY: only reads.
+        let size = unsafe { [asset.pixelWidth() as u64, asset.pixelHeight() as u64] };
+        let library = Library(vec![Held(asset)]);
+        let Asset { bytes, made, .. } = library.asset(0)?;
+        Some(Glance { picture: library.picture(0, longest), size, bytes, time: Some(made) })
+    })
+}
+
 pub(super) fn stamp_of(id: &str) -> Option<FileId> {
     autoreleasepool(|_| all(&*by_id(&[id])?).first().map(|a| stamp(a)))
 }
