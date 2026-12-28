@@ -524,7 +524,7 @@ pub(crate) fn main_disk() -> String {
 
 /// "Modified: 15 Dec 2026, 21:32".
 fn changed(time: i64) -> String {
-    if time <= 0 {
+    if time == 0 {
         return String::new();
     }
     let (hour, minute) = cleancraft_engine::clock_of(time);
@@ -1600,6 +1600,8 @@ mod tests {
         assert_eq!(days.map(|d| ago(d * DAY + 5)), texts);
         // A clock that was set back.
         assert_eq!(ago(-DAY), "today");
+        // Nobody knows when, and long before computers counted.
+        assert!(changed(0).is_empty() && changed(-DAY * 400).contains("1968"));
     }
 
     #[test]

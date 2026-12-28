@@ -118,7 +118,8 @@ impl Line {
     fn tell(&self, p: &Pen, area: Rect) {
         let w = &p.st.words;
         let mut facts = vec![format!("{}: {}", w.by_size, size_text(self.bytes))];
-        if self.folder && self.files > 0 {
+        // Bir uygulamanın ya da toplamın içine girilmez ama içinde çok dosya vardır.
+        if self.files > 1 || self.folder && self.files > 0 {
             facts.push(format!("{} {}", thousands(self.files), w.items));
         }
         let last = if self.note.is_empty() { &self.changed } else { &self.note };
