@@ -414,6 +414,8 @@ pub struct Node {
     pub warns: bool,
     /// Kaç dosya olduğu, içindekilerle birlikte. Bilinmiyorsa 0.
     pub files: u64,
+    /// Ne zaman değiştiği, balonda yazıldığı gibi. Bilinmiyorsa boş.
+    pub changed: String,
     /// İçindekilerle birlikte.
     bytes: u64,
     /// İçinde kaldırılabilen bir şey vardır.
@@ -452,7 +454,19 @@ pub struct GrownRow {
 
 impl Node {
     pub fn file(name: impl Into<String>, bytes: u64) -> Self {
-        Self { name: name.into(), children: Vec::new(), picked: false, system: false, tag: 0, note: String::new(), warns: false, files: 0, bytes, opens: false }
+        Self {
+            name: name.into(),
+            children: Vec::new(),
+            picked: false,
+            system: false,
+            tag: 0,
+            note: String::new(),
+            warns: false,
+            files: 0,
+            changed: String::new(),
+            bytes,
+            opens: false,
+        }
     }
     pub fn folder(name: impl Into<String>, children: Vec<Node>) -> Self {
         let bytes = children.iter().map(|c| c.bytes).sum();
@@ -469,6 +483,10 @@ impl Node {
     }
     pub fn files(mut self, files: u64) -> Self {
         self.files = files;
+        self
+    }
+    pub fn changed(mut self, changed: impl Into<String>) -> Self {
+        self.changed = changed.into();
         self
     }
     pub fn warns(mut self, warns: bool) -> Self {

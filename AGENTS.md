@@ -16,7 +16,7 @@ CleanCraft follows the conventions of the Craft apps (see CrawlCraft's `AGENTS.m
 - A module that doesn't work yet is marked "soon" and offers nothing to press.
 
 Checks: `cargo fmt-check`, `cargo lint`, `cargo test --workspace`. To see the window without taking focus:
-`cleancraft --home <demo folder> --screenshot shot.png [--part 1-10] [--start-page | --list-page [card]] [--lang tr]`,
+`cleancraft --home <demo folder> --screenshot shot.png [--part 1-10] [--start-page | --list-page [card]] [--pointer x y] [--lang tr]`,
 `--settings [1-7]` for a tab of the settings, or `--about` for the About window.
 
 Way of working: open an issue, make the change on a branch, open a pull request that says `Closes #<issue>`, and merge it once

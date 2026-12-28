@@ -242,6 +242,13 @@ pub fn main_disk(home: &Path) -> PathBuf {
     home.ancestors().last().unwrap_or(home).to_path_buf()
 }
 
+/// The name of the startup disk. macOS keeps a link to it among the other disks.
+pub fn main_disk_name() -> Option<String> {
+    let mut all = std::fs::read_dir("/Volumes").ok()?.flatten();
+    let own = all.find(|e| std::fs::read_link(e.path()).is_ok_and(|to| to == Path::new("/")))?;
+    Some(own.file_name().to_string_lossy().into_owned())
+}
+
 /// The disk under `/Volumes` that a path is on.
 pub(crate) fn other_disk(path: &Path) -> Option<PathBuf> {
     let name = path.strip_prefix("/Volumes").ok()?.components().next()?;

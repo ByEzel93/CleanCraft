@@ -12,6 +12,8 @@ struct Robot {
     time: f64,
     focused: bool,
     next_frame: Duration,
+    /// What the last frame drew.
+    drawn: Vec<egui::epaint::ClippedShape>,
     _home: tempfile::TempDir,
 }
 
@@ -28,7 +30,7 @@ impl Robot {
         }
         let ctx = egui::Context::default();
         let shell = Shell::new(&ctx, cleancraft_engine::real_path(home.path()).unwrap());
-        let mut robot = Self { ctx, shell, time: 0.0, focused: true, next_frame: Duration::ZERO, _home: home };
+        let mut robot = Self { ctx, shell, time: 0.0, focused: true, next_frame: Duration::ZERO, drawn: Vec::new(), _home: home };
         robot.wait(0.5);
         robot
     }
@@ -56,6 +58,7 @@ impl Robot {
         });
         out.textures_delta.clear();
         self.next_frame = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        self.drawn = out.shapes;
     }
 
     fn wait(&mut self, seconds: f64) {
@@ -83,6 +86,11 @@ impl Robot {
         self.frame(vec![press(true)]);
         self.frame(vec![press(false)]);
         self.wait(0.3);
+    }
+
+    /// Whether the last frame had this text on its own somewhere.
+    fn reads(&self, text: &str) -> bool {
+        self.drawn.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == text))
     }
 
     fn key(&mut self, key: Key) {
@@ -574,6 +582,57 @@ fn the_disk_map_opens_folders_and_reviews_before_it_moves() {
     let item = r.shell.flow(Page::DiskMap).unwrap().section.groups[0].items[0].clone();
     assert_eq!((item.detail.as_str(), item.picked), ("no longer there", false));
     assert!(home.join("Projects/app/target/lib").exists());
+}
+
+#[test]
+fn the_disk_map_tells_about_what_is_under_the_mouse() {
+    let mut r = Robot::new();
+    let home = r.shell.session.home().to_path_buf();
+    std::fs::create_dir_all(home.join("Documents/films")).unwrap();
+    for name in ["a", "b"] {
+        std::fs::write(home.join("Documents/films").join(name), vec![1; 900_000]).unwrap();
+    }
+    r.click(100.0, 452.0);
+    r.round();
+    r.work();
+    let reason = tr("This folder stays. Open it to pick what is inside.");
+    let point = |r: &mut Robot, x: f32, y: f32| r.frame(vec![Input::PointerMoved(pos2(x, y))]);
+    point(&mut r, 600.0, 740.0);
+    assert!(!r.reads(reason));
+    // The largest bubble, and at once.
+    point(&mut r, 800.0, 400.0);
+    r.wait(0.1);
+    assert!(r.reads(reason));
+    // A row waits until the mouse rests, but not its "i".
+    point(&mut r, 300.0, 253.0);
+    r.wait(0.1);
+    assert!(!r.reads(reason));
+    r.wait(0.6);
+    assert!(r.reads(reason));
+    point(&mut r, 127.0, 253.0);
+    r.wait(0.1);
+    assert!(r.reads(reason));
+    // The icon in the bubble is as sharp as its place.
+    #[cfg(target_os = "macos")]
+    assert!(r.shell.icons.drawn.keys().any(|(face, side)| *face == Face::Folder && *side > ICON_SIDE));
+    assert!(r.shell.flow(Page::DiskMap).unwrap().dull().is_empty() || !cfg!(target_os = "macos"));
+}
+
+#[test]
+fn the_sidebar_shows_what_still_waits() {
+    let mut r = Robot::new();
+    assert_eq!(r.shell.sign(Page::Cleanup), Sign::None);
+    r.shell.open(Page::Cleanup);
+    r.round();
+    assert!(matches!(r.shell.sign(Page::Cleanup), Sign::Busy(_)));
+    r.work();
+    assert_eq!((r.shell.sign(Page::Cleanup), r.shell.sign(Page::Clutter)), (Sign::Found, Sign::None));
+    // Looking elsewhere changes nothing; starting over does.
+    r.shell.open(Page::SmartCare);
+    r.wait(0.2);
+    assert_eq!(r.shell.sign(Page::Cleanup), Sign::Found);
+    r.shell.flow(Page::Cleanup).unwrap().stage = Stage::Intro;
+    assert_eq!(r.shell.sign(Page::Cleanup), Sign::None);
 }
 
 /// Something else moved a file: the map drops it and keeps its ticks.

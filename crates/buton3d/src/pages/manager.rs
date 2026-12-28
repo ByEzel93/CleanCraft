@@ -781,6 +781,15 @@ impl Flow {
         &self.manager.bare
     }
 
+    /// Haritada simgesi yerine küçük gelenler: numara ve gereken en, nokta olarak. Onlar da [`Flow::dress`] ile verilir.
+    pub fn dull(&self) -> &[(usize, usize)] {
+        if self.section.map.is_some() && self.stage == Stage::Results {
+            &self.map.dull
+        } else {
+            &[]
+        }
+    }
+
     /// Yakından bakılan fotoğrafın numarası, büyüğü daha verilmediyse. Uygulama onu [`Flow::show_large`] ile verir.
     pub fn large_wanted(&self) -> Option<usize> {
         self.manager.wanted.filter(|_| matches!(self.stage, Stage::Review(_)))
@@ -792,7 +801,7 @@ impl Flow {
 
     pub fn dress(&mut self, tag: usize, image: SizedTexture) {
         if self.section.map.is_some() {
-            self.map.images.insert(tag, image);
+            self.map.dress(tag, image);
         }
         self.section.groups.iter_mut().flat_map(|g| &mut g.items).filter(|it| it.tag == tag).for_each(|it| it.image = Some(image));
     }

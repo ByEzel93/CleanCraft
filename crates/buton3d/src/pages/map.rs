@@ -1,8 +1,8 @@
 //! Disk haritası: solda liste, sağda boyutuna göre büyüyen küreler.
 
 use super::data::{size_text, Grown, Node, Room};
-use super::kit::{faint, popover, stamp, Kind, Pen, Row, WHITE};
-use super::sheet::{choice, main_button, menu, tile, Tones};
+use super::kit::{balloon, faint, popover, stamp, Balloon, Kind, Pen, Row, WHITE};
+use super::sheet::{bare_tile, choice, main_button, menu, Tones};
 use super::thousands;
 use crate::widgets::info;
 use crate::Icon;
@@ -43,11 +43,19 @@ pub(crate) struct MapView {
     picking: bool,
     /// Haritanın diskindeki yer.
     pub disk: Option<Room>,
-    /// Öğelerin Finder'daki simgeleri, numaralarıyla.
-    pub images: HashMap<usize, SizedTexture>,
+    /// Öğelerin Finder'daki simgeleri, numaralarıyla; her birinin boy boy resmi olabilir.
+    pub images: HashMap<usize, Vec<SizedTexture>>,
     /// Son karede görünen, simgesi olmayan öğelerin numaraları.
     pub bare: Vec<usize>,
+    /// Son karede simgesi yerine küçük gelenler: numara ve gereken en, nokta olarak.
+    pub dull: Vec<(usize, usize)>,
 }
+
+/// Büyük kürelerdeki simgelerin boyları, nokta olarak.
+const SHARP: [usize; 3] = [96, 176, 320];
+
+/// Liste satırında balonun çıkması için farenin durması gereken süre.
+const REST: f32 = 0.45;
 
 /// İşaretlilerin özeti. Ağaç büyük olabilir; her karede yeniden gezilmez.
 #[derive(Default)]
@@ -85,29 +93,42 @@ struct Line {
     /// Bulutta da vardır.
     cloud: bool,
     note: String,
+    files: u64,
+    changed: String,
 }
 
 impl Line {
     fn icon(&self) -> Icon {
         match (self.system && !self.opens, self.folder) {
-            (true, _) if self.note.is_empty() => Icon::Lock,
+            _ if !self.note.is_empty() => Icon::Layers,
+            (true, _) => Icon::Lock,
             (false, true) => Icon::Folder,
             _ => Icon::Paper,
         }
     }
-    fn tip(&self, w: &super::kit::Words) -> String {
-        let more = match (self.system, self.opens) {
-            _ if !self.note.is_empty() => &self.note,
+    fn why(&self, w: &super::kit::Words) -> &str {
+        match (self.system, self.opens) {
+            _ if !self.note.is_empty() => "",
             (true, true) => w.open_it,
             (true, false) => w.system_item,
             _ => "",
-        };
-        let first = format!("{}  ·  {}", self.name, size_text(self.bytes));
-        if more.is_empty() {
-            first
-        } else {
-            format!("{first}\n{more}")
         }
+    }
+    /// Farenin yanında öğeyi anlatır.
+    fn tell(&self, p: &Pen, area: Rect) {
+        let w = &p.st.words;
+        let mut facts = vec![format!("{}: {}", w.by_size, size_text(self.bytes))];
+        if self.folder && self.files > 0 {
+            facts.push(format!("{} {}", thousands(self.files), w.items));
+        }
+        let last = if self.note.is_empty() { &self.changed } else { &self.note };
+        say(p, area, &Balloon { title: &self.name, why: self.why(w), facts, last });
+    }
+}
+
+fn say(p: &Pen, area: Rect, text: &Balloon) {
+    if let Some(at) = p.ui.input(|i| i.pointer.hover_pos()).filter(|_| !egui::Popup::is_any_open(p.ui.ctx())) {
+        balloon(p, at, area, text);
     }
 }
 
@@ -185,6 +206,7 @@ impl MapView {
     pub fn show(&mut self, p: &mut Pen, root: &mut Node, area: Rect) -> Option<Act> {
         let now = p.ui.input(|i| i.time);
         self.bare.clear();
+        self.dull.clear();
         while root.at(&self.path).is_none() {
             self.path.pop();
         }
@@ -193,8 +215,8 @@ impl MapView {
         let (bytes, count) = (marks.bytes, marks.count);
         let rows = lines(root, &self.path, &marks.above)?;
         let mut hit = Hit::default();
-        self.list(p, root, &rows, &mut hit);
-        self.spheres(p, &rows, &mut hit, now);
+        self.list(p, root, &rows, &mut hit, area);
+        self.spheres(p, &rows, &mut hit, now, area);
         self.usage(p);
         let open = chosen(p, bytes, count);
         if let Some(way) = self.growth(p) {
@@ -270,10 +292,27 @@ impl MapView {
         jump
     }
 
-    /// Öğenin Finder'daki simgesi; daha gelmediyse çizilmişi. Gelmeyenin numarası istenir.
+    /// Bir öğenin simgesinin yeni bir boyu.
+    pub fn dress(&mut self, tag: usize, image: SizedTexture) {
+        let all = self.images.entry(tag).or_default();
+        all.retain(|old| old.size.x != image.size.x);
+        all.push(image);
+        all.sort_by(|a, b| a.size.x.total_cmp(&b.size.x));
+    }
+
+    /// Öğenin Finder'daki simgesi; daha gelmediyse çizilmişi. Gelmeyenin ya da küçük gelenin numarası istenir.
     fn emblem(&mut self, p: &Pen, x: f32, y: f32, size: f32, tag: usize, icon: Icon) {
-        match self.images.get(&tag) {
-            Some(image) => p.image(x, y, size, *image),
+        let need = size * p.ui.ctx().pixels_per_point();
+        let all = self.images.get(&tag).map_or(&[][..], Vec::as_slice);
+        // Yeten en küçüğü, yoksa en büyüğü.
+        match all.iter().find(|i| i.size.x >= need).or(all.last()) {
+            Some(image) => {
+                let side = SHARP.into_iter().find(|s| *s as f32 >= need).unwrap_or(SHARP[2]);
+                if image.size.x < need.min(side as f32) {
+                    self.dull.push((tag, side));
+                }
+                p.image(x, y, size, *image);
+            }
             None => {
                 self.bare.push(tag);
                 p.icon(x, y, size * 0.78, icon, Some(p.theme.accent));
@@ -282,7 +321,7 @@ impl MapView {
     }
 
     /// Soldaki liste: açık klasörün adı, seçim ve içindekiler.
-    fn list(&mut self, p: &mut Pen, root: &Node, rows: &[Line], hit: &mut Hit) {
+    fn list(&mut self, p: &mut Pen, root: &Node, rows: &[Line], hit: &mut Hit, area: Rect) {
         const PITCH: f32 = 44.0;
         let [left, top, wide, high] = LIST;
         p.panel(p.rect(left, top, wide, high), 14.0, 30, 18, 34);
@@ -319,10 +358,13 @@ impl MapView {
                     if resp.contains_pointer() {
                         p.panel(rect.shrink2(vec2(0.0, 2.0)), 9.0, 26, 20, 0);
                     }
-                    let tip = row.tip(&st.words);
+                    // Balon, fare satırda durunca ya da "i"nin üstüne gelince çıkar; gezerken adları örtmesin.
+                    let still = ui_still(p.ui);
+                    let mut tell = resp.contains_pointer() && still;
                     if row.system {
                         // Kaldırılamayanın kutusunun yerinde nedeni durur.
-                        tile(&mut p, ("neden", row.tag), x + 19.0, mid, Icon::Info, &tip, false, &tones);
+                        let why = if row.note.is_empty() { row.why(&st.words) } else { &row.note };
+                        tell |= bare_tile(&mut p, ("neden", row.tag), x + 19.0, mid, Icon::Info, why, false, &tones).hovered();
                     } else if p.check(("dugum", row.tag), x + 19.0, mid, row.mark, &row.name, true) {
                         hit.toggle = Some(row.tag);
                     }
@@ -354,7 +396,9 @@ impl MapView {
                             }
                         });
                     }
-                    resp.on_hover_text(tip);
+                    if tell {
+                        row.tell(&p, area);
+                    }
                 }
             });
         });
@@ -393,7 +437,7 @@ impl MapView {
     }
 
     /// Sağdaki küreler.
-    fn spheres(&mut self, p: &mut Pen, rows: &[Line], hit: &mut Hit, now: f64) {
+    fn spheres(&mut self, p: &mut Pen, rows: &[Line], hit: &mut Hit, now: f64, window: Rect) {
         let w = p.st.words.clone();
         let area = p.rect(503.0, 122.0, 676.0, 520.0);
         let shown = rows.len().min(SHOWN);
@@ -403,9 +447,9 @@ impl MapView {
             parts.push((None, w.other_items, rest));
             parts.sort_by_key(|q| std::cmp::Reverse(q.2));
         }
-        // Alan boyutla orantılı; en küçükler de tıklanabilir kalsın.
+        // Boyutla büyür, ama daha yavaş: tek büyük klasör ötekileri seçilemez kılmasın.
         let top = parts.first().map_or(1.0, |q| q.2.max(1) as f32);
-        let radii: Vec<f32> = parts.iter().map(|q| (q.2 as f32 / top).sqrt().max(0.18)).collect();
+        let radii: Vec<f32> = parts.iter().map(|q| (q.2 as f32 / top).powf(0.3).max(0.19)).collect();
         let spots = pack(&radii);
         let mut bounds = Rect::NOTHING;
         for (c, r) in spots.iter().zip(&radii) {
@@ -449,7 +493,10 @@ impl MapView {
             if enters || toggles {
                 p.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            resp.on_hover_text(row.map_or_else(|| format!("{name}  ·  {}", size_text(*bytes)), |q| q.tip(&w)));
+            match row {
+                Some(q) => q.tell(p, window),
+                None => say(p, window, &Balloon { title: name, facts: vec![format!("{}: {}", w.by_size, size_text(*bytes))], ..Balloon::default() }),
+            }
         }
     }
 
@@ -535,10 +582,21 @@ fn lines(root: &Node, path: &[usize], above: &HashSet<usize>) -> Option<Vec<Line
         opens: c.opens(),
         cloud: c.warns,
         note: c.note.clone(),
+        files: c.files,
+        changed: c.changed.clone(),
     };
     let mut rows: Vec<Line> = root.at(path)?.children.iter().map(line).collect();
     rows.sort_by_key(|r| std::cmp::Reverse(r.bytes));
     Some(rows)
+}
+
+/// Fare bir süredir yerinde mi? Değilse durduğunda yeniden bakılır.
+fn ui_still(ui: &egui::Ui) -> bool {
+    let rest = ui.input(|i| i.pointer.time_since_last_movement());
+    if rest < REST {
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f32(REST - rest + 0.02));
+    }
+    rest >= REST
 }
 
 /// Yol çubuğundaki geri ya da ileri düğmesi.

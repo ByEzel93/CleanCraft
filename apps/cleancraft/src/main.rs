@@ -36,6 +36,9 @@ struct Args {
     /// With --screenshot: the page while it scans, and Smart Care at the card with this number.
     #[arg(long, value_name = "CARD", requires = "screenshot", conflicts_with_all = ["start_page", "list_page"])]
     scan_page: Option<usize>,
+    /// With --screenshot: where the mouse is, in points from the left and from the top.
+    #[arg(long, value_names = ["X", "Y"], num_args = 2, requires = "screenshot")]
+    pointer: Vec<f32>,
     /// Open on this page, by its place in the sidebar (1 is Smart Care).
     #[arg(long)]
     part: Option<usize>,
@@ -80,6 +83,9 @@ struct App {
     start_page: bool,
     list_page: Option<usize>,
     scan_page: Option<usize>,
+    /// Where the mouse is in the picture, and whether the page knows.
+    pointer: Option<egui::Pos2>,
+    pointed: bool,
     /// When the page to be pictured first showed, in egui's seconds.
     since: Option<f64>,
     asked: bool,
@@ -212,6 +218,16 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        // Only once the page has settled, so that it rests there.
+        if let (Some(at), Some(_)) = (self.pointer, self.since) {
+            input.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone));
+            if !std::mem::replace(&mut self.pointed, true) {
+                input.events.push(egui::Event::PointerMoved(at));
+            }
+        }
+    }
+
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0; 4]
     }
@@ -367,6 +383,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 start_page,
                 list_page: args.list_page,
                 scan_page: args.scan_page,
+                pointer: args.pointer.first_chunk().map(|at: &[f32; 2]| (*at).into()),
+                pointed: false,
                 since: None,
                 asked: false,
                 shot: Shot::default(),
