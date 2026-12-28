@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// One card of the Cleanup page. A results page has room for six.
+/// One card of the Cleanup page. A results page has room for nine.
 pub(crate) struct Kind {
     pub icon: Icon,
     pub name: &'static str,
@@ -121,7 +121,7 @@ fn clutter_kinds() -> [Kind; 6] {
 }
 
 /// In the order of [`Category::ALL`], which is also the order they are cleaned in.
-pub(crate) fn kinds() -> [Kind; 6] {
+pub(crate) fn kinds() -> [Kind; 8] {
     use Category::{
         AiModels, AiTools, AppCaches, AppExtras, BrokenAgents, BrokenPreferences, DeletedUsers, DevTools, DiskImages, HalfDownloads, Logs, MailDownloads,
         OldBackups, OldVersions, SystemCaches, SystemLogs, Temporary, Trash, Xcode,
@@ -132,29 +132,8 @@ pub(crate) fn kinds() -> [Kind; 6] {
             Icon::Trash,
             tr("System Junk"),
             tr("Caches, logs, damaged settings and old backups. Apps rebuild the caches they need."),
-            &[
-                AppCaches,
-                SystemCaches,
-                Logs,
-                SystemLogs,
-                Temporary,
-                BrokenAgents,
-                BrokenPreferences,
-                OldBackups,
-                DeletedUsers,
-                AppExtras,
-                OldVersions,
-                HalfDownloads,
-                Xcode,
-            ],
+            &[AppCaches, SystemCaches, Logs, SystemLogs, Temporary, BrokenAgents, BrokenPreferences, OldBackups, DeletedUsers, OldVersions, HalfDownloads],
             tr("{} of System Junk Found"),
-        ),
-        kind(
-            Icon::Code,
-            tr("Developer Leftovers"),
-            tr("Downloads and builds of package managers. They come back when a project needs them."),
-            &[DevTools],
-            tr("{} of Developer Leftovers Found"),
         ),
         kind(
             Icon::Spark,
@@ -162,6 +141,27 @@ pub(crate) fn kinds() -> [Kind; 6] {
             tr("What AI tools leave behind, and the models they downloaded."),
             &[AiTools, AiModels],
             tr("{} of AI Leftovers Found"),
+        ),
+        kind(
+            Icon::Halves,
+            tr("Spare App Parts"),
+            tr("Parts of apps for other Macs and languages. The app is swapped for a smaller copy that keeps its signature."),
+            &[AppExtras],
+            tr("{} of Spare App Parts Found"),
+        ),
+        kind(
+            Icon::Wrench,
+            tr("Xcode Junk"),
+            tr("Build results, device files and simulators. Xcode makes most of them again, which takes a while."),
+            &[Xcode],
+            tr("{} of Xcode Junk Found"),
+        ),
+        kind(
+            Icon::Crate,
+            tr("Developer Leftovers"),
+            tr("Downloads and builds of package managers. They come back when a project needs them."),
+            &[DevTools],
+            tr("{} of Developer Leftovers Found"),
         ),
         kind(
             Icon::Mail,
@@ -1182,7 +1182,7 @@ fn recents(found: &Protection, mut tag: impl FnMut() -> usize, home: &Path) -> G
             Recent::Servers => Sort::new(Icon::Globe, tr("Recent servers"), menu),
             Recent::Downloads => {
                 let note = tr("macOS notes where every download came from, even when the file is long gone. The files themselves stay.");
-                Sort::new(Icon::Down, tr("Download history"), note)
+                Sort::new(Icon::Paper, tr("Download history"), note).emblem(Icon::Down)
             }
         };
         rows.extend(entries.iter().map(|e| {
@@ -1207,29 +1207,26 @@ fn recents(found: &Protection, mut tag: impl FnMut() -> usize, home: &Path) -> G
     card
 }
 
-/// What to do about the threats that were found.
-pub(crate) fn threat_note(items: &[cleancraft_engine::Item]) -> &'static str {
-    let mut threats = items.iter().filter(|i| i.category == Category::Threats);
-    if threats.any(cleancraft_engine::Item::selected_by_default) {
-        tr("Remove these soon to stay safe.")
-    } else {
-        tr("Somebody changed these apps after their makers had signed them. Remove what you don't trust.")
-    }
-}
-
 /// The Protection page's cards.
 pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group> {
     let mut tags = TASKS..;
     let mut tag = || tags.next().unwrap_or_default();
     let mut cards: Vec<Group> = protection_kinds().into_iter().map(|k| k.card(tr("Remove"), guarded_rows(report, home, k.holds))).collect();
+    // An app that somebody changed is a risk, but no known malware.
+    let mut altered = None;
     if let Some(malware) = cards.first_mut() {
-        *malware = match threats_and_altered(report) {
-            (0, 1..) => malware.clone().unit(tr("apps")).counted(tr("{} Altered App Found"), tr("{} Altered Apps Found")),
-            _ => malware.clone().unit(tr("threats")).counted(tr("{} Threat Found"), tr("{} Threats Found")),
-        };
+        let is_altered = |row: &Item| report.items.get(row.tag).is_some_and(cleancraft_engine::Item::is_altered);
+        let (changed, threats): (Vec<Item>, Vec<Item>) = std::mem::take(&mut malware.items).into_iter().partition(is_altered);
+        if !changed.is_empty() {
+            let note = tr("Somebody changed these apps after their makers had signed them. Remove what you don't trust.");
+            let mut card = Group::new(Icon::Wrench, tr("Altered Apps"), note, tr("Remove"), changed).unit(tr("apps"));
+            card.faces = true;
+            altered = Some(card.counted(tr("{} Altered App Found"), tr("{} Altered Apps Found")));
+        }
+        *malware = Group { items: threats, ..malware.clone() }.unit(tr("threats")).counted(tr("{} Threat Found"), tr("{} Threats Found"));
         malware.note = match found.checked {
             None => tr("The malware rules of macOS couldn't be read, so nothing was checked.").to_owned(),
-            Some(_) if !malware.items.is_empty() => threat_note(&report.items).to_owned(),
+            Some(_) if !malware.items.is_empty() => tr("Remove these soon to stay safe.").to_owned(),
             Some(files) => fill("{} files compared with the malware rules of macOS. None of them is a threat.", &[&thousands(files as u64)]),
         };
     }
@@ -1261,7 +1258,18 @@ pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group
         let card = Group::new(Icon::Shield, tr("Protections That Are Off"), note, tr("Open"), rows).unit(tr("settings")).opens();
         cards.push(card.counted(tr("{} Protection Is Off"), tr("{} Protections Are Off")));
     }
+    // Next to the threats, or in their place.
+    match (altered, cards.first_mut()) {
+        (Some(card), Some(malware)) if malware.items.is_empty() => *malware = card,
+        (Some(card), _) => cards.insert(1, card),
+        (None, _) => {}
+    }
     cards
+}
+
+/// Whether a tool that asks for one list means this card. Altered apps stand where malware would.
+pub(crate) fn is_list(card: &Group, wanted: &str) -> bool {
+    card.name == wanted || (wanted == tr("Malware") && card.name == tr("Altered Apps"))
 }
 
 /// How many pieces of malware there are, and how many apps that somebody changed.
@@ -1274,8 +1282,8 @@ fn threats_and_altered(report: &Report) -> (usize, usize) {
 pub fn protection_title(report: &Report, found: &Protection) -> String {
     let (threats, altered) = threats_and_altered(report);
     match (found.checked, threats) {
-        (_, 0) if altered == 1 => tr("No known threats, but one altered app").to_owned(),
-        (_, 0) if altered > 1 => fill("No known threats, but {} altered apps", &[&altered.to_string()]),
+        (Some(_), 0) if altered == 1 => tr("No known threats, but one altered app").to_owned(),
+        (Some(_), 0) if altered > 1 => fill("No known threats, but {} altered apps", &[&altered.to_string()]),
         (None, 0) => tr("Here is what your Mac remembers and allows:").to_owned(),
         (Some(_), 0) => tr("No threats found. Your privacy, if you like:").to_owned(),
         (_, 1) => tr("One threat found").to_owned(),
@@ -1514,7 +1522,9 @@ mod tests {
             entry(MONTH * 2, Category::AppCaches, 1),
         ];
         let (slices, month, line) = cleaned(&old, MONTH * 2 + 5);
-        assert_eq!(slices.iter().map(|s| s.bytes).collect::<Vec<_>>(), [46, 30, 20]);
+        // Xcode and the AI models have cards of their own; the smaller rest shares the last slice, and nothing is lost.
+        assert_eq!(slices.iter().map(|s| s.bytes).collect::<Vec<_>>(), [40, 30, 26]);
+        assert_eq!(slices.iter().map(|s| s.bytes).sum::<u64>(), old.iter().map(|e| e.bytes).sum::<u64>());
         assert_eq!(month, 51);
         assert_eq!(line, "2 cleanups so far");
         assert_eq!(cleaned(&[], 5).0.len(), 0);

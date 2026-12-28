@@ -27,10 +27,13 @@ Changes made while moving the design into the app:
   both: nobody can choose between two photos by their names.
 - Smart Care's cards, the results of the other pages and the manager follow CleanMyMac's order and measures. On results
   the sidebar shrinks to its icons. Large and small cards say what was found; one with nothing selected only offers
-  "Review". The manager is a white sheet beside the icons, with areas, kinds and rows. It is the only light place.
+  "Review". Up to five cards stand in two rows, more in three. The light of the backdrop belongs to the large picture and
+  goes out behind the cards. The manager is a white sheet beside the icons, with areas, kinds and rows. It is the only light place.
   The icons of the kinds are drawn by `buton3d::object` in the page's own colours. Rows show the icon of the app a cache
   or log belongs to, and its name instead of `com.maker.app`. macOS draws those icons (`crates/engine/src/icons.rs`), a
-  few with each frame.
+  few with each frame. AI tools keep their files in hidden folders that no app goes by, so `icons.rs` knows them by name;
+  one whose app isn't installed wears the Terminal's icon. Their card, and that of altered apps, shows up to three such
+  icons in place of drawn ones.
 - Every page has its own scan. Smart Care's fills no other page, as in CleanMyMac. What both show follows the same rules,
   so the amounts agree: the Cleanup page writes all it found in large letters and the selected part below, Smart Care's
   card only the selected part, as in CleanMyMac.

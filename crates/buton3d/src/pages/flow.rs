@@ -282,7 +282,12 @@ impl Flow {
 
     /// Zemindeki ışık büyük görselin arkasındadır; kartlar açıkken orada görsel yoktur.
     pub fn is_lit(&self) -> bool {
-        !self.section.summary || self.stage == Stage::Intro
+        match self.stage {
+            Stage::Results | Stage::Review(_) => false,
+            Stage::Scanning | Stage::Cleaning => !self.section.summary,
+            Stage::Done => !self.section.summary || self.log,
+            _ => true,
+        }
     }
 
     /// Girişe döner.
@@ -645,32 +650,43 @@ impl Flow {
         if few {
             p.hero(cx, 176.0, 190.0, true);
         }
-        let y = drop + if part { 108.0 } else { 122.0 };
+        // Üç sıra kart varken yazılar yukarı toplanır.
+        let dense = shown.len() > 5;
+        let (y, under, all, hint) = match (dense, part) {
+            (true, true) => (78.0, 28.0, 144.0, 192.0),
+            (true, false) => (90.0, 28.0, 144.0, 192.0),
+            (false, true) => (108.0, 32.0, 184.0, 236.0),
+            (false, false) => (122.0, 32.0, 176.0, 236.0),
+        };
+        let y = drop + y;
         p.text(cx, y, Align2::CENTER_CENTER, &self.section.found.replace("{}", &amount(bytes, count, unit)), p.st.b(24.0), WHITE);
         if part {
             let text = self.section.ready.replace("{}", &amount(picked_bytes, picked, unit));
-            p.text(cx, y + 32.0, Align2::CENTER_CENTER, &text, p.st.r(16.0), faint(180));
+            p.text(cx, y + under, Align2::CENTER_CENTER, &text, p.st.r(16.0), faint(180));
         }
-        let mut open = p.large("hepsi", cx, drop + 184.0, &self.section.review_all).then_some(0);
-        if let Some(event) = self.hint(p, drop + 236.0) {
+        let mut open = p.large("hepsi", cx, drop + all, &self.section.review_all).then_some(0);
+        if let Some(event) = self.hint(p, drop + hint) {
             return Some(event);
         }
         let mut direct = None;
         for (r, i) in bento(shown.len()).into_iter().zip(shown) {
             let g = &self.section.groups[i];
             result_art(p, r, g, unit, &mut self.manager.bare);
-            let by = r.bottom() - 50.0;
-            let mut bx = r.right() - 20.0;
+            let mut right = r.right() - 20.0;
+            let mut place = |p: &Pen, label: &str| {
+                let w = p.button_width(label, None) + 6.0;
+                right -= w + 8.0;
+                p.rect(right + 8.0, r.bottom() - EDGE - TALL_BUTTON, w, TALL_BUTTON)
+            };
             // Seçili bir şey yoksa önce bakılsın: yalnızca "İncele" kalır.
             if !g.verb.is_empty() && g.ready() {
-                bx -= p.button_width(&g.verb, None);
-                if p.button(("dogrudan", i), bx, by, &g.verb, None, Kind::White, true) {
+                let at = place(p, &g.verb);
+                if p.button_in(("dogrudan", i), at, &g.verb, None, Kind::White, true) {
                     direct = Some(i);
                 }
-                bx -= 8.0;
             }
-            bx -= p.button_width(p.st.words.review, None);
-            if p.button(("ac", i), bx, by, p.st.words.review, None, Kind::Glass, true) {
+            let at = place(p, p.st.words.review);
+            if p.button_in(("ac", i), at, p.st.words.review, None, Kind::Glass, true) {
                 open = Some(i);
             }
         }
@@ -852,11 +868,17 @@ impl Group {
     }
 }
 
-/// Sonuç kartlarının yerleri: ilki uzundur, dört kartta ikincisi geniştir. Altıdan sonrası küçük kartlara bölünür;
-/// tek sayıda kartta üst sırada bir eksik kart durur, iki sıra da genişliği doldurur.
+/// Sonuç kartının düğmelerinin boyu ve kartın kenarına uzaklığı.
+const TALL_BUTTON: f32 = 32.0;
+const EDGE: f32 = 20.0;
+
+/// Sonuç kartlarının yerleri: ilki uzundur, ikincisi yer varsa geniştir. Beşe kadar iki, dokuza kadar üç sıra olur;
+/// bundan fazlasına yer yoktur.
 fn bento(n: usize) -> Vec<Rect> {
     const TOP: f32 = 281.0;
     const TALL: f32 = 408.0;
+    const BOTTOM: f32 = TOP + TALL;
+    const DENSE_TOP: f32 = 220.0;
     let third = (WIDE - 2.0 * GAP) / 3.0;
     let (two, half) = (third * 2.0 + GAP, (TALL - GAP) / 2.0);
     let (x1, x2, low) = (LEFT + third + GAP, LEFT + 2.0 * (third + GAP), TOP + half + GAP);
@@ -870,11 +892,19 @@ fn bento(n: usize) -> Vec<Rect> {
         4 => vec![first, at(x1, TOP, two, half), at(x1, low, third, half), at(x2, low, third, half)],
         5 => vec![first, at(x1, TOP, third, half), at(x2, TOP, third, half), at(x1, low, third, half), at(x2, low, third, half)],
         _ => {
-            let row = |cols: usize, y: f32| {
-                let w = (WIDE - GAP * (cols as f32 - 1.0)) / cols as f32;
-                (0..cols).map(move |i| at(LEFT + i as f32 * (w + GAP), y, w, half))
+            let line = (BOTTOM - DENSE_TOP - 2.0 * GAP) / 3.0;
+            // Sütun, sıra, kaç sütun, kaç sıra.
+            let cell = |(x, y, w, h): (u8, u8, u8, u8)| {
+                let span = |n: u8, one: f32| f32::from(n) * (one + GAP) - GAP;
+                at(LEFT + f32::from(x) * (third + GAP), DENSE_TOP + f32::from(y) * (line + GAP), span(w, third), span(h, line))
             };
-            row(n / 2, TOP).chain(row(n - n / 2, low)).collect()
+            let cells: &[_] = match n {
+                6 => &[(0, 0, 1, 3), (1, 0, 2, 1), (1, 1, 1, 1), (2, 1, 1, 1), (1, 2, 1, 1), (2, 2, 1, 1)],
+                7 => &[(0, 0, 1, 2), (1, 0, 2, 1), (1, 1, 1, 1), (2, 1, 1, 1), (0, 2, 1, 1), (1, 2, 1, 1), (2, 2, 1, 1)],
+                8 => &[(0, 0, 1, 2), (1, 0, 1, 1), (2, 0, 1, 1), (1, 1, 1, 1), (2, 1, 1, 1), (0, 2, 1, 1), (1, 2, 1, 1), (2, 2, 1, 1)],
+                _ => &[(0, 0, 1, 1), (1, 0, 1, 1), (2, 0, 1, 1), (0, 1, 1, 1), (1, 1, 1, 1), (2, 1, 1, 1), (0, 2, 1, 1), (1, 2, 1, 1), (2, 2, 1, 1)],
+            };
+            cells.iter().copied().map(cell).collect()
         }
     }
 }
@@ -895,17 +925,28 @@ impl Mark {
     }
 }
 
-/// Kartın en çok üç simgesi, en çok yer kaplayan önde: satırların kendi simgeleri ya da türlerininki. Simgesi daha
-/// gelmemiş satırların numaraları `bare` içine eklenir.
+/// Kartın en çok üç simgesi, en çok yer kaplayan önde: satırların kendi simgeleri ya da türlerininki. Aynı simge bir kez
+/// durur. Simgesi daha gelmemiş satırların numaraları `bare` içine eklenir.
 fn marks(g: &Group, bare: &mut Vec<usize>) -> Vec<Mark> {
     if g.faces {
         let mut items: Vec<&Item> = g.items.iter().filter(|i| !i.no_file).collect();
         items.sort_by_key(|i| std::cmp::Reverse(i.bytes));
-        items.truncate(3);
-        bare.extend(items.iter().filter(|i| i.image.is_none()).map(|i| i.tag));
-        let own: Vec<Mark> = items.iter().filter_map(|i| i.image).map(Mark::Own).collect();
+        let (mut own, mut waiting): (Vec<egui::load::SizedTexture>, usize) = Default::default();
+        for item in items {
+            if own.len() + waiting == 3 {
+                break;
+            }
+            match item.image {
+                Some(image) if own.iter().any(|o| o.id == image.id) => {}
+                Some(image) => own.push(image),
+                None => {
+                    waiting += 1;
+                    bare.push(item.tag);
+                }
+            }
+        }
         if !own.is_empty() {
-            return own;
+            return own.into_iter().map(Mark::Own).collect();
         }
     }
     let kinds: Vec<_> = g.shelves.iter().flat_map(|s| &s.families).collect();
@@ -943,15 +984,16 @@ fn result_art(p: &mut Pen, r: Rect, g: &Group, unit: &str, bare: &mut Vec<usize>
     let mut ty = y + 15.0 + p.wrapped(x + 22.0, y + 15.0, room, rows, pitch, &title, p.st.b(font), WHITE);
     if tall || wide {
         ty += 5.0;
-        p.wrapped(x + 22.0, ty, room, if tall { 4 } else { 2 }, 20.0, &g.note, p.st.r(16.0), faint(176));
+        ty += p.wrapped(x + 22.0, ty, room, if tall { 4 } else { 2 }, 20.0, &g.note, p.st.r(16.0), faint(176));
     }
     let full = p.ui.opacity();
     if tall {
-        // En büyüğü ortada, öbür ikisi yanlarında.
-        let (cx, cy) = (r.center().x, y + 236.0);
+        // Yazı ile düğmelerin arasında: en büyüğü ortada, öbür ikisi yanlarında.
+        let free = r.bottom() - EDGE - TALL_BUTTON - ty;
+        let (cx, cy, k) = (r.center().x, ty + free / 2.0, (free / 104.0).clamp(0.5, 1.0));
         let places = if marks.len() == 2 { [(-40.0, 88.0), (62.0, 50.0), (0.0, 0.0)] } else { [(0.0, 92.0), (-108.0, 48.0), (108.0, 48.0)] };
         for (mark, (dx, size)) in marks.iter().zip(places) {
-            mark.draw(p, cx + dx, cy, size, &theme);
+            mark.draw(p, cx + dx, cy, size * k, &theme);
         }
     } else {
         for (k, mark) in marks.iter().take(if wide { 3 } else { 1 }).enumerate() {
@@ -1103,7 +1145,7 @@ mod tests {
 
     #[test]
     fn result_cards_stay_inside_and_apart() {
-        for n in 0..=8 {
+        for n in 0..=9 {
             let t = bento(n);
             assert_eq!(t.len(), n);
             for (i, a) in t.iter().enumerate() {
@@ -1129,5 +1171,27 @@ mod tests {
         let mut bare = Vec::new();
         g.faces = true;
         assert_eq!((icons(&g, &mut bare).len(), bare), (3, vec![2, 3, 1]));
+        // Aynı uygulamanın iki dosyası tek simge olur, sıradaki satıra yer açılır.
+        let image = |n| Some(egui::load::SizedTexture::new(egui::TextureId::User(n), [1.0, 1.0]));
+        g.items.push(Item::new("d", "", 0));
+        (g.items[1].image, g.items[2].image, g.items[0].image) = (image(7), image(7), image(8));
+        let mut bare = Vec::new();
+        assert_eq!((icons(&g, &mut bare), bare), (vec![Icon::Info; 2], vec![g.items[3].tag]));
+    }
+
+    #[test]
+    fn the_light_goes_out_behind_the_cards() {
+        let mut f = flow();
+        assert!(f.is_lit());
+        f.start_scan();
+        assert!(f.is_lit());
+        let g = f.section.groups.clone();
+        f.scan_done(g);
+        assert!(!f.is_lit());
+        // Özet sayfası bitince de kartlarla durur; kayıt açılınca büyük görsel gelir.
+        (f.section.summary, f.stage) = (true, Stage::Done);
+        assert!(!f.is_lit());
+        f.log = true;
+        assert!(f.is_lit());
     }
 }

@@ -876,6 +876,24 @@ fn threats_and_open_doors_come_forward() {
     assert_eq!(cards[4].items.len(), 2);
     let nothing = Protection { checked: None, ..Protection::default() };
     assert_eq!(results::protection(&Report::default(), &nothing, std::path::Path::new("/home")).len(), 4);
+    // Apps that somebody changed are no malware: their card has a name of its own, and shows them by their icons.
+    assert!(cards[0].name == "Malware" && !cards[0].faces);
+    let mut changed = threat("Changed.app", false);
+    changed.parts = Some(Box::new(Parts { about: Some(About::Threat { name: "Somebody".into(), agents: Vec::new(), altered: true }), ..Parts::default() }));
+    // Beside malware they aren't counted as such.
+    let both = Report { items: vec![threat("Bad.app", false), changed.clone()], ..Report::default() };
+    let two = results::protection(&both, &found, std::path::Path::new("/home"));
+    let names: Vec<_> = two.iter().take(3).map(|g| (g.name.as_str(), g.items.len())).collect();
+    assert_eq!(names, [("Malware", 1), ("Altered Apps", 1), ("Browser Data", 0)]);
+    assert_eq!(results::protection_title(&both, &found), "One threat found");
+    let report = Report { items: vec![changed], ..Report::default() };
+    assert_eq!(results::protection_title(&report, &found), "No known threats, but one altered app");
+    // Without rules nobody knows whether there are threats.
+    assert_eq!(results::protection_title(&report, &nothing), "Here is what your Mac remembers and allows:");
+    let card = results::protection(&report, &found, std::path::Path::new("/home")).swap_remove(0);
+    assert!(card.name == "Altered Apps" && card.faces);
+    // The tool that looks for malware still leads there.
+    assert!(results::is_list(&card, "Malware") && results::is_list(&cards[0], "Malware") && !results::is_list(&cards[1], "Malware"));
 }
 
 #[test]

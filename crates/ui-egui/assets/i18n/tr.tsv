@@ -617,7 +617,7 @@ Remind me to wipe the screen	Ekranı silmemi hatırlat
 Every 2 weeks	2 haftada bir
 Turns the screen black and locks the keyboard, so you can wipe both without pressing anything by mistake.	Ekranı karartır ve klavyeyi kilitler; ikisini de yanlışlıkla bir şeye basmadan silersin.
 Clear caches, logs and broken settings.	Önbellekleri, günlükleri ve bozuk ayarları temizle.
-Clear what Xcode, package managers and builds left behind.	Xcode'un, paket yöneticilerinin ve derlemelerin bıraktıklarını temizle.
+Clear what package managers downloaded and built.	Paket yöneticilerinin indirdiklerini ve derlediklerini temizle.
 Find attachments that Mail saved to the disk.	Mail'in diske kaydettiği ekleri bul.
 See how much waits in the Trash.	Çöp Sepeti'nde ne kadar yer beklediğini gör.
 Remove apps together with everything they saved.	Uygulamaları kaydettikleri her şeyle birlikte kaldır.
@@ -654,6 +654,7 @@ Settings files that macOS can't read any more. Their apps start with new ones.	m
 iOS Device Backups	iPhone ve iPad Yedekleri
 Backups of an iPhone or iPad that has a newer one.	Daha yenisi olan iPhone ve iPad yedekleri.
 Universal Binaries	Evrensel Uygulamalar
+Spare App Parts	Fazla Uygulama Parçaları
 Xcode Junk	Xcode Çöpü
 Build results, device files and simulators. Xcode makes most of them again, which takes a while.	Derleme sonuçları, cihaz dosyaları ve simülatörler. Xcode çoğunu yeniden oluşturur, bu biraz sürer.
 Package Managers	Paket Yöneticileri
@@ -704,6 +705,8 @@ found, none selected	bulundu, hiçbiri seçili değil
 A scan only looks. Nothing moves until you choose it.	Tarama yalnızca bakar, sen seçmeden hiçbir şey taşınmaz.
 {} is selected. The rest is up to you.	{} seçili geldi, gerisi senin kararın.
 {} of System Junk Found	{} Sistem Çöpü Bulundu
+{} of Spare App Parts Found	{} Fazla Uygulama Parçası Bulundu
+{} of Xcode Junk Found	{} Xcode Çöpü Bulundu
 {} of Developer Leftovers Found	{} Geliştirici Artığı Bulundu
 {} of AI Leftovers Found	{} Yapay Zekâ Artığı Bulundu
 {} of Mail Attachments Found	{} Posta Eki Bulundu
@@ -836,6 +839,7 @@ Look into the Photos app	Fotoğraflar uygulamasına da bak
 You can put files back from the Trash until you empty it. Pictures from the Photos app stay there for 30 days under Recently Deleted.	Dosyaları, Çöp'ü boşaltana kadar geri alabilirsin. Fotoğraflar uygulamasındaki resimler 30 gün Son Silinenler'de kalır.
 you kept it when Photos asked	Fotoğraflar sorunca silmedin
 Altered app	Değiştirilmiş uygulama
+Altered Apps	Değiştirilmiş Uygulamalar
 Signed by: {}	İmzalayan: {}
 Somebody changed this app after its maker had signed it, as cracked copies are.	Bu uygulama, üreticisi imzaladıktan sonra başkası tarafından değiştirilmiş. Kırılmış sürümler böyledir.
 Somebody changed these apps after their makers had signed them. Remove what you don't trust.	Bu uygulamaları, üreticileri imzaladıktan sonra başkası değiştirmiş. Güvenmediklerini kaldır.
