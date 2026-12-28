@@ -1,5 +1,4 @@
 //! The icons of macOS.
-use super::SIDE;
 use crate::sys;
 use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace, NSGraphicsContext, NSImage, NSWorkspace};
@@ -21,10 +20,27 @@ pub(super) fn app_of(name: &str) -> Option<PathBuf> {
     None
 }
 
+/// Whether Finder shows this folder with a picture of its own. Asking macOS for each folder would take too long.
+pub(super) fn is_special(path: &Path) -> bool {
+    const TOP: [&str; 5] = ["/", "/Applications", "/Library", "/System", "/Users"];
+    const HOME: [&str; 10] = ["Applications", "Desktop", "Documents", "Downloads", "Library", "Movies", "Music", "Pictures", "Public", "Sites"];
+    let above = path.parent();
+    let in_home = || above.and_then(Path::parent) == Some(Path::new("/Users")) && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| HOME.contains(&n));
+    let is_place = above.is_some_and(|a| a == Path::new("/Users") || a == Path::new("/Volumes"));
+    TOP.iter().any(|top| path == Path::new(top)) || is_place || in_home() || path.join("Icon\r").symlink_metadata().is_ok()
+}
+
+/// Whether Finder shows this folder as a file, like the library of Photos.
+pub(super) fn is_package(path: &Path) -> bool {
+    // Without an ending it is a plain folder, which saves the question.
+    let text = path.extension().and(path.to_str());
+    text.is_some_and(|text| NSWorkspace::sharedWorkspace().isFilePackageAtPath(&NSString::from_str(text)))
+}
+
 /// The icon that Finder shows for this.
-pub(super) fn picture(path: &Path) -> Option<Vec<u8>> {
+pub(super) fn picture(path: &Path, side: usize) -> Option<Vec<u8>> {
     let image = NSWorkspace::sharedWorkspace().iconForFile(&NSString::from_str(path.to_str()?));
-    autoreleasepool(|_| canvas(&image, SIDE, SIDE))
+    autoreleasepool(|_| canvas(&image, side, side))
 }
 
 /// How many points the longer side of an image has.

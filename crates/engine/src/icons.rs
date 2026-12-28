@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 #[cfg_attr(not(target_os = "macos"), path = "icons/none.rs")]
 mod own;
 
-/// The width and height of an [`Icon`], in points of the picture.
-pub const SIDE: usize = 72;
+/// The width and height that is enough for a row, in points of the picture. Larger places ask for more.
+pub const SIDE: usize = 96;
 
 /// What a file is shown with. Things that look the same share one.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -17,6 +17,8 @@ pub enum Face {
     /// The app a cache or a log belongs to, or an app itself.
     App(PathBuf),
     Folder,
+    /// A disk, or a folder with a picture of its own, like Applications.
+    Own(PathBuf),
     /// A file with this ending.
     Kind(String),
 }
@@ -83,22 +85,22 @@ impl Face {
     /// Only what the thing itself is, whoever it belongs to.
     pub fn plain(path: &Path) -> Option<Self> {
         let meta = path.symlink_metadata().ok()?;
-        if meta.is_dir() {
-            return Some(Self::Folder);
+        if meta.is_dir() && !own::is_package(path) {
+            return Some(if own::is_special(path) { Self::Own(path.to_path_buf()) } else { Self::Folder });
         }
         Some(Self::Kind(path.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default()))
     }
 
-    /// The icon as red, green, blue and see-through values, [`SIDE`] by [`SIDE`], already multiplied.
+    /// The icon as red, green, blue and see-through values, `side` by `side`, already multiplied.
     /// `path` is the file it is for.
-    pub fn draw(&self, path: &Path) -> Option<Vec<u8>> {
+    pub fn draw(&self, path: &Path, side: usize) -> Option<Vec<u8>> {
         let shown = match self {
-            Self::App(app) => app.as_path(),
+            Self::App(own) | Self::Own(own) => own.as_path(),
             // A folder with a picture of its own shouldn't lend it to all others.
             Self::Folder => own::PLAIN_FOLDER.as_ref(),
             Self::Kind(_) => path,
         };
-        own::picture(shown)
+        own::picture(shown, side)
     }
 }
 
@@ -132,8 +134,30 @@ mod tests {
         assert!(app("/Users/me/.cache/huggingface/hub") && app("/Users/me/.gemini/antigravity-ide/browser_recordings"));
         assert!(!app("/Users/me/Projects/claude/notes"));
         for face in [Face::Folder, Face::App("/System/Library/CoreServices/Finder.app".into())] {
-            let picture = face.draw(&home).unwrap();
-            assert!(picture.len() == SIDE * SIDE * 4 && picture.iter().any(|b| *b > 100), "{face:?}");
+            for side in [SIDE, 320] {
+                let picture = face.draw(&home, side).unwrap();
+                assert!(picture.len() == side * side * 4 && picture.iter().any(|b| *b > 100), "{face:?}");
+            }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn known_folders_and_disks_have_their_own_picture() {
+        let plain = Face::Folder.draw(Path::new("/"), SIDE);
+        for path in ["/", "/Applications", "/Library", "/System", "/Users"].map(Path::new) {
+            let face = Face::of(path).unwrap();
+            assert_eq!(face, Face::Own(path.to_path_buf()));
+            assert!(face.draw(path, SIDE) != plain, "{path:?}");
+        }
+        assert_eq!(Face::of(Path::new("/private/var")), Some(Face::Folder));
+        // One that somebody gave a picture, and one that Finder shows as a file.
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(Face::plain(dir.path()), Some(Face::Folder));
+        std::fs::write(dir.path().join("Icon\r"), "").unwrap();
+        assert_eq!(Face::plain(dir.path()), Some(Face::Own(dir.path().to_path_buf())));
+        let notes = dir.path().join("Notes.rtfd");
+        std::fs::create_dir(&notes).unwrap();
+        assert_eq!(Face::plain(&notes), Some(Face::Kind("rtfd".into())));
     }
 }

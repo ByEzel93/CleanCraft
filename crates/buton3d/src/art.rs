@@ -353,18 +353,18 @@ pub fn bubble(color: Rgb, size: f32, scale: f32, selected: bool) -> Image {
     let mut c = Canvas::new(size, size, scale);
     let s = c.scale;
     let r = size / 2.0 - 1.0;
-    // Kenarına doğru aydınlanan koyu cam; daireden biraz köşelidir ve ışığı alttan alır.
+    // Koyu cam; daireden biraz köşelidir, ışığı alttan alır, kenarında ince bir parıltı vardır.
     const POWER: f32 = 2.25;
     c.paint(|x, y| {
         let (nx, ny) = (x / r, y / r);
         let k = (nx.abs().powf(POWER) + ny.abs().powf(POWER)).powf(1.0 / POWER);
         let d = (k - 1.0) * r;
-        let (edge, down) = (smooth(0.55, 1.0, k), smooth(-0.5, 1.0, ny));
-        let mut col = mix(dim(color, 0.42), color, 0.35 * down);
-        col = mix(col, mix(color, WHITE, 0.16), edge * (0.35 + 0.65 * down));
-        let line = if selected { cover((d + 1.6).abs() - 1.4, s) } else { 0.75 * cover((d + 0.7).abs() - 0.6, s) };
-        col = mix(col, if selected { WHITE } else { mix(color, WHITE, 0.45) }, line);
-        (col, cover(d, s) * (0.72 + 0.2 * edge).max(line))
+        let (edge, down) = (((k - 0.72) / 0.28).clamp(0.0, 1.0), ((ny + 0.3) / 1.3).clamp(0.0, 1.0));
+        let mut col = mix(dim(color, 0.58), mix(color, WHITE, 0.23), down * down);
+        col = mix(col, WHITE, 0.12 * edge * edge);
+        let line = if selected { cover((d + 1.6).abs() - 1.4, s) } else { cover((d + 0.7).abs() - 0.6, s) };
+        col = mix(col, if selected { WHITE } else { mix(dim(color, 1.45), WHITE, 0.22) }, line);
+        (col, cover(d, s) * line.max(0.96))
     });
     c.finish()
 }

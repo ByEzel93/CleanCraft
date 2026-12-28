@@ -7,6 +7,14 @@ pub(super) fn app_of(_: &str) -> Option<PathBuf> {
     None
 }
 
-pub(super) fn picture(_: &Path) -> Option<Vec<u8>> {
+pub(super) fn is_special(_: &Path) -> bool {
+    false
+}
+
+pub(super) fn is_package(_: &Path) -> bool {
+    false
+}
+
+pub(super) fn picture(_: &Path, _: usize) -> Option<Vec<u8>> {
     None
 }

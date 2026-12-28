@@ -214,6 +214,11 @@ pub fn main_disk(home: &Path) -> PathBuf {
     home.ancestors().last().unwrap_or(home).to_path_buf()
 }
 
+/// Disks go by their letter here.
+pub fn main_disk_name() -> Option<String> {
+    None
+}
+
 /// The connected disk that a path is on.
 pub(crate) fn other_disk(path: &Path) -> Option<PathBuf> {
     other_disks().into_iter().find(|disk| path.starts_with(disk))

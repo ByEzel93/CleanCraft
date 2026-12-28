@@ -81,7 +81,7 @@ pub use rights::Grant;
 pub use sentry::{Alert, watch};
 pub use servers::Server;
 pub use startup::{Agent, Chore, Login, Service, Startup, Tuned, Work, WorkError, scan as scan_startup, tune};
-pub use sys::{day_of, main_disk, open_file as open, own_folder, real as real_path};
+pub use sys::{clock_of, day_of, main_disk, main_disk_name, open_file as open, own_folder, real as real_path};
 pub use tabs::{Tab, TabKey, Tabs, scan as scan_tabs};
 pub use threats::Look;
 pub use tweaks::{Tweak, Tweaks};
