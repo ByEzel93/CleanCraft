@@ -4,9 +4,10 @@ use crate::machine::Machine;
 use crate::progress::Progress;
 use crate::sys;
 use crate::walk::{Kind, list_dir};
+use cleancraft_core::clutter::is_closed;
 use rayon::prelude::*;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::File;
 use std::hash::{DefaultHasher, Hasher};
@@ -221,9 +222,40 @@ fn things(folder: &Path, wanted: impl Fn(Kind) -> bool + Sync, machine: &Machine
     Ok(children(folder)?.into_par_iter().filter_map(outlined).collect())
 }
 
-/// The extra copies among the files and whole folders lying directly in `folder`.
+/// The files below `folder`, but not directly in it, that have one of these lengths. They belong to their folders and
+/// always stay, but a loose file may be extra because of them.
+fn deeper(folder: &Path, is_top: bool, lengths: &HashSet<u64>, progress: &Progress) -> Vec<Thing> {
+    let (mut found, mut folders) = (Vec::new(), Vec::new());
+    if progress.is_stopped() {
+        return found;
+    }
+    // What can't be read is left out: then the loose file stays.
+    let _ = list_dir(folder, |e| {
+        let Some(name) = e.name.to_str().filter(|n| !is_closed(n)) else { return };
+        let path = folder.join(name);
+        match e.kind {
+            Kind::Dir if !e.is_mount => folders.push(path),
+            Kind::File if !is_top && lengths.contains(&e.len) && e.allocated > 0 && !e.shares_room() => {
+                let order = Order { free: false, unused: true, spare: false, copy_number: copy_number(name), modified: Reverse(e.modified), path };
+                found.push(Thing { outline: Outline::File(e.len), order });
+            }
+            _ => {}
+        }
+    });
+    found.par_extend(folders.par_iter().flat_map_iter(|f| deeper(f, false, lengths, progress)));
+    found
+}
+
+/// The extra copies among the files and whole folders lying directly in `folder`. The equal one that stays may lie in a
+/// folder below.
 pub fn find(folder: &Path, machine: &Machine, progress: &Progress) -> io::Result<Vec<Twin>> {
-    Ok(sort_out(things(folder, |_| true, machine)?, progress))
+    let mut things = things(folder, |_| true, machine)?;
+    let length = |t: &Thing| if let Outline::File(len) = t.outline { Some(len) } else { None };
+    let lengths: HashSet<u64> = things.iter().filter_map(length).collect();
+    if !lengths.is_empty() {
+        things.extend(deeper(folder, true, &lengths, progress));
+    }
+    Ok(sort_out(things, progress))
 }
 
 /// The same for whole folders only.
@@ -291,15 +323,33 @@ mod tests {
         f.put("small.txt", 1, 9000);
         f.put("small 2.txt", 1, 9000);
         f.put(".hidden", 1, 300_000);
-        // Equal files deeper inside belong to their folders.
-        f.put("site/logo.png", 1, 300_000);
-        f.put("shop/img/logo.png", 1, 300_000);
         let all = [("bill (1).pdf", "bill.pdf"), ("bill (2).pdf", "bill.pdf"), ("other name copy.pdf", "bill.pdf")];
         assert_eq!(f.extras(&Machine::default()), pairs(&all));
 
         // The one an app has open is the one that stays.
         let busy = Machine { open: [f.0.join("bill (2).pdf")].into(), ..Machine::default() };
         assert!(f.extras(&busy).iter().all(|(_, kept)| kept == "bill (2).pdf"));
+    }
+
+    #[test]
+    fn a_loose_file_is_extra_when_a_folder_has_it_too() {
+        let f = Folder::new();
+        f.put("setup.dmg", 1, 300_000);
+        f.put("photo.png", 2, 300_000);
+        f.put("alone.zip", 3, 300_000);
+        f.put("Programs/new/setup.dmg", 1, 300_000);
+        // Neither a hidden folder nor an app is a place where somebody looks for a file.
+        f.put(".old/alone.zip", 3, 300_000);
+        f.put("Tool.app/Contents/photo.png", 2, 300_000);
+        // Equal files that lie deeper both belong to their folders.
+        f.put("site/logo.png", 4, 300_000);
+        f.put("shop/img/logo.png", 4, 300_000);
+        assert_eq!(f.extras(&Machine::default()), pairs(&[("setup.dmg", "Programs/new/setup.dmg")]));
+        let twins = find(&f.0, &Machine::default(), &Progress::default()).unwrap();
+        assert!(twins.iter().all(|t| !t.kept_free), "the one in the folder can't be swapped for it");
+        // Of two loose ones none has to stay then.
+        f.put("setup (1).dmg", 1, 300_000);
+        assert_eq!(f.extras(&Machine::default()).len(), 2);
     }
 
     #[test]

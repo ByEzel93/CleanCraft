@@ -32,6 +32,8 @@ struct Say {
     /// Büyükken ortada duran başlık ve altındaki satır.
     busy: [String; 2],
     quiet: bool,
+    /// Sağ altta düğme durur; yazı ona yer bırakır.
+    button: bool,
 }
 
 impl Flow {
@@ -67,17 +69,18 @@ impl Flow {
                 (Stage::Scanning | Stage::Cleaning, Some(k)) if i == k => Turn::Now,
                 _ => Turn::Over,
             };
-            let say = self.say(&w, i, turn, used.contains(&i));
+            let mut say = self.say(&w, i, turn, used.contains(&i));
             let g = &mut self.section.groups[i];
             let theme = g.theme.unwrap_or(p.theme);
             let bright = matches!(stage, Stage::Results | Stage::Done);
-            let r = card(p, i, place, turn, bright, &theme, &say);
             let checked = stage == Stage::Results && !g.items.is_empty() && !g.soon;
+            say.button = checked;
+            let r = card(p, i, place, turn, bright, &theme, &say);
             let mut left = r.left() + 22.0;
             let top = r.top() + 28.0;
             if checked {
                 let any = g.picked().next().is_some();
-                if p.check(("kart", i), r.left() + 28.0, top, (g.on && any) as u8 as f32, &g.name, any) {
+                if p.check_glass(("kart", i), r.left() + 28.0, top, g.on && any, &g.name, any) {
                     g.on = !g.on;
                 }
                 left += 28.0;
@@ -88,8 +91,9 @@ impl Flow {
                 p.line(left, top, (r.left() + room - left).max(80.0), &g.name, p.st.m(15.5), faint(200));
             }
             if checked {
-                let bw = p.button_width(w.review, None);
-                if p.button(("incele", i), r.right() - 14.0 - bw, r.bottom() - 43.0, w.review, None, Kind::Glass, true) {
+                let size = vec2(p.button_width(w.review, None) + 6.0, 32.0);
+                let place = Rect::from_min_size(p.o + r.right_bottom().to_vec2() - size - Vec2::splat(12.0), size);
+                if p.button_in(("incele", i), place, w.review, None, Kind::Glass, true) {
                     open = Some(i);
                 }
             }
@@ -171,7 +175,7 @@ impl Flow {
             Stage::Scanning => [g.busy[0].clone(), self.sight.clone()],
             _ => [g.busy[1].clone(), big.clone()],
         };
-        Say { big, small, busy, quiet: g.soon || turn == Turn::Waiting }
+        Say { big, small, busy, quiet: g.soon || turn == Turn::Waiting, button: false }
     }
 
     /// Çalışırken büyük olmayan kart ya bitmiştir ya da sırasını bekler.
@@ -198,7 +202,7 @@ fn card(p: &Pen, i: usize, place: Rect, turn: Turn, bright: bool, theme: &Theme,
     let roomy = ((r.width() - 211.0) / 130.0).clamp(0.0, 1.0);
     let wait = pos2(r.center().x, r.top() + r.height() + 28.0 - tall * 221.0);
     let busy = pos2(r.center().x, r.top() + r.height() * 0.53);
-    let done = pos2(r.right() - 10.0 - 31.0 * roomy, r.top() + 48.0 + 14.0 * roomy);
+    let done = pos2(r.right() - 6.0 - 25.0 * roomy, r.top() + 36.0 + 12.0 * roomy);
     let mid = wait.lerp(done, over).lerp(busy, now);
     let size = lerp(lerp(318.0, 212.0, over), 276.0, now);
     let lit = |c, a: f32| crate::widgets::color(c).gamma_multiply(a);
@@ -224,7 +228,7 @@ fn card(p: &Pen, i: usize, place: Rect, turn: Turn, bright: bool, theme: &Theme,
     let shown = over * (1.0 - now) * if say.quiet { 0.6 } else { 1.0 };
     if shown > 0.0 {
         // Yazı kartın varacağı ene göre bölünür, kayarken satır atlamaz.
-        let review = if bright { 104.0 } else { 22.0 };
+        let review = if say.button { 104.0 } else { 22.0 };
         let room = place.width() - 44.0;
         let small = place.width() - 22.0 - review;
         let size = 16.0 * (small / p.width(&say.small, p.st.r(16.0)).max(1.0)).clamp(0.8, 1.0);

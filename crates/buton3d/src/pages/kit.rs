@@ -469,8 +469,12 @@ impl<'a> Pen<'a> {
     }
 
     pub fn button(&mut self, salt: impl std::hash::Hash + std::fmt::Debug, x: f32, y: f32, label: &str, icon: Option<Icon>, kind: Kind, on: bool) -> bool {
-        let w = self.button_width(label, icon);
-        let r = self.rect(x, y, w, 30.0);
+        let r = self.rect(x, y, self.button_width(label, icon), 30.0);
+        self.button_in(salt, r, label, icon, kind, on)
+    }
+
+    /// Yeri ve boyu verilen düğme; yazısı ortada durur.
+    pub fn button_in(&mut self, salt: impl std::hash::Hash + std::fmt::Debug, r: Rect, label: &str, icon: Option<Icon>, kind: Kind, on: bool) -> bool {
         let id = self.ui.id().with(("dugme", salt));
         let resp = self.ui.interact(r, id, if on { Sense::click() } else { Sense::hover() });
         info(&resp, on, label);
@@ -494,7 +498,7 @@ impl<'a> Pen<'a> {
                 WHITE
             }
         };
-        let mut tx = r2.left() + 10.0;
+        let mut tx = r2.left() + (r.width() - self.button_width(label, icon)) / 2.0 + 10.0;
         if let Some(i) = icon {
             let mid = pos2(tx + 7.0, r2.center().y);
             self.icon(mid.x - self.o.x, mid.y - self.o.y, 17.0, i, None);
@@ -540,7 +544,17 @@ impl<'a> Pen<'a> {
 
     /// Onay kutusu. `state`: 0 boş, 1 dolu, 0.5 karışık.
     pub fn check(&mut self, salt: impl std::hash::Hash + std::fmt::Debug, x: f32, y: f32, state: f32, label: &str, on: bool) -> bool {
-        let r = Rect::from_center_size(self.o + vec2(x, y), Vec2::splat(18.0));
+        self.tick(salt, Rect::from_center_size(pos2(x, y), Vec2::splat(18.0)), false, state, label, on)
+    }
+
+    /// Kartların büyük onay kutusu: camdandır, dolunca renklenmez.
+    pub fn check_glass(&mut self, salt: impl std::hash::Hash + std::fmt::Debug, x: f32, y: f32, on_card: bool, label: &str, on: bool) -> bool {
+        self.tick(salt, Rect::from_center_size(pos2(x, y), Vec2::splat(24.0)), true, on_card as u8 as f32, label, on)
+    }
+
+    fn tick(&mut self, salt: impl std::hash::Hash + std::fmt::Debug, at: Rect, glass: bool, state: f32, label: &str, on: bool) -> bool {
+        let r = at.translate(self.o.to_vec2());
+        let (k, corner) = (r.width() / 18.0, if glass { 6.0 } else { 5.0 });
         let id = self.ui.id().with(("kutu", salt));
         let resp = self.ui.interact(r.expand(5.0), id, if on { Sense::click() } else { Sense::hover() });
         resp.widget_info(|| {
@@ -551,17 +565,22 @@ impl<'a> Pen<'a> {
         let look = fade(self.ui, &resp);
         let fill = self.ui.ctx().animate_bool_with_time(resp.id.with("d"), state > 0.0, 0.12);
         let a = if on { 1.0 } else { 0.35 };
-        panel(self.ui, r, 5.0, faint((28.0 * a + 26.0 * look.hover) as u8), faint((20.0 * a) as u8), (110.0 * a) as u8);
+        panel(self.ui, r, corner, faint((28.0 * a + 26.0 * look.hover) as u8), faint((20.0 * a) as u8), (if glass { 50.0 } else { 110.0 } * a) as u8);
         if fill > 0.01 {
-            panel(self.ui, r, 5.0, mixed(&self.theme, 1.7, fill * a), mixed(&self.theme, 1.25, fill * a), 120);
+            if !glass {
+                panel(self.ui, r, corner, mixed(&self.theme, 1.7, fill * a), mixed(&self.theme, 1.25, fill * a), 120);
+            }
             let c = faint((255.0 * fill * a) as u8);
-            let s = egui::Stroke::new(2.0_f32, c);
+            let s = egui::Stroke::new(2.0 * k.sqrt(), c);
             let m = r.center();
-            let p =
-                if state < 0.99 { vec![m - vec2(4.0, 0.0), m + vec2(4.0, 0.0)] } else { vec![m + vec2(-4.2, 0.2), m + vec2(-1.2, 3.2), m + vec2(4.4, -3.4)] };
+            let p = if state < 0.99 {
+                vec![m - vec2(4.0, 0.0) * k, m + vec2(4.0, 0.0) * k]
+            } else {
+                vec![m + vec2(-4.2, 0.2) * k, m + vec2(-1.2, 3.2) * k, m + vec2(4.4, -3.4) * k]
+            };
             self.ui.painter().add(Shape::line(p, s));
         }
-        focus_ring(self.ui, &resp, r, 5.0);
+        focus_ring(self.ui, &resp, r, corner);
         if on {
             resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
         } else {
@@ -640,11 +659,13 @@ impl<'a> Pen<'a> {
 
 /// Sayfa zemini: renkler yavaşça döner, takım değişince yumuşakça geçer.
 pub fn backdrop(ui: &Ui, rect: Rect, theme: &Theme) {
-    backdrop_rounded(ui, rect, theme, 0.0);
+    backdrop_rounded(ui, rect, theme, 0.0, true);
 }
 
-/// Alt köşeleri yuvarlak zemin; pencerenin altında saydam yer bırakan uygulamalar için.
-pub fn backdrop_rounded(ui: &Ui, rect: Rect, theme: &Theme, radius: f32) {
+/// Alt köşeleri yuvarlak zemin; pencerenin altında saydam yer bırakan uygulamalar için. `lit` değilse büyük görselin
+/// arkasındaki ışık söner.
+pub fn backdrop_rounded(ui: &Ui, rect: Rect, theme: &Theme, radius: f32, lit: bool) {
+    let lit = ui.ctx().animate_bool_with_time(Id::new("buton3d-isik-acik"), lit, 0.4);
     let id = Id::new("buton3d-zemin");
     let now = ui.input(|i| i.time);
     let (mut old, mut new, mut at) = ui.ctx().data(|d| d.get_temp::<(Theme, Theme, f64)>(id)).unwrap_or((*theme, *theme, now - 1.0));
@@ -669,7 +690,7 @@ pub fn backdrop_rounded(ui: &Ui, rect: Rect, theme: &Theme, radius: f32) {
             (pos2(u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)), WHITE.gamma_multiply(alpha))
         })));
         if let Some(h) = crate::halo_color(t) {
-            light(ui, rect, color(h).gamma_multiply(alpha));
+            light(ui, rect, color(h).gamma_multiply(alpha * lit));
         }
     };
     if t < 1.0 {

@@ -764,7 +764,6 @@ macOS may ask for your password. Files wait in the Trash, but purgeable space do
 macOS asks for your password. You can put items back from the Trash until you empty it.	macOS parolanı ister. Sepeti boşaltana kadar öğeleri geri alabilirsin.
 macOS had nothing to give up	macOS'un boşaltacağı bir şey yoktu
 Asks macOS to give up files it can do without, like copies of what is in iCloud. They don't pass through the Trash.	macOS'tan vazgeçebileceği dosyaları boşaltmasını ister; iCloud'da da duranların kopyaları gibi. Bunlar Çöp Sepeti'ne uğramaz.
-{} found in all	toplam {} bulundu
 Without Full Disk Access, {} folders stayed unseen.	Tam Disk Erişimi olmadığı için {} klasöre bakılamadı.
 Give Access	Erişim Ver
 Get Info	Bilgi Al
@@ -1051,3 +1050,9 @@ Version {}	Sürüm {}
 Is there a newer version?	Daha yeni bir sürüm var mı?
 See what takes up space, and clear it safely.	Mac'inde neyin yer kapladığını gör, güvenle temizle.
 Free and open source, MIT or Apache-2.0	Ücretsiz ve açık kaynak, MIT ya da Apache-2.0
+1 altered app, see Protection	1 değiştirilmiş uygulama Koruma'da
+{} altered apps, see Protection	{} değiştirilmiş uygulama Koruma'da
+{} Altered App Found	{} Değiştirilmiş Uygulama Bulundu
+{} Altered Apps Found	{} Değiştirilmiş Uygulama Bulundu
+No known threats, but one altered app	Bilinen tehdit yok, 1 uygulama değiştirilmiş
+No known threats, but {} altered apps	Bilinen tehdit yok, {} uygulama değiştirilmiş

@@ -116,6 +116,10 @@ impl Item {
         let own = if parts.take == Take::OnlyFiles { 0 } else { self.usage.bytes.saturating_sub(all) };
         own + parts.with.iter().filter(|p| parts.takes(p)).map(|p| p.bytes).sum::<u64>()
     }
+    /// An app that somebody changed after its maker had signed it. That is a risk, but no known malware.
+    pub fn is_altered(&self) -> bool {
+        self.parts.as_ref().is_some_and(|p| matches!(p.about, Some(crate::About::Threat { altered: true, .. })))
+    }
     /// A picture in the Photos app, which only that app can delete.
     pub fn is_in_photos(&self) -> bool {
         album::is_in_photos(&self.path)

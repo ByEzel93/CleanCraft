@@ -280,6 +280,11 @@ impl Flow {
         self.stage = Stage::Done;
     }
 
+    /// Zemindeki ışık büyük görselin arkasındadır; kartlar açıkken orada görsel yoktur.
+    pub fn is_lit(&self) -> bool {
+        !self.section.summary || self.stage == Stage::Intro
+    }
+
     /// Girişe döner.
     pub fn restart(&mut self) {
         self.stage = Stage::Intro;

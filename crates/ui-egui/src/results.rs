@@ -1223,7 +1223,10 @@ pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group
     let mut tag = || tags.next().unwrap_or_default();
     let mut cards: Vec<Group> = protection_kinds().into_iter().map(|k| k.card(tr("Remove"), guarded_rows(report, home, k.holds))).collect();
     if let Some(malware) = cards.first_mut() {
-        *malware = malware.clone().unit(tr("threats")).counted(tr("{} Threat Found"), tr("{} Threats Found"));
+        *malware = match threats_and_altered(report) {
+            (0, 1..) => malware.clone().unit(tr("apps")).counted(tr("{} Altered App Found"), tr("{} Altered Apps Found")),
+            _ => malware.clone().unit(tr("threats")).counted(tr("{} Threat Found"), tr("{} Threats Found")),
+        };
         malware.note = match found.checked {
             None => tr("The malware rules of macOS couldn't be read, so nothing was checked.").to_owned(),
             Some(_) if !malware.items.is_empty() => threat_note(&report.items).to_owned(),
@@ -1261,9 +1264,18 @@ pub fn protection(report: &Report, found: &Protection, home: &Path) -> Vec<Group
     cards
 }
 
+/// How many pieces of malware there are, and how many apps that somebody changed.
+fn threats_and_altered(report: &Report) -> (usize, usize) {
+    let (altered, threats): (Vec<_>, Vec<_>) = report.items.iter().filter(|i| i.category == Category::Threats).partition(|i| i.is_altered());
+    (threats.len(), altered.len())
+}
+
 /// The headline of the Protection page.
 pub fn protection_title(report: &Report, found: &Protection) -> String {
-    match (found.checked, report.items.iter().filter(|i| i.category == Category::Threats).count()) {
+    let (threats, altered) = threats_and_altered(report);
+    match (found.checked, threats) {
+        (_, 0) if altered == 1 => tr("No known threats, but one altered app").to_owned(),
+        (_, 0) if altered > 1 => fill("No known threats, but {} altered apps", &[&altered.to_string()]),
         (None, 0) => tr("Here is what your Mac remembers and allows:").to_owned(),
         (Some(_), 0) => tr("No threats found. Your privacy, if you like:").to_owned(),
         (_, 1) => tr("One threat found").to_owned(),

@@ -3,7 +3,7 @@ use crate::i18n::{fill, tr};
 use crate::pages::{HOST, Page};
 use crate::results::{TASKS, chore, guarded_rows, kinds, rows, threat_note, update};
 use buton3d::Icon;
-use buton3d::pages::{Family, Group, Headline, Item, Shelf, size_text};
+use buton3d::pages::{Family, Group, Headline, Item, Shelf};
 use cleancraft_core::startup::Task;
 use cleancraft_core::{Category, is_looked_for};
 use cleancraft_engine::{Care, Chore, Prefs, Report};
@@ -108,21 +108,25 @@ fn cleanup(report: &Report, home: &Path) -> Group {
             row
         }));
     }
-    let found = card.bytes();
-    if found > card.picked_bytes() {
-        card.note = fill("{} found in all", &[&size_text(found)]);
-    }
     card.headline = Headline::size([tr("No junk"), tr("nothing to clean up")], tr("{} of junk"));
     card
 }
 
 fn protection(report: &Report, home: &Path) -> Group {
-    let threats = guarded_rows(report, home, &[Category::Threats]);
+    let mut threats = guarded_rows(report, home, &[Category::Threats]);
+    // An app that somebody changed is a risk, but no known malware. The Protection page lists it.
+    let is_altered = |row: &Item| report.items.get(row.tag).is_some_and(cleancraft_engine::Item::is_altered);
+    let altered = threats.iter().filter(|row| is_altered(row)).count();
+    threats.retain(|row| !is_altered(row));
     let mut card = Group::new(Icon::Shield, Page::Protection.label(), tr("to remove"), "", threats).unit(tr("threats"));
     card.shelves = vec![Shelf::new("", "", vec![Family::new(Icon::Bug, tr("Malware"), threat_note(&report.items))])];
     let none =
         if report.unchecked { [tr("Not checked"), tr("macOS's malware rules couldn't be read")] } else { [tr("No threats"), tr("none found on this Mac")] };
     card.headline = Headline::count(none, tr("{} threat"), tr("{} threats"));
+    if altered > 0 && !report.unchecked {
+        card.headline.quiet =
+            if altered == 1 { tr("1 altered app, see Protection").to_owned() } else { fill("{} altered apps, see Protection", &[&altered.to_string()]) };
+    }
     card
 }
 
@@ -258,7 +262,7 @@ mod tests {
         // Both pages pick the same rows, so they also write the same amounts.
         let sums = |groups: &[Group]| groups.iter().fold([0, 0], |[all, picked], g| [all + g.bytes(), picked + g.picked_bytes()]);
         assert_eq!(sums(&cards[..1]), sums(&page));
-        assert!(cards[0].note.contains(&size_text(sums(&page)[0])) && sums(&page)[1] > 0);
+        assert!(cards[0].note == "to clean up" && sums(&page)[1] > 0);
         assert_eq!(names(&cards[0]).into_iter().collect::<std::collections::BTreeSet<_>>().len(), all);
     }
 }
