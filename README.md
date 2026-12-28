@@ -59,7 +59,7 @@ CleanCraft shows what takes up space on your Mac and clears what you don't need:
 </tr>
 <tr>
 <td width="50%"><img src="docs/images/my-clutter.png" alt="The My Clutter page after a scan: cards for large files, downloads, screenshots, builds in projects and duplicates"></td>
-<td width="50%"><img src="docs/images/disk-map.png" alt="The Disk Map: the folders of the home folder in a list and as bubbles, and a list of what grew"></td>
+<td width="50%"><img src="docs/images/disk-map.png" alt="The Disk Map: the folders of the home folder in a list and as bubbles, with their icons, and how full the disk is"></td>
 </tr>
 <tr>
 <td align="center">Large files, screenshots, copies and builds</td>

@@ -19,6 +19,8 @@ pub(super) const RULE: Color32 = Color32::from_rgb(217, 217, 219);
 #[derive(Clone, Copy)]
 pub(super) struct Tones {
     pub ink: Rgb,
+    /// Yazılar.
+    text: Color32,
     /// Ana düğme, yukarıdan aşağı.
     button: [Color32; 2],
     /// Sol sütunda açık olan bölme, soldan sağa.
@@ -40,12 +42,30 @@ impl Tones {
         let vivid = vibrant(ink, 1.08);
         Self {
             ink,
+            text: INK,
             button: [color(vivid), color(dim(vivid, 0.8))],
             shelf: [wash(theme.pair[1], 0.26), wash(theme.pair[0], 0.2)],
             family: wash(deep, 0.14),
             hover: wash(deep, 0.05),
             foot: wash(deep, 0.04),
             tile: [wash(ink, 0.07), wash(ink, 0.18)],
+        }
+    }
+}
+
+impl Tones {
+    /// Beyaz sayfanın dışında, koyu camın üstünde.
+    pub fn glass() -> Self {
+        let clear = |a: u8| Color32::from_white_alpha(a);
+        Self {
+            ink: [0.86, 0.84, 0.93],
+            text: WHITE,
+            button: [clear(60), clear(40)],
+            shelf: [clear(50), clear(40)],
+            family: clear(34),
+            hover: clear(18),
+            foot: clear(10),
+            tile: [clear(34), clear(64)],
         }
     }
 }
@@ -96,20 +116,20 @@ pub(super) fn choice(p: &mut Pen, salt: &str, x: f32, y: f32, right: bool, head:
         p.ui.painter().rect_filled(r, 8.0, tones.hover);
     }
     let ink = color(tones.ink);
-    p.text(x, y, Align2::LEFT_CENTER, head, f.clone(), INK);
+    p.text(x, y, Align2::LEFT_CENTER, head, f.clone(), tones.text);
     p.text(x + hw + 7.0, y, Align2::LEFT_CENTER, value, f, ink);
     chevron(p, x + w - 6.0, y + 0.5, ink);
     ring(p, &resp, r, 8.0, tones);
     (resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked(), w)
 }
 
-/// Seçilenlerin toplamı, dolu renkli küçük kutuda. Genişliğini döndürür.
-pub(super) fn pill(p: &Pen, right: f32, y: f32, text: &str, tones: &Tones) -> f32 {
-    let w = p.width(text, p.st.b(12.0)) + 12.0;
+/// Küçük kutuda bir sayı, dolu renkli ya da `pale` renginde. Genişliğini döndürür.
+pub(super) fn pill(p: &Pen, right: f32, y: f32, text: &str, pale: Option<Color32>, tones: &Tones) -> f32 {
+    let w = (p.width(text, p.st.b(12.0)) + 12.0).max(20.0);
     let r = p.rect(right - w, y - 10.0, w, 20.0);
-    let c = color(tones.ink);
+    let (c, ink) = pale.map_or((color(tones.ink), WHITE), |c| (c, GREY));
     panel(p.ui, r, 6.0, c, c, 0);
-    p.ui.painter().text(r.center(), Align2::CENTER_CENTER, text, p.st.b(12.0), WHITE);
+    p.ui.painter().text(r.center(), Align2::CENTER_CENTER, text, p.st.b(12.0), ink);
     w
 }
 
@@ -140,30 +160,38 @@ pub(super) fn check(p: &mut Pen, salt: impl std::hash::Hash + std::fmt::Debug, x
     on && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-/// Klasör satırının önündeki ok: kapalıyken sağa, açıkken aşağı bakar.
+/// Klasör satırının sağındaki ok: kapalıyken sağa, açıkken aşağı bakar.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn arrow(p: &mut Pen, salt: impl std::hash::Hash + std::fmt::Debug, x: f32, y: f32, open: bool, tip: &str, live: bool, tones: &Tones) -> bool {
-    let r = Rect::from_center_size(p.o + vec2(x, y), Vec2::new(18.0, 26.0));
-    let resp = p.ui.interact(r, p.ui.id().with(("ok", salt)), if live { Sense::click() } else { Sense::hover() });
+    let r = Rect::from_center_size(p.o + vec2(x, y), Vec2::splat(24.0));
+    let resp = p.ui.interact(r.expand(3.0), p.ui.id().with(("ok", salt)), if live { Sense::click() } else { Sense::hover() });
     info(&resp, live, tip);
+    if resp.hovered() {
+        p.ui.painter().rect_filled(r, 6.0, tones.family);
+    }
     let turn = p.ui.ctx().animate_bool_with_time(resp.id.with("d"), open, 0.15) * std::f32::consts::FRAC_PI_2;
     let (m, spin) = (r.center(), egui::emath::Rot2::from_angle(turn));
-    let v = [vec2(-2.2, -4.4), vec2(2.4, 0.0), vec2(-2.2, 4.4)].map(|d| m + spin * d);
-    p.ui.painter().add(Shape::line(v.to_vec(), Stroke::new(1.8_f32, if resp.hovered() { color(tones.ink) } else { GREY })));
+    let v = [vec2(-2.8, -5.8), vec2(3.2, 0.0), vec2(-2.8, 5.8)].map(|d| m + spin * d);
+    p.ui.painter().add(Shape::line(v.to_vec(), Stroke::new(2.0_f32, color(tones.ink))));
     ring(p, &resp, r, 6.0, tones);
     let resp = resp.on_hover_text(tip);
     live && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }
 
-/// Satırın sağındaki soluk renkli küçük düğme. `live` değilse yalnızca açıklamasını gösterir.
+/// Satırın sağındaki soluk renkli küçük düğme. `live` değilse yalnızca açıklamasını gösterir ve gridir.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tile(p: &mut Pen, salt: impl std::hash::Hash + std::fmt::Debug, x: f32, y: f32, icon: Icon, tip: &str, live: bool, tones: &Tones) -> bool {
-    let r = Rect::from_center_size(p.o + vec2(x, y), Vec2::splat(24.0));
-    let resp = p.ui.interact(r.expand(3.0), p.ui.id().with(("dugmecik", salt)), if live { Sense::click() } else { Sense::hover() });
+    let still = icon == Icon::Info;
+    let r = Rect::from_center_size(p.o + vec2(x, y), Vec2::splat(if still { 18.0 } else { 24.0 }));
+    let resp = p.ui.interact(r.expand(5.0), p.ui.id().with(("dugmecik", salt)), if live { Sense::click() } else { Sense::hover() });
     info(&resp, true, tip);
-    let c = tones.tile[usize::from(resp.hovered())];
-    panel(p.ui, r, 6.0, c, c, 0);
-    p.icon(x, y + 0.5, 15.0, icon, Some(tones.ink));
+    let c = if still && !resp.hovered() { tones.family } else { tones.tile[usize::from(resp.hovered())] };
+    panel(p.ui, r, if still { 4.5 } else { 6.0 }, c, c, 0);
+    if still {
+        p.text(x, y, Align2::CENTER_CENTER, "i", p.st.b(12.5), tones.text);
+    } else {
+        p.icon(x, y + 0.5, 15.0, icon, Some(tones.ink));
+    }
     ring(p, &resp, r, 6.0, tones);
     let resp = resp.on_hover_text(tip);
     live && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
@@ -182,7 +210,8 @@ pub(super) fn main_button(p: &mut Pen, salt: &str, right: f32, y: f32, label: &s
     if look.hover > 0.0 {
         p.panel(r2, 11.0, (30.0 * look.hover) as u8, (18.0 * look.hover) as u8, 0);
     }
-    p.ui.painter().text(r2.center(), Align2::CENTER_CENTER, label, p.st.b(15.0), WHITE);
+    let ink = if on { WHITE } else { WHITE.gamma_multiply(0.6) };
+    p.ui.painter().text(r2.center(), Align2::CENTER_CENTER, label, p.st.b(15.0), ink);
     ring(p, &resp, r, 11.0, tones);
     on && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
 }

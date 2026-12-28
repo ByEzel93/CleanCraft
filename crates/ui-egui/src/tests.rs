@@ -205,15 +205,17 @@ fn my_clutter_shows_what_stays_next_to_what_goes() {
         let items = &r.shell.flow(Page::Clutter).unwrap().section.groups[nth].items;
         items.iter().map(|i| (i.name.clone(), i.detail.clone(), i.picked, i.locked, i.picture.is_some())).collect()
     };
-    let row = |name: &str, detail: &str, picked, locked, picture| (name.to_owned(), detail.to_owned(), picked, locked, picture);
-    assert_eq!(rows(&mut r, 0), [row("Movies.mov", "today", false, false, false)]);
+    // `~` stands for the name of the home folder.
+    let me = home.file_name().unwrap().to_string_lossy().into_owned();
+    let row = |name: &str, detail: &str, picked, locked, picture| (name.to_owned(), detail.replace('~', &me), picked, locked, picture);
+    assert_eq!(rows(&mut r, 0), [row("Movies.mov", "~", false, false, false)]);
     assert_eq!(rows(&mut r, 1), [], "a screenshot isn't listed twice");
-    assert_eq!(rows(&mut r, 2), [row("Screenshot 2026-01-02 at 10.00.00.png", "today", false, false, false)]);
-    assert_eq!(rows(&mut r, 4), [row("view.bmp", "Stays · Downloads", false, true, true), row("view small.bmp", "Documents", false, false, true)]);
+    assert_eq!(rows(&mut r, 2), [row("Screenshot 2026-01-02 at 10.00.00.png", "~ › Downloads", false, false, false)]);
+    assert_eq!(rows(&mut r, 4), [row("view.bmp", "Stays · ~ › Downloads", false, true, true), row("view small.bmp", "~ › Documents", false, false, true)]);
     let copies = [
-        row("bill.pdf", "Stays · Documents", false, true, false),
-        row("bill (1).pdf", "Downloads", true, false, false),
-        row("bill.pdf", "Downloads", true, false, false),
+        row("bill.pdf", "Stays · ~ › Documents", false, true, false),
+        row("bill (1).pdf", "~ › Downloads", true, false, false),
+        row("bill.pdf", "~ › Downloads", true, false, false),
     ];
     assert_eq!(rows(&mut r, 5), copies);
     let stays = r.shell.flow(Page::Clutter).unwrap().section.groups[5].items[0].tag;
@@ -224,9 +226,9 @@ fn my_clutter_shows_what_stays_next_to_what_goes() {
     std::fs::File::options().write(true).open(home.join("Downloads/bill (1).pdf")).unwrap().set_modified(old).unwrap();
     r.shell.react(Page::Clutter, Event::Side(5, 1));
     let copies = [
-        row("bill (1).pdf", "Stays · Downloads", false, true, false),
-        row("bill.pdf", "Documents", true, false, false),
-        row("bill.pdf", "Downloads", true, false, false),
+        row("bill (1).pdf", "Stays · ~ › Downloads", false, true, false),
+        row("bill.pdf", "~ › Documents", true, false, false),
+        row("bill.pdf", "~ › Downloads", true, false, false),
     ];
     assert_eq!(rows(&mut r, 5), copies);
     assert_eq!(r.shell.flow(Page::Clutter).unwrap().section.groups[5].side, Some(1));
@@ -503,9 +505,9 @@ fn applications_list_apps_with_their_files() {
     r.work();
     assert_eq!(r.stage(Page::Applications), Stage::Results);
     let groups = &r.shell.flow(Page::Applications).unwrap().section.groups;
-    assert_eq!(groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [0, 1, 0, 0, 1, 0, 1]);
-    assert!(groups[3].opens && groups.iter().all(|g| g.picked().count() == 0));
-    let (paint, left) = (&groups[1].items[0], &groups[4].items[0]);
+    assert_eq!(groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [0, 1, 1, 0, 1, 0]);
+    assert!(groups[5].opens && groups.iter().all(|g| g.picked().count() == 0));
+    let (paint, left) = (&groups[1].items[0], &groups[2].items[0]);
     let settings = crate::results::short(&home.join("Library/Preferences/com.maker.paint.plist"), &home);
     assert!(paint.name == "Paint" && paint.tip.contains(&settings), "{}", paint.tip);
     assert_eq!((left.name.as_str(), left.detail.as_str()), ("org.gone.writer", tr("App data")));
@@ -515,9 +517,9 @@ fn applications_list_apps_with_their_files() {
     put("Applications/Paint.app/Contents/Info.plist", info);
     r.shell.show_list(2);
     r.wait(0.3);
-    r.click(800.0, 215.0);
+    r.click(378.0, 131.0);
     assert_eq!(r.shell.flow(Page::Applications).unwrap().targets().len(), 1);
-    r.click(1130.0, 686.0);
+    r.click(1130.0, 677.0);
     // The question's button.
     r.click(775.0, 411.0);
     r.work();
@@ -543,16 +545,16 @@ fn the_disk_map_opens_folders_and_reviews_before_it_moves() {
     assert_eq!(map.name, "Home Folder");
     assert_eq!(map.children[..2].iter().map(|c| (c.name.as_str(), c.system)).collect::<Vec<_>>(), [("Documents", true), ("Projects", false)]);
 
-    let tick = |r: &mut Robot, row: usize| r.click(304.0, 147.0 + 46.0 * row as f32);
+    let tick = |r: &mut Robot, row: usize| r.click(127.0, 253.0 + 44.0 * row as f32);
     let review = |r: &mut Robot| {
-        r.click(1140.0, 668.0);
+        r.click(1120.0, 680.0);
         assert_eq!(r.stage(Page::DiskMap), Stage::Review(0));
         r.shell.flow(Page::DiskMap).unwrap().targets().iter().map(|(_, i)| (i.name.clone(), i.detail.clone(), i.tag)).collect::<Vec<_>>()
     };
     // Documents itself stays: its box only opens it. What is in it can go, and so can Projects.
     tick(&mut r, 0);
     tick(&mut r, 0);
-    r.click(300.0, 87.0);
+    r.click(124.0, 78.0);
     tick(&mut r, 1);
     let picked = review(&mut r);
     assert_eq!(picked.iter().map(|p| (p.0.as_str(), p.1.as_str())).collect::<Vec<_>>(), [("film.mov", "Documents"), ("Projects", "Home Folder")]);
@@ -588,7 +590,7 @@ fn the_disk_map_keeps_up_with_other_pages() {
     let mut flow = Flow::new(pages::section(Page::DiskMap, Look::default()));
     let mut before = root(true);
     before.children[0].picked = true;
-    flow.map_done(before, None);
+    flow.map_done(before, None, None);
     // The page has no cards; that must not send it back to the start.
     assert!(!settle(&mut flow, &HashSet::new(), &HashMap::new(), false));
     assert_eq!(flow.stage, Stage::Results);
@@ -641,7 +643,7 @@ fn performance_lists_tasks_and_background_items() {
     r.work();
     assert_eq!(r.stage(Page::Performance), Stage::Results);
     let flow = r.shell.flow(Page::Performance).unwrap();
-    assert_eq!(flow.section.found, "2 suggested tasks are ready");
+    assert_eq!(flow.section.found.lines().next(), Some("2 suggested tasks are ready."));
     assert_eq!(flow.section.groups.iter().map(|g| g.items.len()).collect::<Vec<_>>(), [7, 0, 1, 0, 0, 0, 0]);
     assert_eq!(flow.targets().iter().map(|(_, i)| i.name.as_str()).collect::<Vec<_>>(), ["Forget remembered web addresses", "Free up purgeable space"]);
     let row = flow.section.groups[2].items[0].clone();
@@ -866,7 +868,7 @@ fn threats_and_open_doors_come_forward() {
         ..Protection::default()
     };
     let cards = results::protection(&report, &found, std::path::Path::new("/home"));
-    assert_eq!(results::protection_title(&report, &found), "2 threats found");
+    assert_eq!(results::protection_title(&report, &found).lines().next(), Some("2 threats found."));
     let rows: Vec<_> = cards[0].items.iter().map(|i| (i.detail.as_str(), i.picked, i.locked)).collect();
     assert_eq!(rows, [("MACOS.TEST", true, false), ("MACOS.TEST · Asks for your password", true, false)]);
     assert_eq!(cards[0].bytes(), 0, "a threat is counted, not weighed");
@@ -885,7 +887,7 @@ fn threats_and_open_doors_come_forward() {
     let two = results::protection(&both, &found, std::path::Path::new("/home"));
     let names: Vec<_> = two.iter().take(3).map(|g| (g.name.as_str(), g.items.len())).collect();
     assert_eq!(names, [("Malware", 1), ("Altered Apps", 1), ("Browser Data", 0)]);
-    assert_eq!(results::protection_title(&both, &found), "One threat found");
+    assert_eq!(results::protection_title(&both, &found).lines().next(), Some("One threat found."));
     let report = Report { items: vec![changed], ..Report::default() };
     assert_eq!(results::protection_title(&report, &found), "No known threats, but one altered app");
     // Without rules nobody knows whether there are threats.
@@ -924,6 +926,14 @@ fn the_cloud_page_lists_the_drives_of_this_mac() {
     }
     r.shell.react(Page::Cloud, Event::ControlChanged);
     assert_eq!(r.shell.session.drive().unwrap().account, "me@example.com");
+    let drive = r.shell.session.drive().unwrap();
+    // What the drive holds, and how much of this Mac's disk that takes.
+    let disk = Some([600_000_000, 1_000_000_000]);
+    let seen = cleancraft_engine::Cloud { bytes: 500_000_000, here: 100_000_000, disk, ..Default::default() };
+    assert_eq!((results::cloud_title(&seen).as_str(), results::owner(drive).as_str()), ("500 MB of Cloud\nFiles Found", "Google Drive · me@example.com"));
+    let stores = results::stores(drive, &seen);
+    assert_eq!(stores.iter().map(|(_, r)| r.text.as_str()).collect::<Vec<_>>(), ["500 MB used", "100 MB used"]);
+    assert!((stores[1].1.used - 0.6).abs() < 0.001 && (stores[1].1.spare - 0.5).abs() < 0.001);
     r.shell.flow(Page::Cloud).unwrap().restart();
     r.round();
     r.work();
@@ -958,12 +968,11 @@ fn cloud_files_and_copies_are_told_apart() {
         file("new.pdf", Category::LocalCopies, Safety::Review, 1, false, false),
     ];
     let report = Report { items, ..Report::default() };
-    let cards = results::cloud(&report, std::path::Path::new("/home"), 400 * DAY);
+    let cards = results::cloud(&report, std::path::Path::new("/home"));
     let rows = |n: usize| cards[n].items.iter().map(|i| (i.detail.as_str(), i.picked, i.locked)).collect::<Vec<_>>();
-    assert_eq!(rows(0), [("5 days ago", false, false), ("Shared · 5 days ago", false, false), ("Remove in Finder", false, true)]);
-    assert_eq!(rows(1), [("3 months ago", true, false), ("yesterday", false, false)]);
-    assert!(cards[0].verb.is_empty() && !cards[1].verb.is_empty());
-    assert_eq!(results::cloud_title(&report), "5 cloud files to look at");
+    assert_eq!(rows(0), [("drive", false, false), ("Shared · drive", false, false), ("Remove in Finder", false, true)]);
+    assert_eq!(rows(1), [("drive", true, false), ("drive", false, false)]);
+    assert!(cards[0].items.iter().all(|i| i.aside.ends_with(if i.locked { "" } else { " 1971" })), "a day of the calendar");
 
     let freed = |drive: &str, bytes| Freed { time: 0, drive: drive.into(), bytes };
     let shares = results::clouds(&[freed("Dropbox", 5), freed("Box", 9), freed("Dropbox", 6)]);
@@ -1161,13 +1170,14 @@ fn a_filtered_list_only_selects_what_it_shows() {
     r.work();
     r.shell.show_list(1);
     r.wait(0.3);
-    // "Show", then "Videos": two lines without a title, the title "Kind", and the second kind.
-    r.click(1140.0, 172.0);
+    // Only a list that suggests something has the buttons.
+    r.shell.flow(Page::Clutter).unwrap().section.groups[0].items.iter_mut().for_each(|i| i.smart = true);
+    r.wait(0.1);
     let picked = |r: &mut Robot| -> Vec<String> { r.shell.flow(Page::Clutter).unwrap().section.groups[0].picked().map(|i| i.name.clone()).collect() };
-    r.click(1000.0, 190.0 + 6.0 + 32.0 * 2.0 + 26.0 + 32.0 + 16.0);
-    // "Select", then "All".
-    r.click(390.0, 172.0);
-    r.click(400.0, 190.0 + 6.0 + 32.0 + 16.0);
+    // "Videos" at the left, then "Select" and "All".
+    r.click(130.0, 335.0);
+    r.click(390.0, 115.0);
+    r.click(420.0, 133.0 + 6.0 + 30.0 + 15.0);
     assert_eq!(picked(&mut r), ["film.mov"]);
 }
 
@@ -1247,13 +1257,13 @@ fn what_grew_leads_to_its_folder_on_the_map() {
     let row = buton3d::pages::GrownRow { name: "film".into(), note: "+4 GB".into(), folder: false, way: vec![2, 3] };
     let grown = buton3d::pages::Grown { button: "What Grew · +4 GB".into(), title: "Since".into(), rows: vec![row] };
     r.shell.open(Page::DiskMap);
-    r.shell.flow(Page::DiskMap).unwrap().map_done(root, Some(grown));
+    r.shell.flow(Page::DiskMap).unwrap().map_done(root, None, Some(grown));
     r.wait(1.0);
-    r.click(960.0, 668.0);
+    r.click(1120.0, 78.0);
     r.wait(0.3);
     assert_eq!(r.shell.flow(Page::DiskMap).unwrap().map_place(), [0; 0]);
-    // The only row of the list above the button.
-    r.click(1000.0, 584.0);
+    // The only row of the list below the button.
+    r.click(1000.0, 175.0);
     assert_eq!(r.shell.flow(Page::DiskMap).unwrap().map_place(), [2]);
 }
 
@@ -1286,4 +1296,39 @@ fn about_says_what_cleancraft_is() {
     assert!(!r.shell.about_open());
     r.shell.choose(Choice::Part(7));
     assert_eq!(r.shell.page, Page::DiskMap);
+}
+
+/// Pictures that look alike stand in a strip: a click or an arrow key shows one large, and only the box picks it.
+#[test]
+fn alike_pictures_are_looked_at_before_they_go() {
+    let mut r = Robot::new();
+    let photo = |name: &str, tag: usize| {
+        let mut item = buton3d::pages::Item::new(name, "Pictures", 1_000_000);
+        (item.set, item.tag, item.picked) = (1, tag, false);
+        item
+    };
+    let mut card =
+        buton3d::pages::Group::new(Icon::Camera, "Similar", "", "Move to Trash", vec![photo("best", 10).locked(), photo("small", 11), photo("smaller", 12)]);
+    card.gallery = true;
+    r.shell.open(Page::Clutter);
+    let flow = r.shell.flow(Page::Clutter).unwrap();
+    flow.scan_done(vec![card]);
+    flow.stage = Stage::Review(0);
+    r.wait(0.3);
+    let state = |r: &mut Robot| {
+        let flow = r.shell.flow(Page::Clutter).unwrap();
+        (flow.large_wanted(), flow.targets().iter().map(|(_, i)| i.tag).collect::<Vec<_>>())
+    };
+    assert_eq!(state(&mut r), (Some(10), vec![]));
+    // The second one, and the box in its corner.
+    r.click(450.0, 250.0);
+    assert_eq!(state(&mut r), (Some(11), vec![]));
+    r.click(427.0, 227.0);
+    assert_eq!(state(&mut r).1, [11]);
+    r.key(Key::ArrowDown);
+    assert_eq!(state(&mut r), (Some(12), vec![11]));
+    // One that has come isn't asked for again.
+    r.shell.flow(Page::Clutter).unwrap().show_large(buton3d::pages::Large { tag: 12, picture: None, facts: Vec::new() });
+    r.wait(0.1);
+    assert_eq!(state(&mut r).0, None);
 }

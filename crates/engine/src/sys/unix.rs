@@ -20,6 +20,17 @@ pub(crate) fn room(meta: &Metadata) -> u64 {
     meta.blocks() * 512
 }
 
+/// How many seconds the clock on the wall is ahead of the world's at that moment.
+pub(crate) fn ahead(time: i64) -> i64 {
+    let mut parts = std::mem::MaybeUninit::<libc::tm>::zeroed();
+    // SAFETY: both live through the call. `tm` is plain data, so it is whole even if nothing was written to it.
+    let parts = unsafe {
+        libc::localtime_r(&time, parts.as_mut_ptr());
+        parts.assume_init()
+    };
+    parts.tm_gmtoff
+}
+
 /// The number of the person this program runs for.
 pub(crate) fn user() -> u32 {
     // SAFETY: takes nothing and always succeeds.

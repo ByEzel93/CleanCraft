@@ -51,6 +51,8 @@ pub struct Map {
     pub hidden: u64,
     /// How much of that macOS gives up by itself when room runs short.
     pub purgeable: u64,
+    /// What is in use on its disk, and how large the disk is.
+    pub disk: Option<[u64; 2]>,
     /// Folders in the home folder that macOS would not let us list.
     pub blocked: Vec<PathBuf>,
     places: Places,
@@ -178,7 +180,8 @@ fn grandchildren(folder: &Path) -> usize {
 /// Draws the map of `folder`. Stays on its disk and never follows symlinks.
 pub fn scan(places: &Places, folder: &Path, walker: &Walker) -> Map {
     let whole = folder.parent().is_none();
-    let used = if whole { sys::disk_of(folder).map_or(0, |disk| disk.used()) } else { 0 };
+    let disk = sys::disk_of(folder).map(|disk| [disk.used(), disk.whole]);
+    let used = disk.filter(|_| whole).map_or(0, |[used, _]| used);
     walker.progress.expect(if whole { used as usize } else { grandchildren(folder) });
     let mut scan = Scan { walker, places, small: map::SMALL, steps: if whole { Steps::Bytes } else { Steps::Folders }, blocked: Mutex::default() };
     let id = FileId::of(folder).unwrap_or(NOWHERE);
@@ -191,7 +194,8 @@ pub fn scan(places: &Places, folder: &Path, walker: &Walker) -> Map {
     }
     let mut blocked = scan.blocked.into_inner().unwrap_or_else(PoisonError::into_inner);
     blocked.sort();
-    let mut map = Map { folder: folder.to_path_buf(), hidden: used.saturating_sub(root.bytes), purgeable: 0, root, blocked, places: places.clone() };
+    let hidden = used.saturating_sub(root.bytes);
+    let mut map = Map { folder: folder.to_path_buf(), hidden, purgeable: 0, disk, root, blocked, places: places.clone() };
     map.purgeable = if whole { sys::purgeable(folder).min(map.hidden) } else { 0 };
     map.judge();
     map
@@ -329,7 +333,7 @@ impl Node {
 #[cfg(test)]
 impl Map {
     pub(crate) fn for_tests(home: &Path, root: Node) -> Self {
-        Self { folder: home.to_path_buf(), root, hidden: 0, purgeable: 0, blocked: Vec::new(), places: Places::like_a_mac(home.to_path_buf()) }
+        Self { folder: home.to_path_buf(), root, hidden: 0, purgeable: 0, disk: None, blocked: Vec::new(), places: Places::like_a_mac(home.to_path_buf()) }
     }
 }
 

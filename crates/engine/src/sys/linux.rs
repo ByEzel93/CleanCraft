@@ -1,7 +1,7 @@
 //! What Linux says about folders and disks.
 use super::Disk;
 pub use super::unix::real;
-pub(crate) use super::unix::{end, identity, is_marked_to_run, keep_apart, may_change, room, taste, touched, user, without_window};
+pub(crate) use super::unix::{ahead, end, identity, is_marked_to_run, keep_apart, may_change, room, taste, touched, user, without_window};
 use crate::walk::{Entry, Kind};
 use std::ffi::{CStr, CString, OsStr};
 use std::fs::Metadata;

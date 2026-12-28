@@ -99,7 +99,7 @@ pub struct Flow {
     open: bool,
     pub(super) log: bool,
     pub(super) cleaned: Vec<(Icon, String, u64, usize)>,
-    map: MapView,
+    pub(super) map: MapView,
 }
 
 /// Kartların durduğu yer: menü simgelere daralınca yanında kalan alan.
@@ -165,10 +165,10 @@ impl Flow {
     }
 
     /// Disk haritası taraması bitti.
-    pub fn map_done(&mut self, root: super::Node, grown: Option<super::Grown>) {
+    pub fn map_done(&mut self, root: super::Node, disk: Option<super::Room>, grown: Option<super::Grown>) {
         self.section.map = Some(root);
         self.map = MapView::default();
-        self.map.grown = grown;
+        (self.map.disk, self.map.grown) = (disk, grown);
         self.show_results();
     }
 
@@ -210,7 +210,8 @@ impl Flow {
             Stage::Review(_) => true,
             Stage::Intro | Stage::Empty => false,
             Stage::Scanning => self.section.summary,
-            Stage::Results | Stage::Cleaning | Stage::Done => self.section.map.is_none(),
+            Stage::Results => true,
+            Stage::Cleaning | Stage::Done => self.section.map.is_none(),
         }
     }
 
@@ -290,6 +291,15 @@ impl Flow {
         }
     }
 
+    /// Bütün listeleri yan yana açar: bölümün asıl listesinde, o boşsa içinde bir şey olan ilkinde.
+    pub fn review_all(&mut self) {
+        let full = |g: &Group| !g.items.is_empty();
+        let main = Some(self.section.first).filter(|i| self.section.groups.get(*i).is_some_and(full));
+        let first = main.or_else(|| self.section.groups.iter().position(full)).unwrap_or(0);
+        self.manager.all = true;
+        self.stage = Stage::Review(first);
+    }
+
     /// Girişe döner.
     pub fn restart(&mut self) {
         self.stage = Stage::Intro;
@@ -342,7 +352,9 @@ impl Flow {
                     let note = if gone.len() == targets.len() { all.clone() } else { some.replace("{}", &part) };
                     text = [title.clone(), note];
                 }
-                (text.map(|t| t.replace("{}", &sum)), self.section.verb.clone(), w.cancel)
+                // Tek listenin işi, o listenin düğmesinin adını taşır.
+                let own = self.only.and_then(|i| self.section.groups.get(i)).map(|g| &g.verb).filter(|v| !v.is_empty());
+                (text.map(|t| t.replace("{}", &sum)), own.unwrap_or(&self.section.verb).clone(), w.cancel)
             }
         }
     }
@@ -379,7 +391,7 @@ impl Flow {
                 Stage::Scanning if self.section.summary => self.cards(&mut p),
                 Stage::Scanning => self.scanning(&mut p),
                 Stage::Results if self.section.summary => self.cards(&mut p),
-                Stage::Results if self.section.map.is_some() => self.results_map(&mut p),
+                Stage::Results if self.section.map.is_some() => self.results_map(&mut p, area),
                 Stage::Results => self.results(&mut p),
                 Stage::Review(i) => self.review(&mut p, i, area),
                 Stage::Cleaning if self.section.summary => self.cards(&mut p),
@@ -632,7 +644,41 @@ impl Flow {
 
     // ---- Sonuçlar ----
 
+    /// Bir bulutun sonuçları: solda kimin olduğu, bulunan ve doluluk; sağda alt alta kartlar.
+    fn results_beside(&mut self, p: &mut Pen) -> Option<Event> {
+        const X: f32 = 178.0;
+        const W: f32 = 296.0;
+        let s = &self.section;
+        p.text(LEFT + WIDE / 2.0, 25.0, Align2::CENTER_CENTER, &s.title, p.st.m(14.5), faint(170));
+        p.icon(X + 8.0, 188.0, 17.0, Icon::Cloud, Some(p.theme.accent));
+        p.line(X + 25.0, 188.0, 320.0, &s.owner, p.st.r(16.0), faint(200));
+        for (i, line) in s.found.lines().enumerate() {
+            p.line(X + 2.0, 230.0 + 40.0 * i as f32, 346.0, line, p.st.m(30.0), WHITE);
+        }
+        let wide = p.width(&s.review_all, p.st.m(14.5)) + 32.0;
+        let whole = p.button_in("hepsi", p.rect(X, 321.0, wide, 40.0), &s.review_all, None, Kind::White, true);
+        for (i, (icon, room)) in s.stores.iter().enumerate() {
+            let y = 422.0 + 60.0 * i as f32;
+            p.icon(X + 8.0, y, 17.0, *icon, Some(p.theme.accent));
+            let taken = p.text(X + W, y, Align2::RIGHT_CENTER, &room.text, p.st.m(13.0), faint(200)).width();
+            p.line(X + 24.0, y, W - taken - 36.0, &room.name, p.st.r(13.0), faint(200));
+            p.room(X, y + 20.0, W, room);
+        }
+        if let Some(event) = self.hint(p, 624.0) {
+            return Some(event);
+        }
+        let shown: Vec<usize> = (0..self.section.groups.len()).filter(|i| !self.section.groups[*i].items.is_empty()).collect();
+        const TALL: f32 = 179.0;
+        let top = 357.5 - (shown.len() as f32 * (TALL + GAP) - GAP) / 2.0;
+        let places = (0..shown.len()).map(|i| Rect::from_min_size(pos2(538.0, top + i as f32 * (TALL + GAP)), vec2(630.0, TALL))).collect();
+        let pressed = self.result_cards(p, places, shown);
+        self.answer(p, whole, pressed)
+    }
+
     fn results(&mut self, p: &mut Pen) -> Option<Event> {
+        if !self.section.stores.is_empty() {
+            return self.results_beside(p);
+        }
         let cx = LEFT + WIDE / 2.0;
         let (mut bytes, mut count, mut picked, mut picked_bytes) = (0, 0, 0, 0);
         for g in &self.section.groups {
@@ -652,26 +698,38 @@ impl Flow {
         }
         // Üç sıra kart varken yazılar yukarı toplanır.
         let dense = shown.len() > 5;
+        let title = self.section.found.replace("{}", &amount(bytes, count, unit));
+        let two = title.contains('\n');
         let (y, under, all, hint) = match (dense, part) {
             (true, true) => (78.0, 28.0, 144.0, 192.0),
+            (true, false) if two => (66.0, 28.0, 150.0, 196.0),
             (true, false) => (90.0, 28.0, 144.0, 192.0),
             (false, true) => (108.0, 32.0, 184.0, 236.0),
+            (false, false) if two => (105.0, 32.0, 194.0, 240.0),
             (false, false) => (122.0, 32.0, 176.0, 236.0),
         };
         let y = drop + y;
-        p.text(cx, y, Align2::CENTER_CENTER, &self.section.found.replace("{}", &amount(bytes, count, unit)), p.st.b(24.0), WHITE);
+        for (i, line) in title.lines().enumerate() {
+            p.text(cx, y + 33.0 * i as f32, Align2::CENTER_CENTER, line, p.st.b(24.0), WHITE);
+        }
         if part {
             let text = self.section.ready.replace("{}", &amount(picked_bytes, picked, unit));
             p.text(cx, y + under, Align2::CENTER_CENTER, &text, p.st.r(16.0), faint(180));
         }
-        let mut open = p.large("hepsi", cx, drop + all, &self.section.review_all).then_some(0);
+        let whole = p.large("hepsi", cx, drop + all, &self.section.review_all);
         if let Some(event) = self.hint(p, drop + hint) {
             return Some(event);
         }
-        let mut direct = None;
-        for (r, i) in bento(shown.len()).into_iter().zip(shown) {
+        let pressed = self.result_cards(p, bento(shown.len()), shown);
+        self.answer(p, whole, pressed)
+    }
+
+    /// Sonuç kartları. Basılanın sırasını döndürür: hemen yapılacak olan ve açılacak olan.
+    fn result_cards(&mut self, p: &mut Pen, places: Vec<Rect>, shown: Vec<usize>) -> [Option<usize>; 2] {
+        let [mut direct, mut open] = [None, None];
+        for (r, i) in places.into_iter().zip(shown) {
             let g = &self.section.groups[i];
-            result_art(p, r, g, unit, &mut self.manager.bare);
+            result_art(p, r, g, &self.section.unit, &mut self.manager.bare);
             let mut right = r.right() - 20.0;
             let mut place = |p: &Pen, label: &str| {
                 let w = p.button_width(label, None) + 6.0;
@@ -690,18 +748,27 @@ impl Flow {
                 open = Some(i);
             }
         }
+        [direct, open]
+    }
+
+    fn answer(&mut self, p: &mut Pen, whole: bool, [direct, open]: [Option<usize>; 2]) -> Option<Event> {
         if let Some(i) = direct {
             return self.clean(Some(i));
         }
         if let Some(i) = open {
             self.stage = Stage::Review(i);
+        } else if whole {
+            self.review_all();
         }
         self.over_button(p, LEFT)
     }
 
-    fn results_map(&mut self, p: &mut Pen) -> Option<Event> {
+    fn results_map(&mut self, p: &mut Pen, area: Rect) -> Option<Event> {
         let Some(root) = &mut self.section.map else { return None };
-        match self.map.show(p, root) {
+        p.text(LEFT + WIDE / 2.0, 25.0, Align2::CENTER_CENTER, &self.section.title, p.st.m(14.5), faint(170));
+        let act = self.map.show(p, root, area);
+        self.manager.bare.clone_from(&self.map.bare);
+        match act {
             Some(Act::Reveal(tag)) => return Some(Event::Reveal(tag)),
             Some(Act::Review) => {
                 let mut items = Vec::new();
@@ -719,7 +786,7 @@ impl Flow {
             }
             None => {}
         }
-        self.over_button(p, 272.0)
+        self.over_button(p, LEFT)
     }
 
     /// İncelemede bırakılanlar haritada da bırakılır.
@@ -930,7 +997,9 @@ impl Mark {
 fn marks(g: &Group, bare: &mut Vec<usize>) -> Vec<Mark> {
     if g.faces {
         let mut items: Vec<&Item> = g.items.iter().filter(|i| !i.no_file).collect();
-        items.sort_by_key(|i| std::cmp::Reverse(i.bytes));
+        // Başlığı olmayan ilk süzgeç kartın sözünü ettiklerini ayırır: pek kullanılmayan uygulamalar.
+        let told = g.filters.first().is_some_and(|f| f[0].is_empty());
+        items.sort_by_key(|i| (told && i.fits & 1 == 0, std::cmp::Reverse(i.bytes)));
         let (mut own, mut waiting): (Vec<egui::load::SizedTexture>, usize) = Default::default();
         for item in items {
             if own.len() + waiting == 3 {
@@ -948,6 +1017,14 @@ fn marks(g: &Group, bare: &mut Vec<usize>) -> Vec<Mark> {
         if !own.is_empty() {
             return own.into_iter().map(Mark::Own).collect();
         }
+    }
+    // Satırların kendi çizimi varsa önce önerilenlerinki durur: bakım görevleri.
+    let mut own: Vec<Icon> = Vec::new();
+    for item in g.items.iter().filter(|i| i.smart).chain(g.items.iter().filter(|i| !i.smart)) {
+        own.extend(item.mark.filter(|m| !own.contains(m)));
+    }
+    if !own.is_empty() {
+        return own.into_iter().take(3).map(|icon| Mark::Drawn(icon, None)).collect();
     }
     let kinds: Vec<_> = g.shelves.iter().flat_map(|s| &s.families).collect();
     let mut sums = vec![(0u64, 0usize); kinds.len()];

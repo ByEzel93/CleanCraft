@@ -54,6 +54,7 @@ mod tests {
             include_str!("about.rs"),
             include_str!("alerts.rs"),
             include_str!("care.rs"),
+            include_str!("large.rs"),
             include_str!("lib.rs"),
             include_str!("menu.rs"),
             include_str!("pages.rs"),

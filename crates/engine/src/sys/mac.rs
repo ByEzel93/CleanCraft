@@ -2,7 +2,7 @@
 //! for many entries per syscall instead of one `lstat` per file.
 use super::Disk;
 pub use super::unix::real;
-pub(crate) use super::unix::{end, identity, is_marked_to_run, keep_apart, may_change, room, taste, touched, user, without_window};
+pub(crate) use super::unix::{ahead, end, identity, is_marked_to_run, keep_apart, may_change, room, taste, touched, user, without_window};
 use crate::walk::{Entry, Kind};
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{
