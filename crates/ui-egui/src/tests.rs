@@ -622,9 +622,13 @@ fn the_disk_map_tells_about_what_is_under_the_mouse() {
 fn the_sidebar_shows_what_still_waits() {
     let mut r = Robot::new();
     assert_eq!(r.shell.sign(Page::Cleanup), Sign::None);
+    // A real scan of so little can be over before anybody looks.
+    let flow = r.shell.flow(Page::Cleanup).unwrap();
+    (flow.stage, flow.progress) = (Stage::Scanning, 0.4);
+    assert_eq!(r.shell.sign(Page::Cleanup), Sign::Busy(0.4));
+    r.shell.flow(Page::Cleanup).unwrap().stage = Stage::Intro;
     r.shell.open(Page::Cleanup);
     r.round();
-    assert!(matches!(r.shell.sign(Page::Cleanup), Sign::Busy(_)));
     r.work();
     assert_eq!((r.shell.sign(Page::Cleanup), r.shell.sign(Page::Clutter)), (Sign::Found, Sign::None));
     // Looking elsewhere changes nothing; starting over does.
