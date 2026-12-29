@@ -288,7 +288,7 @@ pub fn section(page: Page, look: Look) -> Section {
             ))
         },
         Page::DiskMap => Section {
-            control: picker([(Icon::Disk, tr("Main Disk")), (Icon::Folder, tr("Home Folder")), (Icon::Folder, tr("Choose a Folder…"))]),
+            control: picker([(Icon::Disk, &crate::results::main_disk()), (Icon::Folder, tr("Home Folder")), (Icon::Folder, tr("Choose a Folder…"))]),
             scan_title: tr("Measuring every folder…").into(),
             clean_title: tr("Moving your choices…").into(),
             done_title: tr("Moved out of the way!").into(),

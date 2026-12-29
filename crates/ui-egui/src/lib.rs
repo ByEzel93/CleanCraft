@@ -18,7 +18,7 @@ use crate::i18n::{fill, tr};
 use crate::pages::{Goal, MAC, Page};
 pub use crate::theme::{OVERHANG, font};
 use buton3d::pages::settings::Change;
-use buton3d::pages::{Activity, Answer, Carousel, Control, Event, Flow, Pick, Place, Row, Settings, Slot, Stage, Style, Tools, size_text};
+use buton3d::pages::{Activity, Answer, Carousel, Control, Event, Flow, Pick, Place, Row, Settings, Sign, Slot, Stage, Style, Tools, size_text};
 use buton3d::widgets::GlassButton;
 use buton3d::{Icon, Theme};
 use cleancraft_core::Category;
@@ -196,21 +196,22 @@ impl Pictures {
 #[derive(Default)]
 struct Icons {
     faces: HashMap<PathBuf, Option<Face>>,
-    drawn: HashMap<Face, Option<TextureHandle>>,
+    /// By how they look and how many points wide they are.
+    drawn: HashMap<(Face, usize), Option<TextureHandle>>,
 }
 
 impl Icons {
-    /// The icon of a file, if it has one, and whether it took work to get it.
-    fn of(&mut self, ctx: &egui::Context, path: &Path) -> (Option<SizedTexture>, bool) {
+    /// The icon of a file, if it has one, `side` points wide, and whether it took work to get it.
+    fn of(&mut self, ctx: &egui::Context, path: &Path, side: usize) -> (Option<SizedTexture>, bool) {
         let mut fresh = false;
         let face = self.faces.entry(path.to_path_buf()).or_insert_with(|| {
             fresh = true;
             Face::of(path)
         });
         let Some(face) = face else { return (None, fresh) };
-        let handle = self.drawn.entry(face.clone()).or_insert_with(|| {
+        let handle = self.drawn.entry((face.clone(), side)).or_insert_with(|| {
             fresh = true;
-            let image = egui::ColorImage::from_rgba_premultiplied([ICON_SIDE, ICON_SIDE], &face.draw(path)?);
+            let image = egui::ColorImage::from_rgba_premultiplied([side, side], &face.draw(path, side)?);
             Some(ctx.load_texture("icon", image, egui::TextureOptions::LINEAR))
         });
         (handle.as_ref().map(SizedTexture::from_handle), fresh)
@@ -1044,13 +1045,19 @@ impl Shell {
         if page == Page::Browser && !self.toured { Some(&mut self.browser.button) } else { self.flow(page).map(|f| &mut f.button) }
     }
 
+    /// What the sidebar says about a page: how far its work is, or that what it found still waits.
+    fn sign(&self, page: Page) -> Sign {
+        let Some((_, flow)) = self.flows.iter().find(|(p, _)| *p == page) else { return Sign::None };
+        match flow.stage {
+            Stage::Scanning | Stage::Cleaning => Sign::Busy(flow.progress),
+            Stage::Results | Stage::Review(_) if page == Page::Protection && results::is_alarming(self.session.report(Part::Protection)) => Sign::Alarm,
+            Stage::Results | Stage::Review(_) => Sign::Found,
+            Stage::Intro | Stage::Done | Stage::Empty => Sign::None,
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut Ui, body: Rect) {
-        // The page in front shows its own progress.
-        let busy = |page: Page| {
-            let flow = self.flows.iter().find(|(p, _)| *p == page && page != self.page)?;
-            matches!(flow.1.stage, Stage::Scanning | Stage::Cleaning).then_some(flow.1.progress)
-        };
-        let rows = Page::SIDEBAR.map(|p| buton3d::pages::Entry { theme: p.theme(), name: p.label(), new: p == Page::Tools, busy: busy(p) });
+        let rows = Page::SIDEBAR.map(|p| buton3d::pages::Entry { theme: p.theme(), name: p.label(), new: p == Page::Tools, sign: self.sign(p) });
         let shown = if matches!(self.page, Page::Mail | Page::Browser) { Page::Tools } else { self.page };
         let picked = Page::SIDEBAR.iter().position(|p| *p == shown).unwrap_or(usize::MAX);
         // Results need the room: only the icons stay.
@@ -1094,7 +1101,8 @@ impl Shell {
             page => {
                 let Some((_, flow)) = self.flows.iter_mut().find(|(p, _)| *p == page) else { return };
                 let event = flow.show(ui, body, &self.style);
-                let (bare, large) = (flow.bare().to_vec(), flow.large_wanted());
+                let bare: Vec<_> = flow.bare().iter().map(|tag| (*tag, ICON_SIDE)).chain(flow.dull().iter().copied()).collect();
+                let large = flow.large_wanted();
                 let at_start = !matches!(flow.stage, Stage::Review(_));
                 if matches!(page, Page::Mail | Page::Browser) && at_start && back(ui, body) {
                     self.open(Page::Tools);
@@ -1113,12 +1121,12 @@ impl Shell {
         }
     }
 
-    /// Gives rows the icons of their files, a few with each frame.
-    fn dress(&mut self, page: Page, bare: &[usize]) {
+    /// Gives rows the icons of their files, a few with each frame. Each comes with how many points wide it has to be.
+    fn dress(&mut self, page: Page, bare: &[(usize, usize)]) {
         let mut left = 6;
-        for tag in bare {
+        for (tag, side) in bare {
             let Some(path) = self.path(page, *tag) else { continue };
-            let (picture, fresh) = self.icons.of(&self.ctx, &path);
+            let (picture, fresh) = self.icons.of(&self.ctx, &path, *side);
             if let (Some(picture), Some(flow)) = (picture, self.flow(page)) {
                 flow.dress(*tag, picture);
             }

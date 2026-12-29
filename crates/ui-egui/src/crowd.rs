@@ -48,7 +48,10 @@ impl Crowd {
             Some(at) if now.duration_since(*at) < PATIENCE => Quitting::Asked,
             Some(_) => Quitting::Stays,
         };
-        self.apps.iter().map(|(app, asked)| Opener { name: app.name.clone(), image: icons.of(ctx, &app.path).0, state: state(asked) }).collect()
+        self.apps
+            .iter()
+            .map(|(app, asked)| Opener { name: app.name.clone(), image: icons.of(ctx, &app.path, cleancraft_engine::ICON_SIDE).0, state: state(asked) })
+            .collect()
     }
 
     pub(crate) fn pulse() -> Duration {

@@ -156,6 +156,11 @@ pub fn main_disk(home: &Path) -> PathBuf {
     top_of(&mounted(), home)
 }
 
+/// Disks go by where they are here, not by a name.
+pub fn main_disk_name() -> Option<String> {
+    None
+}
+
 /// The connected disks that can be written to and that file managers show, without the one Linux runs from.
 pub(crate) fn other_disks() -> Vec<PathBuf> {
     others(&mounted())

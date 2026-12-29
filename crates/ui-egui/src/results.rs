@@ -247,7 +247,7 @@ pub fn stores(drive: &Drive, seen: &Cloud) -> Vec<(Icon, Room)> {
     let [taken, whole] = seen.disk.unwrap_or([seen.here, seen.here]);
     let share = |bytes: u64| (bytes as f64 / whole.max(1) as f64) as f32;
     let cloud = Room { name: drive.name.clone(), text: used(seen.bytes), used: 1.0, spare: 0.0 };
-    let disk = Room { name: tr("Main Disk").to_owned(), text: used(seen.here), used: share(taken), spare: share(taken.saturating_sub(seen.here)) };
+    let disk = Room { name: main_disk(), text: used(seen.here), used: share(taken), spare: share(taken.saturating_sub(seen.here)) };
     vec![(Icon::Cloud, cloud), (Icon::Disk, disk)]
 }
 
@@ -490,7 +490,7 @@ pub fn map(map: &Map, home: &Path) -> Node {
             draw(c, name, on.as_deref(), home)
         });
         let node = if n.children.is_empty() { Node::file(name, n.bytes) } else { Node::folder(name, children.collect()) };
-        let node = node.tag(n.tag).warns(n.cloud).files(n.files);
+        let node = node.tag(n.tag).warns(n.cloud).files(n.files).changed(changed(n.modified));
         match n.shape {
             Shape::Rest => node.note(tr("Each of them is too small to list.")),
             _ if !n.free => node.system(),
@@ -499,8 +499,8 @@ pub fn map(map: &Map, home: &Path) -> Node {
     }
     let name = match map.folder.file_name() {
         _ if map.folder == home => tr("Home Folder").into(),
-        _ if map.folder == cleancraft_engine::main_disk(home) => tr("Main Disk").into(),
-        None => tr("Main Disk").into(),
+        _ if map.folder == cleancraft_engine::main_disk(home) => main_disk().into(),
+        None => main_disk().into(),
         Some(name) => name.to_string_lossy(),
     };
     let mut root = draw(&map.root, &name, Some(&map.folder), home);
@@ -517,14 +517,27 @@ pub fn map(map: &Map, home: &Path) -> Node {
     root
 }
 
+/// The name of the startup disk, as Finder has it.
+pub(crate) fn main_disk() -> String {
+    cleancraft_engine::main_disk_name().unwrap_or_else(|| tr("Main Disk").to_owned())
+}
+
+/// "Modified: 15 Dec 2026, 21:32".
+fn changed(time: i64) -> String {
+    if time == 0 {
+        return String::new();
+    }
+    let (hour, minute) = cleancraft_engine::clock_of(time);
+    format!("{}: {}, {hour:02}:{minute:02}", tr("Modified"), day(time))
+}
+
 /// How full the disk of the map is.
 pub fn room(map: &Map) -> Option<Room> {
     let [used, whole] = map.disk.filter(|[_, whole]| *whole > 0)?;
     let size = buton3d::pages::size_text;
     let share = |bytes: u64| (bytes as f64 / whole as f64) as f32;
-    let name = tr("Main Disk");
     let other = map.folder.starts_with("/Volumes").then(|| map.folder.iter().nth(2)).flatten();
-    let name = other.map_or(name.to_owned(), |n| n.to_string_lossy().into_owned());
+    let name = other.map_or_else(main_disk, |n| n.to_string_lossy().into_owned());
     Some(Room { name, text: fill("{} of {} used", &[&size(used), &size(whole)]), used: share(used), spare: share(map.purgeable) })
 }
 
@@ -1393,6 +1406,11 @@ fn threats_and_altered(report: &Report) -> (usize, usize) {
     (threats.len(), altered.len())
 }
 
+/// Something was found that shouldn't wait.
+pub fn is_alarming(report: &Report) -> bool {
+    threats_and_altered(report) != (0, 0)
+}
+
 /// The headline of the Protection page.
 pub fn protection_title(report: &Report, found: &Protection) -> String {
     let (threats, altered) = threats_and_altered(report);
@@ -1582,6 +1600,8 @@ mod tests {
         assert_eq!(days.map(|d| ago(d * DAY + 5)), texts);
         // A clock that was set back.
         assert_eq!(ago(-DAY), "today");
+        // Nobody knows when, and long before computers counted.
+        assert!(changed(0).is_empty() && changed(-DAY * 400).contains("1968"));
     }
 
     #[test]

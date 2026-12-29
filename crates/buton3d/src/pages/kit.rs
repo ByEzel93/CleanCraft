@@ -798,7 +798,7 @@ fn light(ui: &Ui, rect: Rect, c: Color32) {
 /// Dolan küçük pasta: süren bir işin ne kadarının bittiği.
 fn pie(ui: &Ui, mid: Pos2, r: f32, share: f32) {
     let paint = ui.painter();
-    paint.circle(mid, r, Color32::from_black_alpha(70), egui::Stroke::new(1.2_f32, faint(190)));
+    paint.circle(mid, r, Color32::from_black_alpha(90), egui::Stroke::new(1.0_f32, faint(90)));
     // Başlarken de bir dilimi görünsün.
     let share = share.clamp(0.04, 1.0);
     let n = (share * 40.0).ceil() as u32;
@@ -806,12 +806,120 @@ fn pie(ui: &Ui, mid: Pos2, r: f32, share: f32) {
     m.colored_vertex(mid, faint(235));
     for i in 0..=n {
         let turn = (i as f32 / n as f32 * share - 0.25) * std::f32::consts::TAU;
-        m.colored_vertex(mid + Vec2::angled(turn) * (r - 2.2), faint(235));
+        m.colored_vertex(mid + Vec2::angled(turn) * (r - 0.5), faint(235));
         if i > 0 {
             m.add_triangle(0, i, i + 1);
         }
     }
     paint.add(Shape::mesh(m));
+}
+
+/// Halkanın içinde kenarları yumuşak bir ışık: bakılmayı bekleyen sonuç.
+fn lamp(ui: &Ui, mid: Pos2, r: f32, color: Color32) {
+    const TURNS: u32 = 32;
+    let paint = ui.painter();
+    paint.circle(mid, r, faint(38), egui::Stroke::new(1.0_f32, faint(60)));
+    let mut m = Mesh::default();
+    m.colored_vertex(mid, color);
+    // Ortası dolu, kenarına doğru sönen iki halka.
+    let rings = [(0.44, color.gamma_multiply(0.94)), (0.76, Color32::TRANSPARENT)];
+    for (share, c) in rings {
+        for i in 0..TURNS {
+            m.colored_vertex(mid + Vec2::angled(i as f32 / TURNS as f32 * std::f32::consts::TAU) * r * share, c);
+        }
+    }
+    for i in 0..TURNS {
+        let (a, b) = (1 + i, 1 + (i + 1) % TURNS);
+        m.add_triangle(0, a, b);
+        m.add_triangle(a, a + TURNS, b);
+        m.add_triangle(b, a + TURNS, b + TURNS);
+    }
+    paint.add(Shape::mesh(m));
+}
+
+/// Fareyi izleyen balonun içindekiler.
+#[derive(Default)]
+pub(super) struct Balloon<'a> {
+    pub title: &'a str,
+    /// Sarı satır: neden kalması gerektiği.
+    pub why: &'a str,
+    /// Aralarına çizgi çekilerek yan yana yazılanlar.
+    pub facts: Vec<String>,
+    /// En alttaki satır.
+    pub last: &'a str,
+}
+
+/// Oku farenin yanında duran balon. `area` penceredir; sağa sığmazsa sola geçer.
+pub(super) fn balloon(p: &Pen, at: Pos2, area: Rect, say: &Balloon) {
+    const PAD: Vec2 = vec2(14.0, 11.0);
+    const ARROW: Vec2 = vec2(10.0, 9.0);
+    const MOST: f32 = 300.0;
+    const BAR: f32 = 15.0;
+    let paint = p.ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("balon")));
+    let text = |s: &str, font: FontId, c: Color32| paint.layout(s.to_owned(), font, c, MOST);
+    // Satırlar; her satırda yan yana duranlar.
+    let mut lines = vec![vec![text(say.title, p.st.b(14.5), WHITE)]];
+    if !say.why.is_empty() {
+        lines.push(vec![text(say.why, p.st.r(13.5), Color32::from_rgb(250, 208, 82))]);
+    }
+    lines.push(say.facts.iter().map(|s| text(s, p.st.r(13.5), faint(205))).collect());
+    if !say.last.is_empty() {
+        lines.push(vec![text(say.last, p.st.r(13.5), faint(205))]);
+    }
+    let wide = |line: &Vec<std::sync::Arc<egui::Galley>>| line.iter().map(|g| g.size().x).sum::<f32>() + BAR * line.len().saturating_sub(1) as f32;
+    let tall = |line: &Vec<std::sync::Arc<egui::Galley>>| line.iter().map(|g| g.size().y).fold(0.0, f32::max) + 3.0;
+    let size = vec2(lines.iter().map(wide).fold(0.0, f32::max), lines.iter().map(tall).sum::<f32>() - 3.0) + PAD * 2.0;
+
+    let right = at.x + 14.0 + ARROW.x + size.x <= area.right() - 6.0;
+    let side = if right { 1.0 } else { -1.0 };
+    let tip = pos2(at.x + 14.0 * side, at.y);
+    let left = if right { tip.x + ARROW.x } else { tip.x - ARROW.x - size.x };
+    let top = (tip.y - size.y / 2.0).clamp(area.top() + 6.0, (area.bottom() - 6.0 - size.y).max(area.top() + 6.0));
+    let r = Rect::from_min_size(pos2(left, top), size);
+    let tip = pos2(tip.x, tip.y.clamp(r.top() + 22.0, r.bottom() - 22.0));
+
+    let fill = color(crate::theme::mix(p.theme.pair[0], [1.0; 3], 0.08));
+    let round = egui::CornerRadius::same(14);
+    paint.add(egui::Shadow { offset: [0, 5], blur: 18, spread: 0, color: Color32::from_black_alpha(110) }.as_shape(r, round));
+    paint.rect_filled(r, round, fill);
+    let root = if right { r.left() } else { r.right() };
+    let arrow = [pos2(root, tip.y - ARROW.y), tip, pos2(root, tip.y + ARROW.y)];
+    paint.add(Shape::convex_polygon(arrow.to_vec(), fill, egui::Stroke::NONE));
+    paint.add(Shape::closed_line(around(r, 14.0, arrow, right), egui::Stroke::new(1.0_f32, faint(96))));
+    let mut y = r.top() + PAD.y;
+    for line in &lines {
+        let mut x = r.left() + PAD.x;
+        for (i, g) in line.iter().enumerate() {
+            if i > 0 {
+                paint.rect_filled(Rect::from_min_size(pos2(x - BAR / 2.0, y + 2.0), vec2(1.0, g.size().y - 4.0)), 0.0, faint(110));
+            }
+            paint.galley(pos2(x, y), g.clone(), WHITE);
+            x += g.size().x + BAR;
+        }
+        y += tall(line);
+    }
+}
+
+/// Okuyla birlikte balonun çevresi.
+fn around(r: Rect, round: f32, arrow: [Pos2; 3], left: bool) -> Vec<Pos2> {
+    let mut line = Vec::new();
+    // Sol üstten başlayıp sağa döner.
+    let corners = [
+        (r.left_top(), vec2(1.0, 1.0), 0.5),
+        (r.right_top(), vec2(-1.0, 1.0), 0.75),
+        (r.right_bottom(), vec2(-1.0, -1.0), 0.0),
+        (r.left_bottom(), vec2(1.0, -1.0), 0.25),
+    ];
+    for (i, (corner, inside, turn)) in corners.into_iter().enumerate() {
+        let mid = corner + inside * round;
+        line.extend((0..=8).map(|k| mid + Vec2::angled((turn + k as f32 / 32.0) * std::f32::consts::TAU) * round));
+        match i {
+            1 if !left => line.extend(arrow),
+            3 if left => line.extend(arrow.into_iter().rev()),
+            _ => {}
+        }
+    }
+    line
 }
 
 /// Sol menünün bir satırı.
@@ -820,8 +928,20 @@ pub struct Entry<'a> {
     pub name: &'a str,
     /// "Yeni" etiketi.
     pub new: bool,
+    pub sign: Sign,
+}
+
+/// Menü satırının köşesindeki işaret.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Sign {
+    #[default]
+    None,
     /// Orada süren iş ne kadar ilerledi.
-    pub busy: Option<f32>,
+    Busy(f32),
+    /// Tarama bitti, sonuçları bakılmayı bekliyor.
+    Found,
+    /// Bulunanların arasında tehlikeli bir şey var.
+    Alarm,
 }
 
 /// Sol menü. `tail`: alta yaslanan satır sayısı. `slim` 1 ise yalnızca simgeler kalır ([`super::SLIM`] genişliğinde).
@@ -830,15 +950,19 @@ pub fn sidebar(ui: &mut Ui, area: Rect, st: &Style, rows: &[Entry], picked: usiz
     let slide = |wide: f32, narrow: f32| wide + (narrow - wide) * slim;
     let mut hit = None;
     let head = rows.len().saturating_sub(tail);
-    for (i, Entry { theme, name, new, busy }) in rows.iter().enumerate() {
+    for (i, Entry { theme, name, new, sign }) in rows.iter().enumerate() {
         let y = if i < head { 67.0 + i as f32 * 60.0 } else { area.height() - 130.5 + (i - head) as f32 * 60.0 };
         let r = Rect::from_min_size(area.min + vec2(slide(16.0, 14.0), y), vec2((slide(220.0, 52.0) / 4.0).round() * 4.0, 50.0));
         let b = SidebarButton::new(theme, name, i == picked).font(st.m(14.0)).size(r.size()).slim(slim);
         if ui.scope_builder(UiBuilder::new().max_rect(r).id_salt(("menu", i)), |ui| ui.add(b)).inner.clicked() {
             hit = Some(i);
         }
-        if let Some(share) = busy {
-            pie(ui, area.min + vec2(slide(214.0, 58.0), y + slide(25.0, 10.0)), 7.0, *share);
+        let corner = area.min + vec2(slide(214.0, 56.0), y + slide(25.0, 6.0));
+        match sign {
+            Sign::None => {}
+            Sign::Busy(share) => pie(ui, corner, 9.5, *share),
+            Sign::Found => lamp(ui, corner, 9.5, WHITE),
+            Sign::Alarm => lamp(ui, corner, 9.5, Color32::from_rgb(246, 200, 72)),
         }
         if *new && slim > 0.5 {
             ui.painter().circle_filled(area.min + vec2(23.0, y + 11.0), 4.0, Color32::from_rgb(204, 84, 200));

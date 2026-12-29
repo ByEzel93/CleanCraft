@@ -44,7 +44,7 @@ pub use ask::{dialog, Answer, Opener, Quitting};
 pub use data::{decimal_comma, size_text, Control, Details, Family, Group, Grown, GrownRow, Headline, Item, Node, Room, Section, Shelf};
 pub use flow::{Event, Flow, Stage};
 pub use gallery::Large;
-pub use kit::{backdrop, backdrop_rounded, popover, sidebar, Entry, Row, Style, Words};
+pub use kit::{backdrop, backdrop_rounded, popover, sidebar, Entry, Row, Sign, Style, Words};
 pub use settings::Settings;
 pub use slot::{Face, Place, Slot, EDGE, ROUND};
 pub use tools::{Carousel, Pick, Slide, Tool, Tools};

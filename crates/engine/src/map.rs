@@ -27,6 +27,8 @@ pub struct Node {
     pub shape: Shape,
     pub bytes: u64,
     pub files: u64,
+    /// When it was changed, in Unix seconds; 0 if nobody knows. For a folder: when something came into it or left it.
+    pub modified: i64,
     /// May be moved to the Trash as a whole.
     pub free: bool,
     /// There is something in it that may.
@@ -78,7 +80,7 @@ enum Steps {
 const NOWHERE: FileId = FileId { dev: 0, ino: 0 };
 
 fn node(name: String, shape: Shape, id: FileId) -> Node {
-    Node { name, shape, bytes: 0, files: 0, free: false, opens: false, cloud: false, tag: 0, children: Vec::new(), held: false, id }
+    Node { name, shape, bytes: 0, files: 0, modified: 0, free: false, opens: false, cloud: false, tag: 0, children: Vec::new(), held: false, id }
 }
 
 impl Scan<'_> {
@@ -95,7 +97,7 @@ impl Scan<'_> {
             folder.held |= e.held || e.is_mount;
             if e.kind == Kind::Dir {
                 if !e.is_mount {
-                    folders.push((name.into_owned(), id, e.held));
+                    folders.push((name.into_owned(), id, e.held, e.modified));
                 }
                 return;
             }
@@ -104,7 +106,7 @@ impl Scan<'_> {
                 rest.bytes += bytes;
                 rest.files += 1;
             } else {
-                folder.children.push(Node { bytes, files: 1, held: e.held, ..node(name.into_owned(), Shape::File, id) });
+                folder.children.push(Node { bytes, files: 1, modified: e.modified, held: e.held, ..node(name.into_owned(), Shape::File, id) });
             }
         });
         folder.held |= !matches!(listed, Ok(0));
@@ -118,9 +120,9 @@ impl Scan<'_> {
         }
         let inside: Vec<Node> = folders
             .into_par_iter()
-            .filter_map(|(name, id, held)| {
+            .filter_map(|(name, id, held, modified)| {
                 let found = self.folder(path.join(&name), name, id, depth + 1)?;
-                Some(Node { held: held || found.held, ..found })
+                Some(Node { held: held || found.held, modified, ..found })
             })
             .collect();
         for child in inside {

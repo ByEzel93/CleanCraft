@@ -6,6 +6,7 @@ mod own;
 
 pub use own::list_dir;
 pub use own::main_disk;
+pub use own::main_disk_name;
 pub use own::real;
 #[cfg(target_os = "macos")]
 pub(crate) use own::with_cloud;
@@ -29,6 +30,12 @@ pub fn open_file(path: &Path) -> std::io::Result<()> {
 /// Year, month from 1 and day of a moment, as the calendar on the wall has it.
 pub fn day_of(time: i64) -> (i64, i64, i64) {
     cleancraft_core::notes::day_at((time + ahead(time)).div_euclid(86_400))
+}
+
+/// Hour and minute of a moment on the clock on the wall.
+pub fn clock_of(time: i64) -> (i64, i64) {
+    let minutes = (time + ahead(time)).rem_euclid(86_400) / 60;
+    (minutes / 60, minutes % 60)
 }
 
 /// Where CleanCraft keeps its settings and lists.

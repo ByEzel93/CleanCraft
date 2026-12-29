@@ -20,35 +20,40 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::UI::Shell::{IShellLinkW, KF_FLAG_DEFAULT, SHGetKnownFolderPath, ShellLink};
 use windows::core::{GUID, Interface, PCWSTR};
-use windows_sys::Win32::Foundation::FILETIME;
+use windows_sys::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows_sys::Win32::Storage::FileSystem::{
     BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
     FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdBothDirectoryInfo, FileTimeToLocalFileTime, GetDiskFreeSpaceExW, GetDriveTypeW,
-    GetFileInformationByHandle, GetFileInformationByHandleEx, GetLogicalDrives, GetVolumeInformationW,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FileIdBothDirectoryInfo, GetDiskFreeSpaceExW, GetDriveTypeW, GetFileInformationByHandle,
+    GetFileInformationByHandleEx, GetLogicalDrives, GetVolumeInformationW,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
     CREATE_NO_WINDOW, GetProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, QueryFullProcessImageNameW, TerminateProcess,
 };
+use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTimeEx};
 use windows_sys::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
 const BUF_LEN: usize = 128 * 1024;
 
-/// How many seconds the clock on the wall is ahead of the world's, by the rules that count today.
-pub(crate) fn ahead(_: i64) -> i64 {
-    // Any moment will do; Windows counts in steps of 100 nanoseconds.
-    const DAY: u64 = 200_000 * 86_400 * 10_000_000;
-    let world = FILETIME { dwLowDateTime: DAY as u32, dwHighDateTime: (DAY >> 32) as u32 };
-    let mut wall = world;
-    // SAFETY: both live through the call.
-    if unsafe { FileTimeToLocalFileTime(&world, &mut wall) } == 0 {
-        return 0;
-    }
-    let wall = u64::from(wall.dwHighDateTime) << 32 | u64::from(wall.dwLowDateTime);
-    (wall as i64 - DAY as i64) / 10_000_000
+/// How many seconds the clock on the wall is ahead of the world's at that moment, summer time included.
+pub(crate) fn ahead(time: i64) -> i64 {
+    // Windows counts in steps of 100 nanoseconds, from 1601 on.
+    const SECOND: i64 = 10_000_000;
+    const EPOCH: i64 = 11_644_473_600;
+    let Some(steps) = time.checked_add(EPOCH).and_then(|t| t.checked_mul(SECOND)).filter(|t| *t >= 0) else { return 0 };
+    let world = FILETIME { dwLowDateTime: steps as u32, dwHighDateTime: (steps >> 32) as u32 };
+    let (mut parts, mut local, mut wall) = (SYSTEMTIME::default(), SYSTEMTIME::default(), world);
+    // SAFETY: all of them live through the calls, and no time zone means the one of this PC.
+    let done = unsafe {
+        FileTimeToSystemTime(&world, &mut parts) != 0
+            && SystemTimeToTzSpecificLocalTimeEx(std::ptr::null(), &parts, &mut local) != 0
+            && SystemTimeToFileTime(&local, &mut wall) != 0
+    };
+    let wall = i64::from(wall.dwHighDateTime) << 32 | i64::from(wall.dwLowDateTime);
+    if done { (wall - steps) / SECOND } else { 0 }
 }
 
 /// The page of its settings with what starts at login.
@@ -212,6 +217,11 @@ pub(crate) fn disk_of(path: &Path) -> Option<Disk> {
 /// Where the disk with the home folder starts.
 pub fn main_disk(home: &Path) -> PathBuf {
     home.ancestors().last().unwrap_or(home).to_path_buf()
+}
+
+/// Disks go by their letter here.
+pub fn main_disk_name() -> Option<String> {
+    None
 }
 
 /// The connected disk that a path is on.
@@ -473,6 +483,16 @@ pub(crate) fn reveal(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Which zone the PC is in isn't known here, only what every zone keeps to.
+    #[test]
+    fn the_clock_on_the_wall_is_near_the_worlds() {
+        for time in [-86_400 * 400, 0, 1_768_000_000, 1_784_000_000] {
+            let ahead = ahead(time);
+            assert!(ahead % 60 == 0 && ahead.abs() <= 15 * 3600, "{time} {ahead}");
+        }
+        assert_eq!([i64::MIN, i64::MAX, -20_000_000_000].map(ahead), [0; 3]);
+    }
 
     #[test]
     fn files_are_told_apart_and_measured() {

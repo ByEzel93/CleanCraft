@@ -181,6 +181,22 @@ pub(super) fn arrow(p: &mut Pen, salt: impl std::hash::Hash + std::fmt::Debug, x
 /// Satırın sağındaki soluk renkli küçük düğme. `live` değilse yalnızca açıklamasını gösterir ve gridir.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn tile(p: &mut Pen, salt: impl std::hash::Hash + std::fmt::Debug, x: f32, y: f32, icon: Icon, tip: &str, live: bool, tones: &Tones) -> bool {
+    let resp = bare_tile(p, salt, x, y, icon, tip, live, tones).on_hover_text(tip);
+    live && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+}
+
+/// Aynısı, ama açıklaması üstünde bekleyince çıkmaz.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bare_tile(
+    p: &mut Pen,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    x: f32,
+    y: f32,
+    icon: Icon,
+    tip: &str,
+    live: bool,
+    tones: &Tones,
+) -> egui::Response {
     let still = icon == Icon::Info;
     let r = Rect::from_center_size(p.o + vec2(x, y), Vec2::splat(if still { 18.0 } else { 24.0 }));
     let resp = p.ui.interact(r.expand(5.0), p.ui.id().with(("dugmecik", salt)), if live { Sense::click() } else { Sense::hover() });
@@ -193,8 +209,7 @@ pub(super) fn tile(p: &mut Pen, salt: impl std::hash::Hash + std::fmt::Debug, x:
         p.icon(x, y + 0.5, 15.0, icon, Some(tones.ink));
     }
     ring(p, &resp, r, 6.0, tones);
-    let resp = resp.on_hover_text(tip);
-    live && resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    resp
 }
 
 /// Sağ alttaki büyük düğme; `right` sağ kenarı, `y` ortasıdır.

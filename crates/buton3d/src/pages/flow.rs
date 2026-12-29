@@ -700,21 +700,14 @@ impl Flow {
         let dense = shown.len() > 5;
         let title = self.section.found.replace("{}", &amount(bytes, count, unit));
         let two = title.contains('\n');
-        let (y, under, all, hint) = match (dense, part) {
-            (true, true) => (78.0, 28.0, 144.0, 192.0),
-            (true, false) if two => (66.0, 28.0, 150.0, 196.0),
-            (true, false) => (90.0, 28.0, 144.0, 192.0),
-            (false, true) => (108.0, 32.0, 184.0, 236.0),
-            (false, false) if two => (105.0, 32.0, 194.0, 240.0),
-            (false, false) => (122.0, 32.0, 176.0, 236.0),
-        };
+        let [y, under, all, hint] = heights(dense, two, part);
         let y = drop + y;
         for (i, line) in title.lines().enumerate() {
-            p.text(cx, y + 33.0 * i as f32, Align2::CENTER_CENTER, line, p.st.b(24.0), WHITE);
+            p.text(cx, y + PITCH * i as f32, Align2::CENTER_CENTER, line, p.st.b(24.0), WHITE);
         }
         if part {
             let text = self.section.ready.replace("{}", &amount(picked_bytes, picked, unit));
-            p.text(cx, y + under, Align2::CENTER_CENTER, &text, p.st.r(16.0), faint(180));
+            p.text(cx, drop + under, Align2::CENTER_CENTER, &text, p.st.r(16.0), faint(180));
         }
         let whole = p.large("hepsi", cx, drop + all, &self.section.review_all);
         if let Some(event) = self.hint(p, drop + hint) {
@@ -939,6 +932,24 @@ impl Group {
 const TALL_BUTTON: f32 = 32.0;
 const EDGE: f32 = 20.0;
 
+/// Başlığın iki satırının arası.
+const PITCH: f32 = 33.0;
+
+/// Kartların üstündeki yazıların yeri: başlığın ilk satırı, altındaki not, büyük düğme ve ipucu. `dense`: üç sıra
+/// kart var, `two`: başlık iki satır, `part`: altında not var.
+fn heights(dense: bool, two: bool, part: bool) -> [f32; 4] {
+    match (dense, two, part) {
+        (true, true, true) => [54.0, 114.0, 150.0, 196.0],
+        (true, true, false) => [66.0, 0.0, 150.0, 196.0],
+        (true, false, true) => [78.0, 106.0, 144.0, 192.0],
+        (true, false, false) => [90.0, 0.0, 144.0, 192.0],
+        (false, true, true) => [88.0, 150.0, 194.0, 240.0],
+        (false, true, false) => [105.0, 0.0, 194.0, 240.0],
+        (false, false, true) => [108.0, 140.0, 184.0, 236.0],
+        (false, false, false) => [122.0, 0.0, 176.0, 236.0],
+    }
+}
+
 /// Sonuç kartlarının yerleri: ilki uzundur, ikincisi yer varsa geniştir. Beşe kadar iki, dokuza kadar üç sıra olur;
 /// bundan fazlasına yer yoktur.
 fn bento(n: usize) -> Vec<Rect> {
@@ -1109,6 +1120,27 @@ mod tests {
             Group::new(Icon::Mail, "B", "", "Sil", vec![Item::new("c", "", 5)]),
         ];
         Flow::new(s)
+    }
+
+    /// Whatever stands above the cards has room of its own.
+    #[test]
+    fn the_headline_covers_nothing() {
+        // Half the height of the headline's letters, of the note, of the button and of the hint.
+        const HALF: [f32; 4] = [13.0, 9.0, 20.0, 12.0];
+        for [dense, two, part] in (0..8).map(|n| [n & 1 != 0, n & 2 != 0, n & 4 != 0]) {
+            let [first, note, all, hint] = heights(dense, two, part);
+            let last = first + if two { PITCH } else { 0.0 };
+            let mut stack = vec![(25.0, 9.0), (first, HALF[0]), (all, HALF[2]), (hint, HALF[3])];
+            if two {
+                stack.insert(2, (last, HALF[0]));
+            }
+            if part {
+                stack.insert(stack.len() - 2, (note, HALF[1]));
+            }
+            assert!(stack.windows(2).all(|w| w[0].0 + w[0].1 <= w[1].0 - w[1].1), "{dense} {two} {part}: {stack:?}");
+            let cards = bento(if dense { 9 } else { 5 })[0].top();
+            assert!(hint + HALF[3] <= cards, "{dense} {two} {part}");
+        }
     }
 
     #[test]
